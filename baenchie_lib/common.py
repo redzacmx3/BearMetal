@@ -22,6 +22,7 @@ DEFAULT_MODELS = [
     "qwen-thinking",
     "image-prompt",
     "Qwen3.8-27B",
+    "Qwen3.8-27B - Fast",
 ]
 
 
