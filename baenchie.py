@@ -4,6 +4,7 @@
 Befehle:
   giraffe      Giraffen-Test: ein Three.js-Prompt, Ergebnis als HTML-Galerie
   parcours     Performance-Parcours: Chat, Prompt-Tempo, Agenten-Schleife, Generierung, Vision
+  aufgaben     Automatisch geprüfte Aufgaben: Code, Extraktion, Kontext-Leiter (0–5 Sterne)
   korrektheit  Perplexity-Vergleich: rechnen Vulkan und ROCm gleich genau?
   rate         Giraffen mit Sternen (0–5) bewerten
   rangliste    Bestenlisten: gesamt, Qualität, Tempo, Effizienz, je Aufgabe, mit Filtern
@@ -13,6 +14,7 @@ Befehle:
 Beispiele (Benchmarks brauchen sudo wegen Docker, rate/rangliste/stats/serve nicht):
   sudo python3 baenchie.py giraffe --models "Qwen4" --backends vulkan rocm
   sudo python3 baenchie.py parcours --models "Qwen4" "Inkling-2-Mini"
+  sudo python3 baenchie.py aufgaben --models "Qwen4" --profil schnell
   sudo python3 baenchie.py korrektheit --models "Qwen4" "Inkling-2-Mini"
   python3 baenchie.py rate "Qwen4|vulkan=5" "Qwen4|rocm=1"
   python3 baenchie.py rangliste --nach gesamt
@@ -25,9 +27,9 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
-from baenchie_lib import __version__, giraffe, korrektheit, parcours, rangliste, ratings, serve, stats  # noqa: E402
+from baenchie_lib import __version__, aufgabenlauf, giraffe, korrektheit, parcours, rangliste, ratings, serve, stats  # noqa: E402
 
-COMMANDS = {"giraffe": giraffe.main, "parcours": parcours.main, "korrektheit": korrektheit.main,
+COMMANDS = {"giraffe": giraffe.main, "parcours": parcours.main, "aufgaben": aufgabenlauf.main, "korrektheit": korrektheit.main,
             "rate": ratings.main, "rangliste": rangliste.main, "stats": stats.main, "serve": serve.main}
 
 

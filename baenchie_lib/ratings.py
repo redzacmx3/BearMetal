@@ -57,7 +57,11 @@ def effective(row: dict, ratings: dict):
     if k in ratings:
         return ratings[k], "manuell"
     # html nur prüfen, wo die Aufgabe eine Datei erzeugt (Giraffe); andere Aufgaben haben das Feld nicht
-    if row.get("error") or row.get("finish") == "length" or ("html" in row and not row["html"]):
+    if row.get("error") or row.get("finish") == "length":
+        return 0, "auto"
+    if "stars_auto" in row:  # automatisch geprüfte Aufgaben (baenchie.py aufgaben)
+        return row["stars_auto"], "auto"
+    if "html" in row and not row["html"]:
         return 0, "auto"
     return None, None
 

@@ -12,6 +12,7 @@ Images `ghcr.io/ggml-org/llama.cpp:server-vulkan` / `server-rocm`.
 |---|---|
 | `giraffe` | Ein Prompt („laufende Giraffe in Three.js“, angelehnt an giraffebench.net) pro Modell und Backend. Ergebnis: HTML-Galerie zum Ansehen, dazu Tempo, VRAM, Energie. |
 | `parcours` | Performance-Parcours im Stil von 3DMark: Chat, Prompt-Tempo (4k/16k/64k), Agenten-Schleife mit Cache, lange Generierung (MTP), Vision. Median aus mehreren Läufen, Punktwert relativ zu einer Referenz. |
+| `aufgaben` | Automatisch geprüfte Qualitätsaufgaben, Teil B: **Code** (Funktionen schreiben und Fehler beheben, versteckte Unit-Tests in einem Wegwerf-Container ohne Netz), **Extraktion** (Rechnung, Terminmail, Lieferavis, Adressänderung → JSON, mit kleinen Rechenschritten), **Kontext-Leiter** (8k–120k: neuesten Stand finden, Fakten verknüpfen, zusammenrechnen). Profile `schnell` und `voll`, Aufgaben aus einem Seed. Jeder Bereich ergibt 0–5 Sterne und zählt in der Rangliste zur Qualität. `--selbsttest` prüft Prüfer und Sandbox ohne Modell, `--zeige <aufgabe>` zeigt einen Prompt. |
 | `korrektheit` | Perplexity auf wikitext-2 mit `llama-perplexity` (Images `full-vulkan`/`full-rocm`), gleiche GGUF und Einstellungen aus der `models.ini`. Zeigt, ob ein Backend messbar ungenauer rechnet (Abweichung > 1 % gilt als auffällig). `--kv preset f16` trennt den Einfluss des quantisierten KV-Caches. |
 | `rate` | Giraffen mit Sternen 0–5 bewerten (0 = Abbruch oder Token-Limit ohne Ergebnis, wird automatisch vergeben). |
 | `rangliste` | Bestenlisten über alle Läufe. Ohne Option: Sieger je Wertung. `--nach gesamt/qualitaet/tempo/effizienz/vram/korrektheit/giraffe/chat/pp/agent/gen/vision`. Filter: `--backend`, `--modell`, `--max-vram`, `--pro-modell`, `--top`; `--gewichte` und `--min-sterne` steuern die Gesamtwertung. Auch im Browser unter `/rangliste`. |
@@ -21,6 +22,8 @@ Images `ghcr.io/ggml-org/llama.cpp:server-vulkan` / `server-rocm`.
 ```bash
 sudo python3 baenchie.py giraffe  --models "Qwen4" "Inkling-2-Mini" --backends vulkan rocm
 sudo python3 baenchie.py parcours --models "Qwen4" "Inkling-2-Mini"
+sudo python3 baenchie.py aufgaben --selbsttest
+sudo python3 baenchie.py aufgaben --models "Qwen4" "Inkling-2-Mini" --profil schnell
 sudo python3 baenchie.py korrektheit --models "Qwen4" "Inkling-2-Mini"
 python3 baenchie.py rate "Qwen4|vulkan=5" "Qwen4|rocm=1"
 python3 baenchie.py rangliste --nach gesamt --pro-modell
@@ -34,10 +37,12 @@ Benutzer. `rate`, `stats` und `serve` laufen ohne `sudo`.
 
 ## Wertungen
 
-- **Qualität**: Ø Sterne (0–5) je Qualitätsaufgabe, dann Mittel über die Aufgaben, jede Aufgabe zählt gleich.
-  Bisher gibt es nur die Giraffe. Künftige Aufgaben (Teil B) landen als eigener Ordner unter `results/`
-  mit `results.json` und `ratings.json` und fließen automatisch ein. Automatisch geprüfte Aufgaben
-  rechnen ihr Ergebnis ebenfalls in 0–5 um.
+- **Qualität**: Ø Sterne (0–5) je Aufgabe, dann Mittel über die Aufgaben; jede zählt gleich: `giraffe`
+  (von Hand bewertet) sowie `code`, `extraktion` und `kontext` aus `aufgaben` (5 × Anteil gelöst).
+  Von Hand vergebene Sterne haben Vorrang vor automatischen. Kontext-Stufen, die über die `ctx-size`
+  des Modells hinausgehen, zählen nicht mit und stehen im Bericht als „zu lang“.
+  Läufe mit `schnell` und `voll` werden gemittelt; für faire Vergleiche alle Modelle mit demselben Profil
+  und Seed laufen lassen.
 - **Tempo**: Index 0–100 relativ zum Besten der Auswahl, geometrisches Mittel aus Generierung, Prompt-Tempo,
   Agenten-Schleife und Antwortzeit (Parcours). Ohne Parcours-Lauf nur tok/s aus den Qualitätsaufgaben (`*`).
 - **Effizienz**: Energie je Aufgabe relativ zum Sparsamsten, nur für Kombinationen ab `--min-sterne` (Standard 3).
@@ -72,6 +77,8 @@ Unter `results/<befehl>/<Datum-Uhrzeit>/`:
   `<backend>/<Modell>.html` (die Giraffe), `results.csv/json`
   sowie `ratings.json` (Sterne)
 - `parcours`: `index.html`, `summary.json` (Mediane, auch als `--reference` nutzbar), `runs.csv` (Einzelläufe)
+- `aufgaben`: `index.html` (Sterne je Bereich, Kontext-Kurve, jede Aufgabe mit Detail), `results.json`,
+  `attempts.json`, `antworten/<backend>/<Modell>/*.md` (Aufgabe, Bewertung, Denkprozess, Antwort)
 - `korrektheit`: `index.html`, `summary.json`, `logs/` (Ausgabe von llama-perplexity).
   wikitext-2 wird einmalig nach `data/` geladen.
 
@@ -79,5 +86,7 @@ Ansehen: `python3 baenchie.py serve`, dann `http://<server>:8090`. Ohne Anmeldun
 
 ## Geplant
 
-- Teil B des Parcours: Qualitätsaufgaben mit automatischer Prüfung (OpenSCAD rendern und vermessen,
-  Unit-Tests, Tool-Aufrufe, Blindvergleich).
+- Weitere Bereiche für `aufgaben`: Werkzeuge (Tool-Aufrufe gegen eine Testumgebung), Anweisungen
+  (prüfbare Formvorgaben), Rechnen/Logik, Vision mit selbst erzeugten Bildern.
+- Grenzen: Schwierigkeits-Leiter, Agenten-Ausdauer (30–50 Schritte), Denk-Budget.
+- Szenario: ein Arbeitsablauf, der alle Fähigkeiten zusammen braucht.

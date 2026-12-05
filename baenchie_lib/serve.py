@@ -92,7 +92,8 @@ def giraffe_page(run: str) -> str:
 def overview() -> str:
     parts = [f"<!doctype html><meta charset=utf-8><title>baenchie</title>{STYLE}<h1>baenchie</h1>"
              "<p><a href='/rangliste'><b>Rangliste</b></a> · <a href='/stats'><b>Statistik</b></a></p>"]
-    for kind, title in (("giraffe", "Giraffen"), ("parcours", "Parcours"), ("korrektheit", "Korrektheit")):
+    for kind, title in (("giraffe", "Giraffen"), ("aufgaben", "Aufgaben"), ("parcours", "Parcours"),
+                        ("korrektheit", "Korrektheit")):
         runs = sorted((p for p in (RESULTS / kind).glob("*") if p.is_dir()), reverse=True)
         if not runs:
             continue
@@ -132,6 +133,9 @@ def ranking_page(query: str) -> str:
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
+    extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map,
+                      ".md": "text/plain; charset=utf-8"}
+
     def __init__(self, *a, **kw):
         super().__init__(*a, directory=str(RESULTS), **kw)
 

@@ -157,7 +157,7 @@ def write_report(rows, outdir: pathlib.Path):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="baenchie giraffe", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    add_common_args(ap, "giraffe_results")
+    add_common_args(ap, "giraffe")
     ap.add_argument("--max-tokens", type=int, default=16384)
     args = ap.parse_args(argv)
     resolve_compose(args)

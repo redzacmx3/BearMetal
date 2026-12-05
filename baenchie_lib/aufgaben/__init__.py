@@ -1,0 +1,89 @@
+"""Aufgabensatz für baenchie aufgaben: automatisch geprüfte Qualitätsaufgaben.
+
+Jeder Bereich liefert über generate(profil, seed) eine Liste von Task-Objekten. Alle Daten entstehen aus
+einem Zufallsgenerator mit festem Seed: gleicher Seed, gleiche Aufgaben; neuer Seed, neue Zahlen und Namen.
+So kann ein Modell nichts auswendig kennen und jeder Lauf ist wiederholbar.
+
+Eine Aufgabe bewertet sich selbst mit check(antwort, umgebung) -> (punkte 0..1, detail).
+reference ist eine richtige Antwort; baenchie.py aufgaben --selbsttest prüft damit alle Prüfer.
+"""
+import json
+import re
+from dataclasses import dataclass, field
+from typing import Callable
+
+SUITE_VERSION = "1"
+
+# Profile: wie viele Aufgaben je Bereich und wie oft jede läuft
+PROFILES = {
+    "schnell": {"wiederholungen": 1, "code": 4, "extraktion": 4, "kontext": [8, 32]},
+    "voll": {"wiederholungen": 3, "code": 10, "extraktion": 8, "kontext": [8, 32, 64, 120]},
+}
+
+
+@dataclass
+class Task:
+    id: str
+    bereich: str
+    prompt: str
+    check: Callable  # (antwort: str, umgebung) -> (float, str)
+    reference: str
+    seed: int = 0
+    max_tokens: int = None
+    meta: dict = field(default_factory=dict)
+
+
+def extract_block(text: str, lang: str):
+    """Letzten Codeblock der Sprache lang (oder ohne Angabe) holen."""
+    blocks = re.findall(r"```[ \t]*([A-Za-z0-9_+-]*)[^\n]*\n(.*?)```", text, re.S)
+    hits = [b for l, b in blocks if l.lower() == lang] or [b for l, b in blocks if not l]
+    return hits[-1].strip() if hits else None
+
+
+def extract_json(text: str):
+    """JSON aus der Antwort holen: zuerst ```json-Block, sonst das letzte {...} im Text."""
+    block = extract_block(text, "json")
+    candidates = [block] if block else []
+    depth, start = 0, None
+    spans = []
+    for i, ch in enumerate(text):
+        if ch == "{":
+            if depth == 0:
+                start = i
+            depth += 1
+        elif ch == "}" and depth:
+            depth -= 1
+            if depth == 0:
+                spans.append(text[start:i + 1])
+    candidates += reversed(spans)
+    for c in candidates:
+        try:
+            v = json.loads(c)
+            if isinstance(v, dict):
+                return v
+        except (json.JSONDecodeError, TypeError):
+            continue
+    return None
+
+
+def norm_text(v) -> str:
+    return re.sub(r"\s+", " ", str(v)).strip().casefold() if v is not None else ""
+
+
+def same_number(a, b, tol=0.011) -> bool:
+    try:
+        if isinstance(a, str):
+            a = a.replace("€", "").replace("kg", "").strip()
+            a = a.replace(".", "").replace(",", ".") if re.fullmatch(r"-?[\d.]+,\d+", a) else a
+        return abs(float(a) - float(b)) <= tol
+    except (TypeError, ValueError):
+        return False
+
+
+def generate(bereich: str, profil: str, seed: int) -> list:
+    from . import code, extraktion, kontext
+    mod = {"code": code, "extraktion": extraktion, "kontext": kontext}[bereich]
+    return mod.generate(PROFILES[profil], seed)
+
+
+BEREICHE = ["code", "extraktion", "kontext"]
