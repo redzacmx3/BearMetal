@@ -1,0 +1,93 @@
+"""baenchie rate: Sterne (0–5) für Giraffen vergeben.
+
+Skala:
+  0  Abbruch oder Token-Limit ohne Ergebnis (wird automatisch vergeben, wenn keine Giraffe entstand)
+  1  läuft nicht oder zeigt nichts
+  2  etwas erkennbar, aber keine Giraffe oder sie läuft nicht
+  3  erkennbare Giraffe, die sich bewegt
+  4  gute Proportionen, flüssiger Gang
+  5  überzeugend: Muster, Hals- und Beinbewegung stimmen
+
+Die Bewertung landet als ratings.json im jeweiligen Ergebnisordner. Ohne --run wird der jüngste
+Giraffen-Lauf genommen, der die Kombination aus Modell und Backend enthält.
+Bequemer geht es im Browser: baenchie.py serve
+
+Beispiele:
+  python3 baenchie.py rate "Qwen4|vulkan=5" "Qwen4|rocm=1"
+  python3 baenchie.py rate --run results/giraffe/20261204-2309 "Qwen4 - Fast|vulkan=3"
+"""
+import argparse
+import json
+import pathlib
+import sys
+
+from .common import ROOT
+
+GIRAFFE_DIR = ROOT / "results" / "giraffe"
+SCALE = {0: "Abbruch/Token-Limit", 1: "läuft nicht", 2: "keine Giraffe / läuft nicht",
+         3: "erkennbar, bewegt sich", 4: "gute Proportionen, flüssig", 5: "überzeugend"}
+
+
+def key(model: str, backend: str) -> str:
+    return f"{model}|{backend}"
+
+
+def load(run_dir: pathlib.Path) -> dict:
+    f = run_dir / "ratings.json"
+    return json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+
+
+def save(run_dir: pathlib.Path, model: str, backend: str, stars):
+    data = load(run_dir)
+    if stars is None:
+        data.pop(key(model, backend), None)
+    else:
+        data[key(model, backend)] = int(stars)
+    (run_dir / "ratings.json").write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def load_rows(run_dir: pathlib.Path) -> list:
+    f = run_dir / "results.json"
+    return json.loads(f.read_text(encoding="utf-8")) if f.exists() else []
+
+
+def effective(row: dict, ratings: dict):
+    """(Sterne, Quelle): manuell vergeben, automatisch 0 ohne Ergebnis, sonst (None, None)."""
+    k = key(row["model"], row["backend"])
+    if k in ratings:
+        return ratings[k], "manuell"
+    if row.get("error") or row.get("finish") == "length" or not row.get("html"):
+        return 0, "auto"
+    return None, None
+
+
+def runs(base: pathlib.Path = None) -> list:
+    base = base or GIRAFFE_DIR
+    return sorted((d for d in base.glob("*") if (d / "results.json").exists()), reverse=True)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="baenchie rate", description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("ratings", nargs="+", help='"Modell|backend=Sterne", z. B. "Qwen4|vulkan=5"; Sterne "-" löscht')
+    ap.add_argument("--run", help="Ergebnisordner eines Giraffen-Laufs (Standard: jüngster passender)")
+    args = ap.parse_args(argv)
+
+    for item in args.ratings:
+        try:
+            combo, stars = item.rsplit("=", 1)
+            model, backend = combo.rsplit("|", 1)
+            stars = None if stars.strip() == "-" else int(stars)
+            if stars is not None and not 0 <= stars <= 5:
+                raise ValueError
+        except ValueError:
+            sys.exit(f"Ungültig: {item!r} (Format: \"Modell|backend=0..5\")")
+        candidates = [pathlib.Path(args.run)] if args.run else runs()
+        target = next((d for d in candidates
+                       if any(r["model"] == model and r["backend"] == backend for r in load_rows(d))), None)
+        if not target:
+            print(f"  {model}|{backend}: kein Giraffen-Lauf gefunden")
+            continue
+        save(target, model, backend, stars)
+        label = "gelöscht" if stars is None else f"{'★' * stars}{'☆' * (5 - stars)} {stars} – {SCALE[stars]}"
+        print(f"  {model}|{backend}: {label}  ({target.name})")

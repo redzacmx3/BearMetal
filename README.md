@@ -12,14 +12,23 @@ Images `ghcr.io/ggml-org/llama.cpp:server-vulkan` / `server-rocm`.
 |---|---|
 | `giraffe` | Ein Prompt („laufende Giraffe in Three.js“, angelehnt an giraffebench.net) pro Modell und Backend. Ergebnis: HTML-Galerie zum Ansehen, dazu Tempo, VRAM, Energie. |
 | `parcours` | Performance-Parcours im Stil von 3DMark: Chat, Prompt-Tempo (4k/16k/64k), Agenten-Schleife mit Cache, lange Generierung (MTP), Vision. Median aus mehreren Läufen, Punktwert relativ zu einer Referenz. |
+| `korrektheit` | Perplexity auf wikitext-2 mit `llama-perplexity` (Images `full-vulkan`/`full-rocm`), gleiche GGUF und Einstellungen aus der `models.ini`. Zeigt, ob ein Backend messbar ungenauer rechnet (Abweichung > 1 % gilt als auffällig). `--kv preset f16` trennt den Einfluss des quantisierten KV-Caches. |
+| `rate` | Giraffen mit Sternen 0–5 bewerten (0 = Abbruch oder Token-Limit ohne Ergebnis, wird automatisch vergeben). |
+| `stats` | Statistik über alle Läufe: Ø Sterne je Modell und Backend, Ø Dauer, Ø Energie, tok/s, Paarvergleich Vulkan gegen ROCm mit Vorzeichentest, jüngste Korrektheits- und Parcours-Ergebnisse. `--html` schreibt `results/stats.html`. |
+| `serve` | Kleiner Webserver (Port 8090) auf `results/`: Übersicht, Giraffen mit klickbaren Sternen, Statistik unter `/stats`. |
 
 ```bash
 sudo python3 baenchie.py giraffe  --models "Qwen4" "Inkling-2-Mini" --backends vulkan rocm
 sudo python3 baenchie.py parcours --models "Qwen4" "Inkling-2-Mini"
+sudo python3 baenchie.py korrektheit --models "Qwen4" "Inkling-2-Mini"
+python3 baenchie.py rate "Qwen4|vulkan=5" "Qwen4|rocm=1"
+python3 baenchie.py stats
+python3 baenchie.py serve
 python3 baenchie.py parcours --help
 ```
 
-`sudo` wird für Docker gebraucht. Die Ergebnisdateien bekommt am Ende der aufrufende Benutzer.
+`sudo` wird für die Benchmarks (Docker) gebraucht, die Ergebnisdateien bekommt am Ende der aufrufende
+Benutzer. `rate`, `stats` und `serve` laufen ohne `sudo`.
 
 ## Voraussetzungen
 
@@ -47,9 +56,12 @@ Unter `results/<befehl>/<Datum-Uhrzeit>/`:
 
 - `giraffe`: `index.html` (Tabelle), `vs_<Modell>.html` (ROCm und Vulkan nebeneinander),
   `<backend>/<Modell>.html` (die Giraffe), `results.csv/json`
+  sowie `ratings.json` (Sterne)
 - `parcours`: `index.html`, `summary.json` (Mediane, auch als `--reference` nutzbar), `runs.csv` (Einzelläufe)
+- `korrektheit`: `index.html`, `summary.json`, `logs/` (Ausgabe von llama-perplexity).
+  wikitext-2 wird einmalig nach `data/` geladen.
 
-Ansehen: `cd results && python3 -m http.server 8090`
+Ansehen: `python3 baenchie.py serve`, dann `http://<server>:8090`. Ohne Anmeldung, also nur im Heimnetz.
 
 ## Geplant
 
