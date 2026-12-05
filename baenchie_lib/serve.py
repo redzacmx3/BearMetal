@@ -4,6 +4,7 @@ Startet einen kleinen Webserver auf dem Ergebnisordner:
   /             Übersicht aller Läufe
   /giraffe/<lauf>/  Giraffen eines Laufs mit klickbaren Sternen (0–5), wird sofort gespeichert
   /stats        Statistik (wie baenchie.py stats)
+  /rangliste    Bestenlisten mit Filtern (wie baenchie.py rangliste)
 
 Ohne Anmeldung, daher nur im Heimnetz betreiben. Ohne sudo starten, damit die Dateien dir gehören.
 
@@ -12,13 +13,16 @@ Beispiel:
   python3 baenchie.py serve --port 8091 --bind 127.0.0.1
 """
 import argparse
+import contextlib
 import html
+import io
 import http.server
 import json
 import re
 import urllib.parse
 from urllib.parse import quote
 
+from . import rangliste
 from . import ratings as rt
 from . import stats
 from .common import slug
@@ -78,7 +82,7 @@ def giraffe_page(run: str) -> str:
                  + f"<td>{link}</td>" + stars_widget(run, r, stars, src) + "</tr>")
     legend = " · ".join(f"{k} = {v}" for k, v in rt.SCALE.items())
     return (f"<!doctype html><meta charset=utf-8><title>Giraffen {run}</title>{STYLE}"
-            f"<p><a href='/'>← Übersicht</a> · <a href='/stats'>Statistik</a></p><h1>Giraffen {run}</h1>"
+            f"<p><a href='/'>← Übersicht</a> · <a href='/rangliste'>Rangliste</a> · <a href='/stats'>Statistik</a></p><h1>Giraffen {run}</h1>"
             f"<p style='color:#666;font-size:.9rem'>Sterne: {html.escape(legend)}. "
             "Klick speichert sofort. Ohne Ergebnis gilt automatisch 0.</p>"
             "<table><tr><th>Modell</th><th>Backend</th><th>tok/s</th><th>Tokens</th><th>Dauer min</th>"
@@ -87,7 +91,7 @@ def giraffe_page(run: str) -> str:
 
 def overview() -> str:
     parts = [f"<!doctype html><meta charset=utf-8><title>baenchie</title>{STYLE}<h1>baenchie</h1>"
-             "<p><a href='/stats'><b>Statistik</b></a></p>"]
+             "<p><a href='/rangliste'><b>Rangliste</b></a> · <a href='/stats'><b>Statistik</b></a></p>"]
     for kind, title in (("giraffe", "Giraffen"), ("parcours", "Parcours"), ("korrektheit", "Korrektheit")):
         runs = sorted((p for p in (RESULTS / kind).glob("*") if p.is_dir()), reverse=True)
         if not runs:
@@ -104,6 +108,27 @@ def overview() -> str:
                 items.append(f"<li><a href='/{kind}/{p.name}/index.html'>{p.name}</a></li>")
         parts.append(f"<h2>{title}</h2><ul>{''.join(items)}</ul>")
     return "".join(parts)
+
+
+def ranking_page(query: str) -> str:
+    q = urllib.parse.parse_qs(query)
+    argv = []
+    for k in ("nach", "backend", "max_vram", "min_sterne"):
+        v = (q.get(k) or [""])[0].strip()
+        if v:
+            argv += [f"--{k.replace('_', '-')}", v]
+    for k in ("modell", "gewichte"):
+        v = (q.get(k) or [""])[0].split()
+        if v:
+            argv += [f"--{k}", *v]
+    if q.get("pro_modell"):
+        argv.append("--pro-modell")
+    try:
+        with contextlib.redirect_stderr(io.StringIO()):
+            args = rangliste.parser().parse_args(argv)
+    except SystemExit:
+        args = rangliste.parser().parse_args([])
+    return rangliste.render_html(args, rangliste.build(args))
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -128,6 +153,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.send_text(200, overview())
         if path.rstrip("/") == "/stats":
             return self.send_text(200, stats.render_html(stats.compute()))
+        if path.rstrip("/") == "/rangliste":
+            return self.send_text(200, ranking_page(urllib.parse.urlparse(self.path).query))
         m = re.fullmatch(r"/giraffe/([^/]+)/(index\.html)?", path)
         if m and RUN_RE.match(m.group(1)) and (RESULTS / "giraffe" / m.group(1) / "results.json").exists():
             return self.send_text(200, giraffe_page(m.group(1)))

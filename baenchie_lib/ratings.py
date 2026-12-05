@@ -1,4 +1,4 @@
-"""baenchie rate: Sterne (0–5) für Giraffen vergeben.
+"""baenchie rate: Sterne (0–5) für Giraffen (und künftige Qualitätsaufgaben) vergeben.
 
 Skala:
   0  Abbruch oder Token-Limit ohne Ergebnis (wird automatisch vergeben, wenn keine Giraffe entstand)
@@ -56,7 +56,8 @@ def effective(row: dict, ratings: dict):
     k = key(row["model"], row["backend"])
     if k in ratings:
         return ratings[k], "manuell"
-    if row.get("error") or row.get("finish") == "length" or not row.get("html"):
+    # html nur prüfen, wo die Aufgabe eine Datei erzeugt (Giraffe); andere Aufgaben haben das Feld nicht
+    if row.get("error") or row.get("finish") == "length" or ("html" in row and not row["html"]):
         return 0, "auto"
     return None, None
 

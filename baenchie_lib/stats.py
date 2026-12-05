@@ -163,7 +163,7 @@ def render_html(d) -> str:
         "<style>body{font-family:sans-serif;margin:1rem;max-width:70rem}table{border-collapse:collapse;margin-bottom:1.5rem}"
         "td,th{border:1px solid #ccc;padding:.3rem .5rem;text-align:right}td:first-child{text-align:left}"
         "td:nth-child(2){color:#c80;text-align:left}tr:nth-child(even){background:#f4f4f4}.warn{color:#b00}</style>"
-        "<p><a href='/'>← Übersicht</a></p><h1>baenchie · Statistik</h1>",
+        "<p><a href='/'>← Übersicht</a> · <a href='/rangliste'>Rangliste</a></p><h1>baenchie · Statistik</h1>",
         f"<h2>Giraffen ({d['n_records']} Läufe)</h2><table><tr><th>Modell</th><th>Ø Sterne</th><th>Vulkan</th>"
         "<th>ROCm</th><th>Ø Dauer min</th><th>Ø Energie Wh</th><th>tok/s Vulkan</th><th>tok/s ROCm</th>"
         f"<th>unbewertet</th></tr>{giraffe}</table>",
@@ -177,7 +177,7 @@ def render_html(d) -> str:
     run, rows = d["korrektheit"]
     if rows:
         body = "".join(
-            row([r["model"], r["backend"], r["kv"], f"{r['ppl']:.4f} ± {r['ppl_err']:.4f}",
+            row([r["model"], r["backend"], r["kv"], f"{r['ppl']:.4f}" + (f" ± {r['ppl_err']:.4f}" if r.get("ppl_err") is not None else ""),
                  f"{r['delta_pct']:+.2f} %" if "delta_pct" in r else "Referenz",
                  "⚠ auffällig" if r.get("auffaellig") else ""]) for r in rows if "ppl" in r)
         parts.append(f"<h2>Korrektheit (Lauf {run})</h2><table><tr><th>Modell</th><th>Backend</th><th>KV</th>"

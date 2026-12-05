@@ -14,6 +14,7 @@ Images `ghcr.io/ggml-org/llama.cpp:server-vulkan` / `server-rocm`.
 | `parcours` | Performance-Parcours im Stil von 3DMark: Chat, Prompt-Tempo (4k/16k/64k), Agenten-Schleife mit Cache, lange Generierung (MTP), Vision. Median aus mehreren Läufen, Punktwert relativ zu einer Referenz. |
 | `korrektheit` | Perplexity auf wikitext-2 mit `llama-perplexity` (Images `full-vulkan`/`full-rocm`), gleiche GGUF und Einstellungen aus der `models.ini`. Zeigt, ob ein Backend messbar ungenauer rechnet (Abweichung > 1 % gilt als auffällig). `--kv preset f16` trennt den Einfluss des quantisierten KV-Caches. |
 | `rate` | Giraffen mit Sternen 0–5 bewerten (0 = Abbruch oder Token-Limit ohne Ergebnis, wird automatisch vergeben). |
+| `rangliste` | Bestenlisten über alle Läufe. Ohne Option: Sieger je Wertung. `--nach gesamt/qualitaet/tempo/effizienz/vram/korrektheit/giraffe/chat/pp/agent/gen/vision`. Filter: `--backend`, `--modell`, `--max-vram`, `--pro-modell`, `--top`; `--gewichte` und `--min-sterne` steuern die Gesamtwertung. Auch im Browser unter `/rangliste`. |
 | `stats` | Statistik über alle Läufe: Ø Sterne je Modell und Backend, Ø Dauer, Ø Energie, tok/s, Paarvergleich Vulkan gegen ROCm mit Vorzeichentest, jüngste Korrektheits- und Parcours-Ergebnisse. `--html` schreibt `results/stats.html`. |
 | `serve` | Kleiner Webserver (Port 8090) auf `results/`: Übersicht, Giraffen mit klickbaren Sternen, Statistik unter `/stats`. |
 
@@ -22,6 +23,7 @@ sudo python3 baenchie.py giraffe  --models "Qwen4" "Inkling-2-Mini" --backends v
 sudo python3 baenchie.py parcours --models "Qwen4" "Inkling-2-Mini"
 sudo python3 baenchie.py korrektheit --models "Qwen4" "Inkling-2-Mini"
 python3 baenchie.py rate "Qwen4|vulkan=5" "Qwen4|rocm=1"
+python3 baenchie.py rangliste --nach gesamt --pro-modell
 python3 baenchie.py stats
 python3 baenchie.py serve
 python3 baenchie.py parcours --help
@@ -29,6 +31,18 @@ python3 baenchie.py parcours --help
 
 `sudo` wird für die Benchmarks (Docker) gebraucht, die Ergebnisdateien bekommt am Ende der aufrufende
 Benutzer. `rate`, `stats` und `serve` laufen ohne `sudo`.
+
+## Wertungen
+
+- **Qualität**: Ø Sterne (0–5) je Qualitätsaufgabe, dann Mittel über die Aufgaben, jede Aufgabe zählt gleich.
+  Bisher gibt es nur die Giraffe. Künftige Aufgaben (Teil B) landen als eigener Ordner unter `results/`
+  mit `results.json` und `ratings.json` und fließen automatisch ein. Automatisch geprüfte Aufgaben
+  rechnen ihr Ergebnis ebenfalls in 0–5 um.
+- **Tempo**: Index 0–100 relativ zum Besten der Auswahl, geometrisches Mittel aus Generierung, Prompt-Tempo,
+  Agenten-Schleife und Antwortzeit (Parcours). Ohne Parcours-Lauf nur tok/s aus den Qualitätsaufgaben (`*`).
+- **Effizienz**: Energie je Aufgabe relativ zum Sparsamsten, nur für Kombinationen ab `--min-sterne` (Standard 3).
+- **Gesamt**: Qualität 50 %, Tempo 30 %, Effizienz 20 % (`--gewichte`). Unter der Mindestqualität zählt die
+  Effizienz als 0, damit ein schnelles Modell mit schlechten Ergebnissen nicht nach oben rutscht.
 
 ## Voraussetzungen
 
