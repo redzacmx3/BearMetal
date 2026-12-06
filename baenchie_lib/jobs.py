@@ -47,7 +47,9 @@ def _get(url, timeout=3):
 def _docker(*args):
     try:
         r = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=10)
-        return r.returncode, (r.stdout or r.stderr).strip()
+        # bei Fehlern schreibt docker oft eine Leerzeile nach stdout und die Meldung nach stderr
+        out = r.stdout.strip() if r.returncode == 0 else (r.stderr.strip() or r.stdout.strip())
+        return r.returncode, out
     except FileNotFoundError:
         return 127, "docker nicht gefunden"
     except subprocess.TimeoutExpired:
@@ -85,8 +87,12 @@ def status() -> dict:
     else:
         s["docker"] = {"ok": False, "text": out[:200] or f"docker inspect Fehler {rc}"}
     rc, out = _docker("image", "inspect", "--format", "{{.Id}}", IMAGE)
-    s["sandbox"] = {"ok": rc == 0, "text": f"{IMAGE} vorhanden" if rc == 0 else
-                    f"{IMAGE} fehlt (wird beim ersten Aufgabenlauf geladen)"}
+    if rc == 0:
+        s["sandbox"] = {"ok": True, "text": f"{IMAGE} vorhanden"}
+    elif "no such" in out.lower():
+        s["sandbox"] = {"ok": False, "text": f"{IMAGE} fehlt (wird beim ersten Aufgabenlauf geladen)"}
+    else:
+        s["sandbox"] = {"ok": False, "text": f"{IMAGE} nicht prüfbar: {out[:150]}"}
 
     try:
         from .common import find_amd_device
