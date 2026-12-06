@@ -4,12 +4,16 @@ Startet einen kleinen Webserver auf dem Ergebnisordner:
   /             Übersicht aller Läufe
   /giraffe/<lauf>/  Giraffen eines Laufs mit klickbaren Sternen (0–5), wird sofort gespeichert
   /stats        Statistik (wie baenchie.py stats)
-  /rangliste    Bestenlisten mit Filtern (wie baenchie.py rangliste)
+  /rangliste    Bestenlisten mit Filtern und Empfehlungen je Einsatzgebiet
+  /lauf         Läufe starten (Aufgaben, Giraffe, Parcours, Korrektheit, Selbsttest), Serverstatus, Live-Log
 
-Ohne Anmeldung, daher nur im Heimnetz betreiben. Ohne sudo starten, damit die Dateien dir gehören.
+Ohne Anmeldung, daher nur im Heimnetz betreiben. Zum Ansehen und Bewerten reicht ein normaler Benutzer.
+Zum Starten von Läufen braucht serve Docker-Rechte: mit sudo starten (Dateien bekommen trotzdem deinen
+Benutzer) oder den Benutzer in die Gruppe docker aufnehmen.
 
 Beispiel:
   python3 baenchie.py serve            # http://<server>:8090
+  sudo python3 baenchie.py serve       # mit Lauf-Start über /lauf
   python3 baenchie.py serve --port 8091 --bind 127.0.0.1
 """
 import argparse
@@ -22,10 +26,11 @@ import re
 import urllib.parse
 from urllib.parse import quote
 
-from . import rangliste
+from . import jobs, rangliste
 from . import ratings as rt
 from . import stats
 from .common import slug
+from .lauf_page import PAGE as LAUF_PAGE
 
 RESULTS = stats.RESULTS
 RUN_RE = re.compile(r"^[0-9]{8}-[0-9]{4}$")
@@ -91,7 +96,8 @@ def giraffe_page(run: str) -> str:
 
 def overview() -> str:
     parts = [f"<!doctype html><meta charset=utf-8><title>baenchie</title>{STYLE}<h1>baenchie</h1>"
-             "<p><a href='/rangliste'><b>Rangliste</b></a> · <a href='/stats'><b>Statistik</b></a></p>"]
+             "<p><a href='/lauf'><b>Lauf starten</b></a> · <a href='/rangliste'><b>Rangliste</b></a> · "
+             "<a href='/stats'><b>Statistik</b></a></p>"]
     for kind, title in (("giraffe", "Giraffen"), ("aufgaben", "Aufgaben"), ("parcours", "Parcours"),
                         ("korrektheit", "Korrektheit")):
         runs = sorted((p for p in (RESULTS / kind).glob("*") if p.is_dir()), reverse=True)
@@ -151,12 +157,27 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def send_json(self, code, obj):
+        return self.send_text(code, json.dumps(obj, ensure_ascii=False, default=str), "application/json; charset=utf-8")
+
+    def read_json(self):
+        n = int(self.headers.get("Content-Length", 0))
+        if n > 100_000:
+            raise ValueError("Anfrage zu groß")
+        return json.loads(self.rfile.read(n) or b"{}")
+
     def do_GET(self):
         path = urllib.parse.unquote(urllib.parse.urlparse(self.path).path)
         if path in ("/", "/index.html"):
             return self.send_text(200, overview())
         if path.rstrip("/") == "/stats":
             return self.send_text(200, stats.render_html(stats.compute()))
+        if path.rstrip("/") == "/lauf":
+            return self.send_text(200, LAUF_PAGE)
+        if path == "/api/status":
+            return self.send_json(200, jobs.status())
+        if path == "/api/job":
+            return self.send_json(200, jobs.job_info())
         if path.rstrip("/") == "/rangliste":
             return self.send_text(200, ranking_page(urllib.parse.urlparse(self.path).query))
         m = re.fullmatch(r"/giraffe/([^/]+)/(index\.html)?", path)
@@ -165,10 +186,18 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         return super().do_GET()
 
     def do_POST(self):
+        if self.path in ("/api/job", "/api/job/stop"):
+            try:
+                p = self.read_json()
+                if self.path == "/api/job":
+                    return self.send_json(200, jobs.start(p))
+                return self.send_json(200, jobs.stop(bool(p.get("force"))))
+            except (ValueError, json.JSONDecodeError) as e:
+                return self.send_json(400, {"error": str(e)})
         if self.path != "/api/rate":
             return self.send_text(404, "{}", "application/json")
         try:
-            p = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+            p = self.read_json()
             run, model, backend, stars = p["run"], p["model"], p["backend"], p.get("stars")
             d = RESULTS / "giraffe" / run
             if not RUN_RE.match(run) or not (d / "results.json").exists():
@@ -179,6 +208,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if stars is not None and (not isinstance(stars, int) or not 0 <= stars <= 5):
                 raise ValueError("Sterne müssen 0–5 sein")
             rt.save(d, model, backend, stars)
+            jobs._owner_fix(d / "ratings.json")
             eff, src = rt.effective(row, rt.load(d))
             return self.send_text(200, json.dumps({"stars": eff, "source": src}), "application/json")
         except Exception as e:
@@ -190,7 +220,10 @@ def main(argv=None):
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", type=int, default=8090)
     ap.add_argument("--bind", default="0.0.0.0")
+    ap.add_argument("--llama-port", type=int, default=8080, help="Port des llama-servers (Status und Läufe)")
+    ap.add_argument("--container", default="llamav2", help="Name des llama-Containers")
     args = ap.parse_args(argv)
+    jobs.CONFIG.update(container=args.container, llama_port=args.llama_port)
     RESULTS.mkdir(parents=True, exist_ok=True)
     srv = http.server.ThreadingHTTPServer((args.bind, args.port), Handler)
     print(f"baenchie läuft auf http://{args.bind}:{args.port}  (Strg+C beendet)")

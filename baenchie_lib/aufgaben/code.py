@@ -7,7 +7,7 @@ Bewertung: 1, wenn alle Tests bestehen, sonst 0 (wie pass@1). Das Detail nennt d
 import random
 import string
 
-from . import Task, extract_block
+from . import Task, code_schwer, extract_block
 
 SUFFIX = ("\n\nAntworte mit genau einem ```python-Codeblock, der die vollständige Funktion enthält "
           "(Importe aus der Standardbibliothek erlaubt). Keine Beispielaufrufe, keine Ein- oder Ausgaben.")
@@ -321,6 +321,8 @@ def dauer_in_sekunden(s):
 
 
 TEMPLATES = [_rle, _intervalle, _datum, _binaersuche, _woerter, _isbn, _spirale, _csv, _eindeutig, _dauer]
+TEMPLATES += code_schwer.TEMPLATES  # ab Index 10: schwere Vorlagen
+BY_NAME = {t.__name__.strip("_"): (i, t) for i, t in enumerate(TEMPLATES)}
 
 
 def _expected(ref: str, name: str, cases: list) -> list:
@@ -332,7 +334,8 @@ def _expected(ref: str, name: str, cases: list) -> list:
 
 def generate(profile: dict, seed: int) -> list:
     tasks = []
-    for i, tpl in enumerate(TEMPLATES[:profile["code"]]):
+    for template_name in profile["code"]:
+        i, tpl = BY_NAME[template_name]
         rng = random.Random(f"code-{seed}-{i}")
         name, spec, ref, cases = tpl(rng)
         spec_cases = _expected(ref, name, cases)
@@ -353,5 +356,5 @@ def generate(profile: dict, seed: int) -> list:
 
         tasks.append(Task(id=f"code/{tpl.__name__.strip('_')}", bereich="code", prompt=spec + SUFFIX,
                           check=check, reference=f"```python\n{ref}```", seed=seed,
-                          meta={"tests": len(spec_cases)}))
+                          meta={"tests": len(spec_cases), "schwer": i >= 10}))
     return tasks

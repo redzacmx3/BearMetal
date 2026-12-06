@@ -12,12 +12,18 @@ import re
 from dataclasses import dataclass, field
 from typing import Callable
 
-SUITE_VERSION = "1"
+SUITE_VERSION = "2"
+# v2: Extraktion streng (ein Dokument zählt nur ganz richtig), schwere Varianten, harte Code-Aufgaben,
+#     Kontext mit Korrekturketten und vier Fragen, neuer Bereich agent (Werkzeug-Aufrufe)
 
 # Profile: wie viele Aufgaben je Bereich und wie oft jede läuft
 PROFILES = {
-    "schnell": {"wiederholungen": 1, "code": 4, "extraktion": 4, "kontext": [8, 32]},
-    "voll": {"wiederholungen": 3, "code": 10, "extraktion": 8, "kontext": [8, 32, 64, 120]},
+    "schnell": {"wiederholungen": 1, "code": ["rle", "datum", "ausdruck", "topo"], "extraktion": 4,
+                "kontext": [8, 32], "agent": ["nachbestellung", "kundenrecherche"]},
+    "voll": {"wiederholungen": 3, "code": ["rle", "intervalle", "datum", "binaersuche", "woerter", "isbn", "spirale",
+                                          "csv", "eindeutig", "dauer", "ausdruck", "topo", "arbeitstage", "lru"],
+             "extraktion": 8, "kontext": [8, 32, 64, 120],
+             "agent": ["nachbestellung", "kundenrecherche", "ausfall", "terminsuche"]},
 }
 
 
@@ -31,6 +37,11 @@ class Task:
     seed: int = 0
     max_tokens: int = None
     meta: dict = field(default_factory=dict)
+    # nur Agenten-Aufgaben: Werkzeuge (OpenAI-Format), frische Testumgebung je Versuch,
+    # und die Aufrufe einer richtigen Lösung für den Selbsttest
+    tools: list = None
+    world_factory: Callable = None
+    reference_calls: list = None
 
 
 def extract_block(text: str, lang: str):
@@ -81,9 +92,9 @@ def same_number(a, b, tol=0.011) -> bool:
 
 
 def generate(bereich: str, profil: str, seed: int) -> list:
-    from . import code, extraktion, kontext
-    mod = {"code": code, "extraktion": extraktion, "kontext": kontext}[bereich]
+    from . import agent, code, extraktion, kontext
+    mod = {"code": code, "extraktion": extraktion, "kontext": kontext, "agent": agent}[bereich]
     return mod.generate(PROFILES[profil], seed)
 
 
-BEREICHE = ["code", "extraktion", "kontext"]
+BEREICHE = ["code", "extraktion", "kontext", "agent"]

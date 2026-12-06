@@ -4,10 +4,12 @@ Bereiche:
   code        Funktionen schreiben und Fehler beheben, geprüft mit versteckten Unit-Tests (in einer Sandbox)
   extraktion  Rechnung, Terminmail, Lieferavis, Adressänderung -> JSON, Feld für Feld geprüft
   kontext     Kontext-Leiter 8k–120k: neuesten Stand finden, Fakten verknüpfen, zusammenrechnen
+  agent       mehrstufige Aufgaben mit Werkzeug-Aufrufen (Lager, Kunden, Kalender); geprüft wird der Endzustand.
+              Braucht einen llama-server mit Werkzeug-Unterstützung (--jinja).
 
 Profile:
-  schnell  4 Code-, 4 Extraktionsaufgaben, Kontext 8k/32k, je 1 Durchgang (etwa 5–15 min je Kombination)
-  voll     10 Code-, 8 Extraktionsaufgaben, Kontext 8k–120k, je 3 Durchgänge mit verschiedenen Seeds
+  schnell  4 Code- (2 schwer), 4 Extraktionsaufgaben, Kontext 8k/32k, 2 Agenten-Szenarien, je 1 Durchgang
+  voll     14 Code-, 8 Extraktionsaufgaben, Kontext 8k–120k, 4 Agenten-Szenarien, je 3 Durchgänge
 
 Alle Aufgaben entstehen aus einem Seed (Standard 1): gleiche Aufgaben für alle Modelle, wiederholbar,
 mit --seed neue Zahlen und Namen. Jeder Bereich ergibt 0–5 Sterne (5 × Anteil gelöst) und fließt so
@@ -33,14 +35,73 @@ from urllib.parse import quote
 
 from . import aufgaben as A
 from .aufgaben.sandbox import Sandbox
-from .common import (Sampler, add_common_args, find_amd_device, find_power_file, finish, resolve_compose,
+from .common import (Sampler, add_common_args, find_amd_device, find_power_file, finish, give_back,
+                     resolve_compose,
                      restart_backend, slug)
 from .parcours import post
 
 
 class Env:
-    def __init__(self, sandbox):
+    def __init__(self, sandbox, world=None):
         self.sandbox = sandbox
+        self.world = world
+
+
+MAX_SCHRITTE = 20
+
+
+def ask_agent(args, model, task, max_tokens) -> dict:
+    """Werkzeug-Schleife: Modell ruft Werkzeuge, wir führen sie in einer frischen Testumgebung aus."""
+    world = task.world_factory()
+    msgs = [{"role": "user", "content": task.prompt}]
+    log, tot = [], {"wall_s": 0.0, "prompt_tok": 0, "gen_tok": 0, "pred_ms": 0.0, "pp_ms": 0.0}
+    content, reasoning, finish = "", "", ""
+    for schritt in range(1, MAX_SCHRITTE + 1):
+        payload = {"model": model, "messages": msgs, "tools": task.tools, "tool_choice": "auto",
+                   "max_tokens": max_tokens, "seed": task.seed, "stream": False}
+        if args.greedy:
+            payload["temperature"] = 0
+        try:
+            data, wall = post(f"http://127.0.0.1:{args.port}", payload, args.timeout)
+        except RuntimeError as e:
+            if "jinja" in str(e).lower():
+                raise RuntimeError(f"Server ohne Werkzeug-Unterstützung (llama-server mit --jinja starten): {e}")
+            raise
+        t = data.get("timings", {})
+        tot["wall_s"] += wall
+        tot["prompt_tok"] += t.get("prompt_n", 0)
+        tot["gen_tok"] += t.get("predicted_n", 0)
+        tot["pred_ms"] += t.get("predicted_ms", 0)
+        tot["pp_ms"] += t.get("prompt_ms", 0)
+        ch = data["choices"][0]
+        m = ch["message"]
+        finish = ch.get("finish_reason", "")
+        if m.get("reasoning_content"):
+            reasoning += f"[Schritt {schritt}] {m['reasoning_content']}\n\n"
+        calls = m.get("tool_calls") or []
+        if not calls or finish == "length":
+            content = m.get("content") or ""
+            break
+        msgs.append({"role": "assistant", "content": m.get("content") or "", "tool_calls": calls})
+        for c in calls:
+            name = c.get("function", {}).get("name", "")
+            raw = c.get("function", {}).get("arguments") or "{}"
+            try:
+                a = json.loads(raw) if isinstance(raw, str) else raw
+                res = world.call(name, a) if isinstance(a, dict) else {"fehler": "Argumente müssen ein Objekt sein"}
+            except json.JSONDecodeError:
+                a, res = raw, {"fehler": "Argumente sind kein gültiges JSON"}
+            out = json.dumps(res, ensure_ascii=False, default=str)
+            log.append(f"{schritt}. `{name}({json.dumps(a, ensure_ascii=False)})` → `{out[:400]}`")
+            msgs.append({"role": "tool", "tool_call_id": c.get("id", ""), "name": name, "content": out})
+    else:
+        finish = "schritte"
+    gen_s = tot["pred_ms"] / 1000
+    return {"content": content, "reasoning": reasoning, "finish": finish, "wall_s": tot["wall_s"],
+            "prompt_tok": tot["prompt_tok"], "gen_tok": tot["gen_tok"],
+            "tg_tok_s": tot["gen_tok"] / gen_s if gen_s else 0,
+            "pp_tok_s": tot["prompt_tok"] / (tot["pp_ms"] / 1000) if tot["pp_ms"] else 0,
+            "world": world, "protokoll": log, "schritte": schritt}
 
 
 def ask(args, model, prompt, max_tokens, seed) -> dict:
@@ -89,7 +150,10 @@ def run_combo(args, dev, backend, model, outdir, env):
             sampler.start()
         for rep, task in todo:
             try:
-                r = ask(args, model, task.prompt, task.max_tokens or args.max_tokens, task.seed)
+                if task.tools:
+                    r = ask_agent(args, model, task, task.max_tokens or args.max_tokens)
+                else:
+                    r = ask(args, model, task.prompt, task.max_tokens or args.max_tokens, task.seed)
             except Exception as e:
                 msg = str(e)
                 r = {"error": msg[:300], "zu_lang": "exceed" in msg.lower() or "context" in msg.lower()}
@@ -111,16 +175,20 @@ def run_combo(args, dev, backend, model, outdir, env):
                 a.update(status="Fehler", score=0.0, detail=r["error"])
             elif r["finish"] == "length":
                 a.update(status="Token-Limit", score=0.0, detail="Antwort am Token-Limit abgeschnitten")
+            elif r["finish"] == "schritte":
+                a.update(status="falsch", score=0.0, detail=f"nach {MAX_SCHRITTE} Schritten nicht fertig")
             else:
-                score, detail = task.check(r["content"], env)
+                score, detail = task.check(r["content"], Env(env.sandbox, r.get("world")))
                 a.update(status="ok" if score == 1 else "teilweise" if score > 0 else "falsch",
                          score=round(score, 3), detail=detail)
-            for k in ("wall_s", "prompt_tok", "gen_tok", "tg_tok_s", "pp_tok_s", "finish"):
+            for k in ("wall_s", "prompt_tok", "gen_tok", "tg_tok_s", "pp_tok_s", "finish", "schritte"):
                 if k in r:
                     a[k] = round(r[k], 2) if isinstance(r[k], float) else r[k]
             (adir / fname).write_text(
                 f"# {task.id} · Durchgang {rep + 1} · Seed {task.seed}\n\n## Aufgabe\n\n{task.prompt[:4000]}"
                 f"{' […]' if len(task.prompt) > 4000 else ''}\n\n## Bewertung\n\n{a.get('status')}: {a.get('detail', '')}\n\n"
+                + ("## Werkzeug-Aufrufe\n\n" + "\n".join(f"- {x}" for x in r["protokoll"]) + "\n\n"
+                   if r.get("protokoll") is not None else "")
                 + (f"## Denkprozess\n\n{r['reasoning']}\n\n" if r.get("reasoning") else "")
                 + f"## Antwort\n\n{r.get('content', r.get('error', ''))}\n", encoding="utf-8")
             attempts.append(a)
@@ -232,8 +300,15 @@ def selbsttest(args):
     for bereich in A.BEREICHE:
         for seed in (args.seed, args.seed + 1):
             for t in A.generate(bereich, "voll", seed):
-                good, gd = t.check(t.reference, env)
-                wrong, _ = t.check("Ich weiß es nicht.", env)
+                if t.tools:  # Agent: Referenz-Aufrufe ausführen, dann prüfen; leere Umgebung muss 0 ergeben
+                    w = t.world_factory()
+                    for c, a in t.reference_calls:
+                        w.call(c, a)
+                    good, gd = t.check(t.reference, Env(env.sandbox, w))
+                    wrong, _ = t.check("Ich weiß es nicht.", Env(env.sandbox, t.world_factory()))
+                else:
+                    good, gd = t.check(t.reference, env)
+                    wrong, _ = t.check("Ich weiß es nicht.", env)
                 ok = good == 1 and wrong == 0
                 bad += not ok
                 print(f"  {'ok ' if ok else 'FEHLER'} {t.id:28s} Seed {seed}  Referenz {good:.2f}  leer {wrong:.2f}"
@@ -291,6 +366,10 @@ def main(argv=None):
     outdir = pathlib.Path(args.out) / now.strftime("%Y%m%d-%H%M")
     if outdir.exists():
         outdir = pathlib.Path(args.out) / now.strftime("%Y%m%d-%H%M%S")
+    i, base = 2, outdir
+    while outdir.exists():
+        outdir = base.with_name(f"{base.name}-{i}")
+        i += 1
     outdir.mkdir(parents=True, exist_ok=True)
     print(f"Profil {args.profil}, Seed {args.seed}, Bereiche {', '.join(args.bereiche)}. Ausgabe: {outdir}")
 
@@ -305,4 +384,6 @@ def main(argv=None):
     finally:
         if not args.ohne_neustart:
             finish(args)
+        else:
+            give_back(args.out)
     print(f"\nFertig: {outdir / 'index.html'}")

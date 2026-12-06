@@ -12,12 +12,12 @@ Images `ghcr.io/ggml-org/llama.cpp:server-vulkan` / `server-rocm`.
 |---|---|
 | `giraffe` | Ein Prompt („laufende Giraffe in Three.js“, angelehnt an giraffebench.net) pro Modell und Backend. Ergebnis: HTML-Galerie zum Ansehen, dazu Tempo, VRAM, Energie. |
 | `parcours` | Performance-Parcours im Stil von 3DMark: Chat, Prompt-Tempo (4k/16k/64k), Agenten-Schleife mit Cache, lange Generierung (MTP), Vision. Median aus mehreren Läufen, Punktwert relativ zu einer Referenz. |
-| `aufgaben` | Automatisch geprüfte Qualitätsaufgaben, Teil B: **Code** (Funktionen schreiben und Fehler beheben, versteckte Unit-Tests in einem Wegwerf-Container ohne Netz), **Extraktion** (Rechnung, Terminmail, Lieferavis, Adressänderung → JSON, mit kleinen Rechenschritten), **Kontext-Leiter** (8k–120k: neuesten Stand finden, Fakten verknüpfen, zusammenrechnen). Profile `schnell` und `voll`, Aufgaben aus einem Seed. Jeder Bereich ergibt 0–5 Sterne und zählt in der Rangliste zur Qualität. `--selbsttest` prüft Prüfer und Sandbox ohne Modell, `--zeige <aufgabe>` zeigt einen Prompt. |
+| `aufgaben` | Automatisch geprüfte Qualitätsaufgaben, Teil B: **Code** (Funktionen schreiben und Fehler beheben, versteckte Unit-Tests in einem Wegwerf-Container ohne Netz), **Extraktion** (Rechnung, Terminmail, Lieferavis, Adressänderung → JSON, mit kleinen Rechenschritten), **Kontext-Leiter** (8k–120k: neuesten Stand finden, Korrekturketten, Fakten verknüpfen, zusammenrechnen), **Agent** (mehrstufige Szenarien mit Werkzeug-Aufrufen gegen eine Testumgebung: Nachbestellung, Kundenrecherche, Lieferantenausfall, Terminsuche; geprüft wird der Endzustand, braucht `--jinja`). Profile `schnell` und `voll`, Aufgaben aus einem Seed. Jeder Bereich ergibt 0–5 Sterne und zählt in der Rangliste zur Qualität. `--selbsttest` prüft Prüfer und Sandbox ohne Modell, `--zeige <aufgabe>` zeigt einen Prompt. |
 | `korrektheit` | Perplexity auf wikitext-2 mit `llama-perplexity` (Images `full-vulkan`/`full-rocm`), gleiche GGUF und Einstellungen aus der `models.ini`. Zeigt, ob ein Backend messbar ungenauer rechnet (Abweichung > 1 % gilt als auffällig). `--kv preset f16` trennt den Einfluss des quantisierten KV-Caches. |
 | `rate` | Giraffen mit Sternen 0–5 bewerten (0 = Abbruch oder Token-Limit ohne Ergebnis, wird automatisch vergeben). |
-| `rangliste` | Bestenlisten über alle Läufe. Ohne Option: Sieger je Wertung. `--nach gesamt/qualitaet/tempo/effizienz/vram/korrektheit/giraffe/chat/pp/agent/gen/vision`. Filter: `--backend`, `--modell`, `--max-vram`, `--pro-modell`, `--top`; `--gewichte` und `--min-sterne` steuern die Gesamtwertung. Auch im Browser unter `/rangliste`. |
+| `rangliste` | Bestenlisten über alle Läufe. Ohne Option: Sieger je Wertung. `--nach gesamt/qualitaet/tempo/effizienz/vram/korrektheit/giraffe/chat/pp/agent/gen/vision`. Filter: `--backend`, `--modell`, `--max-vram`, `--pro-modell`, `--top`; `--gewichte` und `--min-sterne` steuern die Gesamtwertung. `--empfehlung` zeigt das beste Modell je Einsatzgebiet (Programmieren, Agenten, Büro, lange Texte, Kreativ/Visuell, schneller Chat, sparsam, Allrounder) samt schnellerer Alternative. Auch im Browser unter `/rangliste`. |
 | `stats` | Statistik über alle Läufe: Ø Sterne je Modell und Backend, Ø Dauer, Ø Energie, tok/s, Paarvergleich Vulkan gegen ROCm mit Vorzeichentest, jüngste Korrektheits- und Parcours-Ergebnisse. `--html` schreibt `results/stats.html`. |
-| `serve` | Kleiner Webserver (Port 8090) auf `results/`: Übersicht, Giraffen mit klickbaren Sternen, Statistik unter `/stats`. |
+| `serve` | Kleiner Webserver (Port 8090) auf `results/`: Übersicht, Giraffen mit klickbaren Sternen, Statistik unter `/stats`, Rangliste mit Empfehlungen, und unter `/lauf` Läufe starten: Status von llama-server (`/health`, geladene Modelle), Container und Backend, GPU-VRAM und Sandbox, Formular für alle Tests inklusive Selbsttest, Live-Log, Stoppen. Ein Job zur Zeit, Log in `results/jobs/`. Zum Starten braucht `serve` Docker-Rechte (`sudo` oder Gruppe `docker`). |
 
 ```bash
 sudo python3 baenchie.py giraffe  --models "Qwen4" "Inkling-2-Mini" --backends vulkan rocm
@@ -33,19 +33,26 @@ python3 baenchie.py parcours --help
 ```
 
 `sudo` wird für die Benchmarks (Docker) gebraucht, die Ergebnisdateien bekommt am Ende der aufrufende
-Benutzer. `rate`, `stats` und `serve` laufen ohne `sudo`.
+Benutzer. `rate`, `stats` und `serve` laufen ohne `sudo`; nur wer über `/lauf` Benchmarks starten will,
+startet `sudo python3 baenchie.py serve` (Dateien gehören trotzdem dem eigenen Benutzer).
 
 ## Wertungen
 
 - **Qualität**: Ø Sterne (0–5) je Aufgabe, dann Mittel über die Aufgaben; jede zählt gleich: `giraffe`
-  (von Hand bewertet) sowie `code`, `extraktion` und `kontext` aus `aufgaben` (5 × Anteil gelöst).
+  (von Hand bewertet) sowie `code`, `extraktion`, `kontext` und `agent` aus `aufgaben` (5 × Anteil gelöst).
   Von Hand vergebene Sterne haben Vorrang vor automatischen. Kontext-Stufen, die über die `ctx-size`
   des Modells hinausgehen, zählen nicht mit und stehen im Bericht als „zu lang“.
-  Läufe mit `schnell` und `voll` werden gemittelt; für faire Vergleiche alle Modelle mit demselben Profil
-  und Seed laufen lassen.
+  Aus `aufgaben` zählt nur der neueste Aufgabensatz (derzeit v2) und je Modell, Backend und Bereich nur das
+  größte vorhandene Profil (`voll` vor `schnell`). Ältere Läufe bleiben gespeichert, verfälschen die Wertung
+  aber nicht. Für faire Vergleiche alle Modelle mit demselben Profil und Seed laufen lassen.
 - **Tempo**: Index 0–100 relativ zum Besten der Auswahl, geometrisches Mittel aus Generierung, Prompt-Tempo,
   Agenten-Schleife und Antwortzeit (Parcours). Ohne Parcours-Lauf nur tok/s aus den Qualitätsaufgaben (`*`).
 - **Effizienz**: Energie je Aufgabe relativ zum Sparsamsten, nur für Kombinationen ab `--min-sterne` (Standard 3).
+- **Empfehlungen**: je Einsatzgebiet das Modell mit den meisten Sternen in den passenden Aufgaben
+  (Programmieren = code ×2 + giraffe, Agenten = agent, Büro = extraktion, lange Texte = kontext, Kreativ = giraffe),
+  ab 3 Sternen; dazu eine Alternative, die höchstens 0,5 Sterne schlechter und mindestens 20 % schneller ist.
+  Hinweise warnen bei dünner Datenlage (nur Profil `schnell`, wenige Kandidaten). Kreatives Schreiben wird
+  nicht geprüft.
 - **Gesamt**: Qualität 50 %, Tempo 30 %, Effizienz 20 % (`--gewichte`). Unter der Mindestqualität zählt die
   Effizienz als 0, damit ein schnelles Modell mit schlechten Ergebnissen nicht nach oben rutscht.
 
@@ -78,7 +85,8 @@ Unter `results/<befehl>/<Datum-Uhrzeit>/`:
   sowie `ratings.json` (Sterne)
 - `parcours`: `index.html`, `summary.json` (Mediane, auch als `--reference` nutzbar), `runs.csv` (Einzelläufe)
 - `aufgaben`: `index.html` (Sterne je Bereich, Kontext-Kurve, jede Aufgabe mit Detail), `results.json`,
-  `attempts.json`, `antworten/<backend>/<Modell>/*.md` (Aufgabe, Bewertung, Denkprozess, Antwort)
+  `attempts.json`, `antworten/<backend>/<Modell>/*.md` (Aufgabe, Bewertung, Werkzeug-Aufrufe, Denkprozess, Antwort)
+- `jobs`: Logs der über `/lauf` gestarteten Läufe
 - `korrektheit`: `index.html`, `summary.json`, `logs/` (Ausgabe von llama-perplexity).
   wikitext-2 wird einmalig nach `data/` geladen.
 
@@ -86,7 +94,7 @@ Ansehen: `python3 baenchie.py serve`, dann `http://<server>:8090`. Ohne Anmeldun
 
 ## Geplant
 
-- Weitere Bereiche für `aufgaben`: Werkzeuge (Tool-Aufrufe gegen eine Testumgebung), Anweisungen
-  (prüfbare Formvorgaben), Rechnen/Logik, Vision mit selbst erzeugten Bildern.
+- Weitere Bereiche für `aufgaben`: Anweisungen (prüfbare Formvorgaben), Rechnen/Logik, Vision mit selbst
+  erzeugten Bildern, kreatives Schreiben (schwer automatisch zu prüfen).
 - Grenzen: Schwierigkeits-Leiter, Agenten-Ausdauer (30–50 Schritte), Denk-Budget.
 - Szenario: ein Arbeitsablauf, der alle Fähigkeiten zusammen braucht.

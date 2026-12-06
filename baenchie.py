@@ -4,12 +4,12 @@
 Befehle:
   giraffe      Giraffen-Test: ein Three.js-Prompt, Ergebnis als HTML-Galerie
   parcours     Performance-Parcours: Chat, Prompt-Tempo, Agenten-Schleife, Generierung, Vision
-  aufgaben     Automatisch geprüfte Aufgaben: Code, Extraktion, Kontext-Leiter (0–5 Sterne)
+  aufgaben     Automatisch geprüfte Aufgaben: Code, Extraktion, Kontext-Leiter, Agent (0–5 Sterne)
   korrektheit  Perplexity-Vergleich: rechnen Vulkan und ROCm gleich genau?
   rate         Giraffen mit Sternen (0–5) bewerten
-  rangliste    Bestenlisten: gesamt, Qualität, Tempo, Effizienz, je Aufgabe, mit Filtern
+  rangliste    Bestenlisten und Empfehlungen je Einsatzgebiet, mit Filtern
   stats        Statistik: Ø Sterne, Dauer, Energie, Backend-Vergleich, Korrektheit, Parcours
-  serve        Ergebnisse im Browser, Sterne per Klick
+  serve        Ergebnisse im Browser, Sterne per Klick, Läufe starten unter /lauf
 
 Beispiele (Benchmarks brauchen sudo wegen Docker, rate/rangliste/stats/serve nicht):
   sudo python3 baenchie.py giraffe --models "Qwen4" --backends vulkan rocm

@@ -5,6 +5,8 @@ Palettenbestände, Mitarbeitende je Lager) und einzelne spätere Korrekturen. Dr
   1. aktueller Code eines Lagers, dessen Code später korrigiert wurde (den neuesten Stand finden)
   2. Code des Lagers, in dem eine bestimmte Person arbeitet (zwei Fakten verknüpfen)
   3. Summe der Paletten aus drei Lagern (drei verstreute Fakten zusammenrechnen)
+  4. Paletten zweier Lager, die man erst über zwei Personen findet (verknüpfen und rechnen)
+Ab Aufgabensatz v2 wird der Code aus Frage 1 zweimal korrigiert (Korrekturkette).
 Die Faktendichte ist bei jeder Länge gleich; längere Stufen haben entsprechend mehr ähnliche Fakten.
 Bewertung je Stufe: Anteil richtiger Antworten. Die Kurve über die Längen zeigt, wo das Modell nachlässt.
 """
@@ -52,6 +54,8 @@ def build(length_k: int, rng: random.Random):
     arbeit = dict(zip(namen, lager))
     updated = rng.sample(lager, max(3, n_lager // 20))
     neu = {l: rng.randint(10000, 99999) for l in updated}
+    t1 = updated[0]  # Korrekturkette: zweimal geändert, nur der letzte Wert gilt
+    zwischen = rng.randint(10000, 99999)
 
     facts = []  # (Position 0..1, Satz)
     for l in lager:
@@ -60,6 +64,10 @@ def build(length_k: int, rng: random.Random):
         facts.append((rng.random(), f"Im Lager {l} stehen derzeit {pal[l]} Paletten."))
         if l in updated:
             p_upd = p_code + (1 - p_code) * rng.uniform(0.3, 1.0)
+            if l == t1:
+                p_mid = p_code + (p_upd - p_code) * rng.uniform(0.2, 0.8)
+                facts.append((p_mid, f"Nachtrag vom Sicherheitsdienst: Der Zugangscode für Lager {l} wurde geändert "
+                                     f"und lautet ab sofort {zwischen}."))
             facts.append((p_upd, f"Nachtrag vom Sicherheitsdienst: Der Zugangscode für Lager {l} wurde geändert "
                                  f"und lautet ab sofort {neu[l]}."))
     for n, l in arbeit.items():
@@ -84,13 +92,14 @@ def build(length_k: int, rng: random.Random):
     text = "\n\n".join(paras)
 
     final = {l: neu.get(l, codes[l]) for l in lager}
-    t1 = rng.choice(updated)
-    p = rng.choice(namen)
+    p, p2, p3 = rng.sample(namen, 3)
     drei = rng.sample(lager, 3)
     fragen = (f"1. Wie lautet der aktuelle Zugangscode für Lager {t1}?\n"
               f"2. Wie lautet der aktuelle Zugangscode des Lagers, in dem {p} eingesetzt ist?\n"
-              f"3. Wie viele Paletten stehen in den Lagern {drei[0]}, {drei[1]} und {drei[2]} zusammen?")
-    soll = {"antwort1": str(final[t1]), "antwort2": str(final[arbeit[p]]), "antwort3": str(sum(pal[l] for l in drei))}
+              f"3. Wie viele Paletten stehen in den Lagern {drei[0]}, {drei[1]} und {drei[2]} zusammen?\n"
+              f"4. Wie viele Paletten stehen zusammen in den beiden Lagern, in denen {p2} und {p3} eingesetzt sind?")
+    soll = {"antwort1": str(final[t1]), "antwort2": str(final[arbeit[p]]), "antwort3": str(sum(pal[l] for l in drei)),
+            "antwort4": str(pal[arbeit[p2]] + pal[arbeit[p3]])}
     return text, fragen, soll
 
 
@@ -116,7 +125,7 @@ def generate(profile: dict, seed: int) -> list:
         prompt = ("Lies das folgende Lagerprotokoll und beantworte danach die Fragen. Wenn ein Wert später "
                   "korrigiert wurde, gilt der neueste Stand.\n\n<protokoll>\n" + text + "\n</protokoll>\n\n"
                   + fragen + "\n\nAntworte nur mit einem JSON-Objekt in einem ```json-Block: "
-                  '{"antwort1": Zahl, "antwort2": Zahl, "antwort3": Zahl}')
+                  '{"antwort1": Zahl, "antwort2": Zahl, "antwort3": Zahl, "antwort4": Zahl}')
         import json
         tasks.append(Task(id=f"kontext/{L}k", bereich="kontext", prompt=prompt, check=make_check(soll),
                           reference=f"```json\n{json.dumps({k: int(v) for k, v in soll.items()})}\n```", seed=seed,

@@ -146,9 +146,14 @@ def restart_backend(args, backend: str):
 def finish(args):
     """Standard-Backend aus .env wiederherstellen, Ergebnisse dem sudo-Benutzer zurückgeben."""
     compose(args, None, "up", "-d", "--force-recreate", check=False)
+    give_back(args.out)
+
+
+def give_back(path):
+    """Unter sudo erzeugte Ergebnisse dem eigentlichen Benutzer zurückgeben."""
     if os.environ.get("SUDO_UID"):
         uid, gid = int(os.environ["SUDO_UID"]), int(os.environ["SUDO_GID"])
-        for p in [pathlib.Path(args.out), *pathlib.Path(args.out).rglob("*")]:
+        for p in [pathlib.Path(path), *pathlib.Path(path).rglob("*")]:
             os.chown(p, uid, gid)
 
 
