@@ -20,7 +20,7 @@ import re
 import time
 import urllib.request
 
-from .common import (Sampler, add_common_args, find_amd_device, find_power_file, finish, read_mib,
+from .common import (bench_lock, Sampler, add_common_args, find_amd_device, find_power_file, finish, read_mib,
                      resolve_compose, restart_backend, slug)
 
 PROMPT = (
@@ -160,6 +160,7 @@ def main(argv=None):
     add_common_args(ap, "giraffe")
     ap.add_argument("--max-tokens", type=int, default=16384)
     args = ap.parse_args(argv)
+    bench_lock()
     resolve_compose(args)
 
     dev = find_amd_device()

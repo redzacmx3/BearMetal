@@ -1,8 +1,8 @@
-"""Läufe aus dem Browser starten: Statusprüfung und ein Hintergrund-Job zur Zeit.
+"""Läufe aus dem Browser starten: Statusprüfung und eine Warteschlange, die immer nur einen Job arbeiten lässt.
 
-Der Job ist ein normaler Aufruf von baenchie.py als eigener Prozess (eigene Prozessgruppe), seine Ausgabe
-landet in results/jobs/<zeit>-<befehl>.log. Alle Eingaben werden gegen feste Listen geprüft, es wird nie
-eine Shell benutzt.
+Ein Job ist ein normaler Aufruf von baenchie.py als eigener Prozess (eigene Prozessgruppe), seine Ausgabe
+landet in results/jobs/<id>-<befehl>.log. Jobs laufen unabhängig vom Browser weiter und überstehen auch einen
+Neustart von serve. Alle Eingaben werden gegen feste Listen geprüft, es wird nie eine Shell benutzt.
 """
 import datetime
 import json
@@ -17,7 +17,7 @@ import urllib.request
 
 from . import aufgaben as A
 from .aufgaben.sandbox import IMAGE
-from .common import DEFAULT_MODELS, ROOT, read_mib
+from .common import DEFAULT_MODELS, ROOT, lock_holder, read_mib
 
 JOBS = ROOT / "results" / "jobs"
 BEFEHLE = ["aufgaben", "giraffe", "parcours", "korrektheit"]
@@ -25,7 +25,6 @@ MODEL_RE = re.compile(r"^[\w .:+/()-]{1,80}$")
 CONFIG = {"container": "llamav2", "llama_port": 8080}
 
 _lock = threading.Lock()
-_job = None  # dict: proc, befehl, argv, log, start, ende, rc, gestoppt
 
 
 def _owner_fix(path):
@@ -104,7 +103,6 @@ def status() -> dict:
     known = list(dict.fromkeys(s["models"] + DEFAULT_MODELS))
     s["auswahl"] = {"models": known, "backends": ["vulkan", "rocm"], "profile": list(A.PROFILES),
                     "bereiche": A.BEREICHE, "befehle": BEFEHLE}
-    s["job"] = job_info(tail=0)
     return s
 
 
@@ -152,65 +150,223 @@ def build_argv(p: dict) -> list:
     return argv
 
 
-def running() -> bool:
-    return _job is not None and _job["proc"].poll() is None
+
+# ---------- Warteschlange ----------
+# Zustand in results/jobs/queue.json, damit er einen Neustart von serve übersteht. Ein Arbeits-Thread startet
+# immer nur einen Job; ein Job wartet außerdem, solange ein anderer Benchmark die Sperre hält (z. B. von der
+# Konsole gestartet). Jeder Job läuft über einen kleinen Wächter-Prozess, der den Rückgabewert in eine Datei
+# schreibt; so ist das Ergebnis auch bekannt, wenn serve zwischendurch neu gestartet wurde.
+
+QUEUE = JOBS / "queue.json"
+WAECHTER = r"""
+import os, signal, subprocess, sys
+log, rcf, cmd = sys.argv[1], sys.argv[2], sys.argv[3:]
+kw = {}
+if os.name == "posix":
+    signal.signal(signal.SIGINT, signal.SIG_IGN)  # Wächter überlebt Stopp, damit er den Rückgabewert schreibt
+    kw["preexec_fn"] = lambda: signal.signal(signal.SIGINT, signal.SIG_DFL)
+with open(log, "a", encoding="utf-8") as fh:
+    rc = subprocess.call(cmd, stdout=fh, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, **kw)
+with open(rcf, "w") as f:
+    f.write(str(rc))
+"""
+FERTIG = {"fertig", "Fehler", "gestoppt", "abgebrochen"}
+_procs = {}  # id -> Popen (nur für Jobs, die dieser serve-Prozess gestartet hat)
+_state = None
 
 
-def start(p: dict) -> dict:
-    global _job
-    with _lock:
-        if running():
-            raise ValueError("Es läuft schon ein Job. Erst abwarten oder stoppen.")
-        argv = build_argv(p)
-        JOBS.mkdir(parents=True, exist_ok=True)
-        _owner_fix(JOBS)
-        now = datetime.datetime.now()
-        log = JOBS / f"{now:%Y%m%d-%H%M%S}-{'selbsttest' if p.get('selbsttest') else argv[0]}.log"
-        fh = open(log, "w", encoding="utf-8")
-        fh.write(f"$ baenchie.py {' '.join(argv)}\n\n")
-        fh.flush()
-        _owner_fix(log)
-        kw = {"start_new_session": True} if os.name == "posix" else {}
-        env = {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"}
-        proc = subprocess.Popen([sys.executable, "-u", str(ROOT / "baenchie.py"), *argv], cwd=str(ROOT),
-                                stdout=fh, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env, **kw)
-        fh.close()
-        _job = {"proc": proc, "argv": argv, "log": log, "start": time.time(), "ende": None, "gestoppt": False}
-        return job_info()
-
-
-def stop(force=False) -> dict:
-    with _lock:
-        if not running():
-            raise ValueError("Kein laufender Job")
-        _job["gestoppt"] = True
-        proc = _job["proc"]
-        if os.name == "posix":
-            # SIGINT zuerst: der Lauf räumt auf (Standard-Backend wiederherstellen, Bericht schreiben)
-            os.killpg(proc.pid, signal.SIGKILL if force else signal.SIGINT)
-        else:
-            proc.kill() if force else proc.terminate()
-        return job_info()
-
-
-def job_info(tail=200) -> dict:
-    if _job is None:
-        return {"status": "keiner"}
-    rc = _job["proc"].poll()
-    if rc is not None and _job["ende"] is None:
-        _job["ende"] = time.time()
-    lines = []
-    if tail:
+def _load():
+    global _state
+    if _state is None:
         try:
-            lines = _job["log"].read_text(encoding="utf-8", errors="replace").splitlines()[-tail:]
-        except OSError:
-            pass
-    st = "läuft" if rc is None else ("gestoppt" if _job["gestoppt"] else "fertig" if rc == 0 else f"Fehler ({rc})")
-    ergebnis = None
+            _state = json.loads(QUEUE.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            _state = {"jobs": [], "angehalten": False}
+    return _state
+
+
+def _save():
+    JOBS.mkdir(parents=True, exist_ok=True)
+    _owner_fix(JOBS)
+    tmp = QUEUE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(_state, indent=1, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, QUEUE)
+    _owner_fix(QUEUE)
+
+
+def _alive(j) -> bool:
+    p = _procs.get(j["id"])
+    if p is not None:
+        return p.poll() is None
+    if os.name != "posix" or not j.get("pid"):
+        return False
+    try:
+        os.kill(j["pid"], 0)
+        return True
+    except OSError:
+        return False
+
+
+def _finish(j):
+    rcf = JOBS / f"{j['id']}.rc"
+    rc = None
+    try:
+        rc = int(rcf.read_text().strip())
+    except (OSError, ValueError):
+        pass
+    j["rc"], j["ende"] = rc, time.time()
+    j["status"] = ("gestoppt" if j.get("stopp") else "fertig" if rc == 0 else
+                   "Fehler" if rc is not None else "abgebrochen")
+    j["ergebnis"] = _ergebnis(j)
+    _procs.pop(j["id"], None)
+
+
+def _ergebnis(j):
+    try:
+        lines = (JOBS / j["log"]).read_text(encoding="utf-8", errors="replace").splitlines()[-30:]
+    except OSError:
+        return None
     for ln in reversed(lines):
         m = re.search(r"results[/\\](\w+)[/\\](\d{8}-[\d-]+)", ln)
         if m:
-            ergebnis = f"/{m.group(1)}/{m.group(2)}/" + ("" if m.group(1) == "giraffe" else "index.html")
-            break
-    return {"status": st, "befehl": " ".join(_job["argv"]), "rc": rc, "log": _job["log"].name,
-            "dauer_s": round((_job["ende"] or time.time()) - _job["start"]), "zeilen": lines, "ergebnis": ergebnis}
+            return f"/{m.group(1)}/{m.group(2)}/" + ("" if m.group(1) == "giraffe" else "index.html")
+    return None
+
+
+def _launch(j):
+    log, rcf = JOBS / j["log"], JOBS / f"{j['id']}.rc"
+    with open(log, "w", encoding="utf-8") as fh:
+        fh.write(f"$ baenchie.py {' '.join(j['argv'])}\n\n")
+    _owner_fix(log)
+    kw = {"start_new_session": True} if os.name == "posix" else {}
+    env = {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"}
+    cmd = [sys.executable, "-u", str(ROOT / "baenchie.py"), *j["argv"]]
+    p = subprocess.Popen([sys.executable, "-c", WAECHTER, str(log), str(rcf), *cmd], cwd=str(ROOT),
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, **kw)
+    _procs[j["id"]] = p
+    j.update(status="läuft", pid=p.pid, start=time.time())
+
+
+def tick():
+    """Einmal aufräumen und ggf. den nächsten Job starten (vom Arbeits-Thread alle 2 s aufgerufen)."""
+    with _lock:
+        st, changed = _load(), False
+        for j in st["jobs"]:
+            if j["status"] == "läuft" and not _alive(j):
+                _finish(j)
+                changed = True
+        if not st["angehalten"] and not any(j["status"] == "läuft" for j in st["jobs"]):
+            nxt = next((j for j in st["jobs"] if j["status"] == "wartet"), None)
+            if nxt:
+                holder = lock_holder() if nxt["argv"][0] != "aufgaben" or "--selbsttest" not in nxt["argv"] else None
+                nxt["blockiert"] = f"anderer Benchmark läuft (PID {holder})" if holder else None
+                if not holder:
+                    _launch(nxt)
+                changed = True
+        if changed:
+            _save()
+
+
+def _worker():
+    while True:
+        try:
+            tick()
+        except Exception as e:  # der Thread darf nicht sterben
+            print("Warteschlange:", e, file=sys.stderr)
+        time.sleep(2)
+
+
+def start_worker():
+    threading.Thread(target=_worker, daemon=True, name="warteschlange").start()
+
+
+def enqueue(p: dict) -> dict:
+    argv = build_argv(p)
+    with _lock:
+        st = _load()
+        jid = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+        while any(j["id"] == jid for j in st["jobs"]):
+            jid += "x"
+        name = "selbsttest" if p.get("selbsttest") else argv[0]
+        j = {"id": jid, "argv": argv, "name": name, "status": "wartet", "erstellt": time.time(),
+             "log": f"{jid}-{name}.log"}
+        st["jobs"].append(j)
+        alte = [x for x in st["jobs"] if x["status"] in FERTIG]
+        if len(alte) > 50:  # nur die letzten 50 beendeten behalten
+            weg = {x["id"] for x in alte[:-50]}
+            st["jobs"] = [x for x in st["jobs"] if x["id"] not in weg]
+        _save()
+    tick()
+    return job_view(j["id"])
+
+
+def stop(jid: str, force=False) -> dict:
+    with _lock:
+        st = _load()
+        j = next((x for x in st["jobs"] if x["id"] == jid), None)
+        if j is None:
+            raise ValueError("Unbekannter Job")
+        if j["status"] == "wartet":
+            j.update(status="abgebrochen", ende=time.time())
+        elif j["status"] == "läuft":
+            j["stopp"] = True
+            if os.name == "posix":
+                # SIGINT zuerst: der Lauf räumt auf (Standard-Backend wiederherstellen, Bericht schreiben)
+                os.killpg(j["pid"], signal.SIGKILL if force else signal.SIGINT)
+            else:
+                p = _procs.get(jid)
+                if p:
+                    p.kill()
+        else:
+            raise ValueError("Job ist schon beendet")
+        _save()
+    return job_view(jid)
+
+
+def move(jid: str, richtung: int):
+    """Wartenden Job in der Reihenfolge nach vorn (-1) oder hinten (+1) schieben."""
+    with _lock:
+        jobs = _load()["jobs"]
+        wait = [i for i, j in enumerate(jobs) if j["status"] == "wartet"]
+        pos = next((k for k, i in enumerate(wait) if jobs[i]["id"] == jid), None)
+        if pos is None:
+            raise ValueError("Nur wartende Jobs lassen sich verschieben")
+        other = pos + richtung
+        if 0 <= other < len(wait):
+            a, b = wait[pos], wait[other]
+            jobs[a], jobs[b] = jobs[b], jobs[a]
+            _save()
+
+
+def pause(an: bool):
+    with _lock:
+        _load()["angehalten"] = bool(an)
+        _save()
+
+
+def _view(j, tail=0):
+    end = j.get("ende") or time.time()
+    v = {k: j.get(k) for k in ("id", "name", "status", "rc", "log", "ergebnis", "blockiert")}
+    v["befehl"] = " ".join(j["argv"])
+    v["dauer_s"] = round(end - j["start"]) if j.get("start") else None
+    v["erstellt"] = datetime.datetime.fromtimestamp(j["erstellt"]).strftime("%d.%m. %H:%M")
+    if tail:
+        try:
+            v["zeilen"] = (JOBS / j["log"]).read_text(encoding="utf-8", errors="replace").splitlines()[-tail:]
+        except OSError:
+            v["zeilen"] = []
+    return v
+
+
+def job_view(jid=None, tail=200) -> dict:
+    with _lock:
+        jobs = _load()["jobs"]
+        j = (next((x for x in jobs if x["id"] == jid), None) if jid else
+             next((x for x in jobs if x["status"] == "läuft"), None) or (jobs[-1] if jobs else None))
+        return _view(j, tail) if j else {"status": "keiner"}
+
+
+def queue_view() -> dict:
+    with _lock:
+        st = _load()
+        return {"angehalten": st["angehalten"], "jobs": [_view(j) for j in reversed(st["jobs"][-40:])]}

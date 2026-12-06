@@ -5,7 +5,8 @@ Startet einen kleinen Webserver auf dem Ergebnisordner:
   /giraffe/<lauf>/  Giraffen eines Laufs mit klickbaren Sternen (0–5), wird sofort gespeichert
   /stats        Statistik (wie baenchie.py stats)
   /rangliste    Bestenlisten mit Filtern und Empfehlungen je Einsatzgebiet
-  /lauf         Läufe starten (Aufgaben, Giraffe, Parcours, Korrektheit, Selbsttest), Serverstatus, Live-Log
+  /lauf         Läufe in eine Warteschlange stellen (Aufgaben, Giraffe, Parcours, Korrektheit, Selbsttest),
+                Serverstatus, Live-Log. Es arbeitet immer nur ein Job; Jobs laufen ohne Browser weiter.
 
 Ohne Anmeldung, daher nur im Heimnetz betreiben. Zum Ansehen und Bewerten reicht ein normaler Benutzer.
 Zum Starten von Läufen braucht serve Docker-Rechte: mit sudo starten (Dateien bekommen trotzdem deinen
@@ -176,8 +177,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.send_text(200, LAUF_PAGE)
         if path == "/api/status":
             return self.send_json(200, jobs.status())
+        if path == "/api/jobs":
+            return self.send_json(200, jobs.queue_view())
         if path == "/api/job":
-            return self.send_json(200, jobs.job_info())
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            return self.send_json(200, jobs.job_view((q.get("id") or [None])[0]))
         if path.rstrip("/") == "/rangliste":
             return self.send_text(200, ranking_page(urllib.parse.urlparse(self.path).query))
         m = re.fullmatch(r"/giraffe/([^/]+)/(index\.html)?", path)
@@ -186,12 +190,18 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         return super().do_GET()
 
     def do_POST(self):
-        if self.path in ("/api/job", "/api/job/stop"):
+        if self.path in ("/api/job", "/api/job/stop", "/api/job/move", "/api/queue/pause"):
             try:
                 p = self.read_json()
                 if self.path == "/api/job":
-                    return self.send_json(200, jobs.start(p))
-                return self.send_json(200, jobs.stop(bool(p.get("force"))))
+                    return self.send_json(200, jobs.enqueue(p))
+                if self.path == "/api/job/stop":
+                    return self.send_json(200, jobs.stop(str(p.get("id", "")), bool(p.get("force"))))
+                if self.path == "/api/job/move":
+                    jobs.move(str(p.get("id", "")), -1 if p.get("richtung") == "hoch" else 1)
+                else:
+                    jobs.pause(bool(p.get("an")))
+                return self.send_json(200, jobs.queue_view())
             except (ValueError, json.JSONDecodeError) as e:
                 return self.send_json(400, {"error": str(e)})
         if self.path != "/api/rate":
@@ -225,6 +235,7 @@ def main(argv=None):
     args = ap.parse_args(argv)
     jobs.CONFIG.update(container=args.container, llama_port=args.llama_port)
     RESULTS.mkdir(parents=True, exist_ok=True)
+    jobs.start_worker()
     srv = http.server.ThreadingHTTPServer((args.bind, args.port), Handler)
     print(f"baenchie läuft auf http://{args.bind}:{args.port}  (Strg+C beendet)")
     try:

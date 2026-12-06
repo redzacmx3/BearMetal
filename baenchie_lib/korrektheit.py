@@ -30,7 +30,7 @@ import time
 import urllib.request
 import zipfile
 
-from .common import ROOT, add_common_args, finish, resolve_compose, compose
+from .common import bench_lock, ROOT, add_common_args, finish, resolve_compose, compose
 
 WIKITEXT_URL = "https://huggingface.co/datasets/ggml-org/ci/resolve/main/wikitext-2-raw-v1.zip"
 DATA_DIR = ROOT / "data"
@@ -196,6 +196,7 @@ def main(argv=None):
     ap.add_argument("--chunks", type=int, default=100, help="Textabschnitte (mehr = genauer, langsamer)")
     ap.add_argument("--ctx", type=int, default=512, help="Kontext pro Abschnitt (Standard 512 wie üblich)")
     args = ap.parse_args(argv)
+    bench_lock()
     resolve_compose(args)
 
     info = ContainerInfo(args.container)

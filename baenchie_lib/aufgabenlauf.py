@@ -35,7 +35,7 @@ from urllib.parse import quote
 
 from . import aufgaben as A
 from .aufgaben.sandbox import Sandbox
-from .common import (Sampler, add_common_args, find_amd_device, find_power_file, finish, give_back,
+from .common import (Sampler, bench_lock, add_common_args, find_amd_device, find_power_file, finish, give_back,
                      resolve_compose,
                      restart_backend, slug)
 from .parcours import post
@@ -349,6 +349,7 @@ def main(argv=None):
     if args.selbsttest:
         raise SystemExit(0 if selbsttest(args) else 1)
 
+    bench_lock()
     if args.ohne_neustart:
         args.backends = args.backends[:1]
     else:

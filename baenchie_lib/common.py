@@ -149,6 +149,51 @@ def finish(args):
     give_back(args.out)
 
 
+LOCK_FILE = ROOT / "results" / ".lauf.lock"
+_lock_fh = None
+
+
+def lock_holder():
+    """PID des laufenden Benchmarks, sonst None (nur Linux; anderswo immer None)."""
+    try:
+        import fcntl
+    except ImportError:
+        return None
+    if not LOCK_FILE.exists():
+        return None
+    with open(LOCK_FILE, "a+") as fh:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            fh.seek(0)
+            return fh.read().strip() or "?"
+        fcntl.flock(fh, fcntl.LOCK_UN)
+    return None
+
+
+def bench_lock():
+    """Sicherstellen, dass nur ein Benchmark zur Zeit die GPU und den Container benutzt.
+    Die Sperre hält, bis der Prozess endet (auch bei Absturz)."""
+    global _lock_fh
+    try:
+        import fcntl
+    except ImportError:
+        return
+    LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
+    fh = open(LOCK_FILE, "a+")
+    try:
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        fh.seek(0)
+        sys.exit(f"Es läuft schon ein Benchmark (PID {fh.read().strip() or '?'}). Erst abwarten, oder über "
+                 "die Warteschlange in serve (/lauf) einreihen.")
+    fh.seek(0)
+    fh.truncate()
+    fh.write(str(os.getpid()))
+    fh.flush()
+    _lock_fh = fh
+
+
 def give_back(path):
     """Unter sudo erzeugte Ergebnisse dem eigentlichen Benutzer zurückgeben."""
     if os.environ.get("SUDO_UID"):

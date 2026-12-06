@@ -35,7 +35,7 @@ import urllib.request
 import uuid
 import zlib
 
-from .common import (Sampler, add_common_args, find_amd_device, find_power_file, finish,
+from .common import (bench_lock, Sampler, add_common_args, find_amd_device, find_power_file, finish,
                      resolve_compose, restart_backend)
 
 # ---------- Testdaten ----------
@@ -311,6 +311,7 @@ def main(argv=None):
     ap.add_argument("--reference", help="summary.json eines früheren Laufs als Punkte-Referenz")
     ap.add_argument("--reference-row", help='Referenzzeile darin, z. B. "Qwen3.6|vulkan"')
     args = ap.parse_args(argv)
+    bench_lock()
     resolve_compose(args)
 
     reference = None
