@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/baenchie.svg" width="120" alt="baenchie"></p>
+
 # baenchie
 
 Benchmarks für **llama.cpp im Router-Modus** (Docker, `--models-preset`) auf AMD-GPUs.
@@ -42,9 +44,22 @@ startet `sudo python3 baenchie.py serve` (Dateien gehören trotzdem dem eigenen 
   (von Hand bewertet) sowie `code`, `extraktion`, `kontext` und `agent` aus `aufgaben` (5 × Anteil gelöst).
   Von Hand vergebene Sterne haben Vorrang vor automatischen. Kontext-Stufen, die über die `ctx-size`
   des Modells hinausgehen, zählen nicht mit und stehen im Bericht als „zu lang“.
-  Aus `aufgaben` zählt nur der neueste Aufgabensatz (derzeit v2) und je Modell, Backend und Bereich nur das
-  größte vorhandene Profil (`voll` vor `schnell`). Ältere Läufe bleiben gespeichert, verfälschen die Wertung
-  aber nicht. Für faire Vergleiche alle Modelle mit demselben Profil und Seed laufen lassen.
+  Jeder Bereich hat eine eigene Version. Aus `aufgaben` zählt je Bereich nur die neueste Version und je Modell,
+  Backend und Bereich nur das größte vorhandene Profil (`voll` vor `schnell`). Ändert sich ein Bereich, muss
+  nur er neu laufen; die anderen bleiben gültig. Ältere Läufe bleiben gespeichert, verfälschen die Wertung aber
+  nicht. Unter der Rangliste steht, welche Modelle in einem Bereich nur ältere Versionen haben; `/lauf` zeigt
+  diese Lücken und reiht sie mit einem Knopf ein. Für faire Vergleiche alle Modelle mit demselben Profil und
+  Seed laufen lassen.
+- **Aufgabensatz v2**: eingefroren (Stand 06.12.2026, `baenchie_lib/aufgaben_v2`). `aufgaben --satz v2` misst
+  genau wie damals (Token-Grenze 16384), `rangliste --satz v2` bzw. das Feld „Aufgabensatz“ wertet nur v2.
+  So bleiben neue Modelle mit alten Läufen vergleichbar, ohne alles neu zu messen.
+- **Schwankung**: `±` ist die halbe Breite des 95-%-Bereichs der Sterne, gerechnet über die Aufgaben.
+  Liegen zwei Einträge näher beieinander, ist der Unterschied nicht belastbar; die Empfehlungen sagen dann
+  „gleichauf“. `konst.` ist der Anteil der Aufgaben, die in allen Durchgängen gelöst wurden (ab Profil `voll`,
+  mehrere Durchgänge): Für Agenten und Alltag zählt, ob es jedes Mal klappt. `stats` vergleicht Vulkan und
+  ROCm gepaart (gleicher Lauf, gleiche Aufgabe) und sagt, ob der Unterschied belastbar ist.
+- **Token-Grenze**: ohne `--max-tokens` gilt je Modell `n-predict` aus der models.ini (Thinking-Modelle
+  brauchen mehr), sonst 32768. Die Grenze steht im Bericht und in `results.json`.
 - **Tempo**: Index 0–100 relativ zum Besten der Auswahl, geometrisches Mittel aus Generierung, Prompt-Tempo,
   Agenten-Schleife und Antwortzeit (Parcours). Ohne Parcours-Lauf nur tok/s aus den Qualitätsaufgaben (`*`).
 - **Effizienz**: Energie je Aufgabe relativ zum Sparsamsten, nur für Kombinationen ab `--min-sterne` (Standard 3).

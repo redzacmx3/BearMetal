@@ -12,7 +12,11 @@ import re
 from dataclasses import dataclass, field
 from typing import Callable
 
-SUITE_VERSION = "2"
+SATZ = "aktuell"
+SUITE_VERSION = "3"  # Bezeichnung des ganzen Satzes; für die Wertung zählt die Version je Bereich
+# Version je Bereich: steigt nur, wenn sich Aufgaben oder Bewertung dieses Bereichs ändern. Ergebnisse
+# unveränderter Bereiche bleiben dadurch gültig und müssen nicht neu gemessen werden.
+VERSIONEN = {"code": "2", "extraktion": "2", "kontext": "2", "agent": "2"}
 # v2: Extraktion streng (ein Dokument zählt nur ganz richtig), schwere Varianten, harte Code-Aufgaben,
 #     Kontext mit Korrekturketten und vier Fragen, neuer Bereich agent (Werkzeug-Aufrufe)
 

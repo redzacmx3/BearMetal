@@ -34,6 +34,7 @@ import time
 from urllib.parse import quote
 
 from . import aufgaben as A
+from . import streuung, ui
 from .aufgaben.sandbox import Sandbox
 from .common import (Sampler, bench_lock, add_common_args, find_amd_device, find_power_file, finish, give_back,
                      resolve_compose,
@@ -125,8 +126,39 @@ def all_tasks(args, bereich):
 
 # ---------- Ein Modell auf einem Backend ----------
 
+def token_limits(args) -> dict:
+    """Token-Grenze je Modell: n-predict aus der models.ini, wenn dort gesetzt (Thinking-Modelle brauchen mehr
+    als schnelle). Ohne lesbare models.ini gilt für alle der Standard."""
+    try:
+        from .korrektheit import ContainerInfo, load_presets
+        presets = load_presets(ContainerInfo(args.container).preset_file())
+    except Exception as e:  # kein Docker, anderer Container, Datei nicht lesbar
+        print(f"Token-Grenze: models.ini nicht lesbar ({str(e)[:80]}), überall {args.max_tokens}")
+        return {}
+    out = {}
+    for m, p in presets.items():
+        try:
+            n = int(p.get("n-predict", p.get("n_predict", 0)))
+        except ValueError:
+            continue
+        if n > 0:
+            out[m] = n
+    return out
+
+
+def limit(args, model) -> int:
+    return getattr(args, "limits", {}).get(model, args.max_tokens)
+
+
+def _grenzen(args) -> str:
+    werte = {limit(args, m) for m in args.models}
+    if len(werte) == 1:
+        return str(werte.pop())
+    return "je Modell (" + ", ".join(f"{m} {limit(args, m)}" for m in args.models) + ")"
+
+
 def run_combo(args, dev, backend, model, outdir, env):
-    print(f"\n=== {backend} | {model} ===", flush=True)
+    print(f"\n=== {backend} | {model} · Token-Grenze {limit(args, model)} ===", flush=True)
     rows, attempts = [], []
     if not args.ohne_neustart:
         restart_backend(args, backend)
@@ -151,9 +183,9 @@ def run_combo(args, dev, backend, model, outdir, env):
         for rep, task in todo:
             try:
                 if task.tools:
-                    r = ask_agent(args, model, task, task.max_tokens or args.max_tokens)
+                    r = ask_agent(args, model, task, task.max_tokens or limit(args, model))
                 else:
-                    r = ask(args, model, task.prompt, task.max_tokens or args.max_tokens, task.seed)
+                    r = ask(args, model, task.prompt, task.max_tokens or limit(args, model), task.seed)
             except Exception as e:
                 msg = str(e)
                 r = {"error": msg[:300], "zu_lang": "exceed" in msg.lower() or "context" in msg.lower()}
@@ -203,7 +235,8 @@ def run_combo(args, dev, backend, model, outdir, env):
         gen = [a for a in done if a.get("gen_tok")]
         mean = statistics.mean(scores) if scores else 0.0
         row = {"model": model, "backend": backend, "aufgabe": bereich, "profil": args.profil,
-               "suite": A.SUITE_VERSION, "seed": args.seed, "stars_auto": round(5 * mean, 2),
+               "suite": A.VERSIONEN[bereich], "satz": A.SATZ, "max_tokens": limit(args, model),
+               "seed": args.seed, "stars_auto": round(5 * mean, 2),
                "score": round(mean, 3), "n": len(scores), "geloest": sum(s == 1 for s in scores),
                "zu_lang": sum(a.get("status") == "zu lang" for a in done),
                "token_limit": sum(a.get("status") == "Token-Limit" for a in done),
@@ -217,8 +250,13 @@ def run_combo(args, dev, backend, model, outdir, env):
             row["kurve"] = {k: (round(statistics.mean(v), 3) if v else None) for k, v in kurve.items()}
         if not scores:
             row["error"] = "keine auswertbare Antwort"
+        row.update(streuung.kennzahlen(done).get((model, backend, bereich), {}))
         rows.append(row)
-        print(f"  → {bereich}: {row['stars_auto']:.1f} Sterne ({row['geloest']}/{row['n']} gelöst)"
+        print(f"  → {bereich}: {row['stars_auto']:.1f} Sterne"
+              + (f" ± {row['ci95']:.1f}" if row.get("ci95") is not None else "")
+              + f" ({row['geloest']}/{row['n']} gelöst"
+              + (f", {row['konstant'] * 100:.0f} % in allen Durchgängen" if row.get("konstant") is not None else "")
+              + ")"
               + (f", Kurve {row['kurve']}" if kurve else ""), flush=True)
     return rows, attempts
 
@@ -247,7 +285,10 @@ def write_report(rows, attempts, outdir, args):
         else:
             extra_e = ""
         hint = ", " + ", ".join(extra) if extra else ""
-        return (f"<td><b>{r['stars_auto']:.1f}</b> ★ <small>{r['geloest']}/{r['n']} gelöst{hint}"
+        if r.get("konstant") is not None:
+            hint += f", {r['konstant'] * 100:.0f} % immer"
+        ci = f" <small>± {r['ci95']:.1f}</small>" if r.get("ci95") is not None else ""
+        return (f"<td><b>{r['stars_auto']:.1f}</b> ★{ci} <small>{r['geloest']}/{r['n']} gelöst{hint}"
                 f"<br>{r['wall_s'] / 60:.1f} min{extra_e}</small></td>")
 
     head = "".join(f"<th>{html.escape(b)}</th>" for b in bereiche)
@@ -276,19 +317,17 @@ def write_report(rows, attempts, outdir, args):
                 f"<td><a href='{quote(a['datei'])}'>{html.escape(a['aufgabe'])} #{a['durchgang']}</a></td>"
                 f"<td>{html.escape(a.get('status', ''))}</td><td>{pct}</td><td>{a.get('gen_tok', '')}</td>"
                 f"<td>{a.get('wall_s', '')}</td><td class=l>{html.escape(a.get('detail', ''))}</td></tr>")
-    (outdir / "index.html").write_text(
-        "<!doctype html><meta charset=utf-8><title>baenchie · Aufgaben</title>"
-        "<style>body{font-family:sans-serif;margin:1rem}table{border-collapse:collapse;margin-bottom:1.5rem}"
-        "td,th{border:1px solid #ccc;padding:.3rem .5rem;text-align:right;vertical-align:top}"
-        "td:nth-child(-n+2),td.l{text-align:left}td.l{font-size:.8rem;max-width:40rem}.bad,.falsch td:nth-child(4),"
-        ".Fehler td:nth-child(4),.Token-Limit td:nth-child(4){color:#b00}.ok td:nth-child(4){color:#080}"
-        "small{color:#666}</style>"
-        f"<p><a href='/'>← Übersicht</a> · <a href='/rangliste'>Rangliste</a></p>"
-        f"<h1>baenchie · Aufgaben</h1><p>{datetime.datetime.now():%Y-%m-%d %H:%M} · Profil {args.profil} · "
-        f"Seed {args.seed} · Aufgabensatz v{A.SUITE_VERSION}</p>"
+    (outdir / "index.html").write_text(ui.page(
+        "baenchie · Aufgaben",
+        f"<h1>Aufgaben</h1><p class=muted>{datetime.datetime.now():%Y-%m-%d %H:%M} · Profil {args.profil} · "
+        f"Seed {args.seed} · Aufgabensatz {A.SATZ} (" + ", ".join(f"{b} v{v}" for b, v in A.VERSIONEN.items()
+                                                       if b in bereiche) + f") · Token-Grenze {html.escape(_grenzen(args))}</p>"
         f"<table><tr><th>Modell</th><th>Backend</th>{head}</tr>{body}</table>{kurve}"
         "<h2>Einzelne Aufgaben</h2><table><tr><th>Modell</th><th>Backend</th><th>Aufgabe</th><th>Status</th>"
-        f"<th>Punkte</th><th>Tokens</th><th>s</th><th>Detail</th></tr>{det}</table>", encoding="utf-8")
+        f"<th>Punkte</th><th>Tokens</th><th>s</th><th>Detail</th></tr>{det}</table>", "uebersicht",
+        "td{text-align:right}td:nth-child(-n+2),td.l{text-align:left}td.l{font-size:.8rem;max-width:40rem}"
+        "td.bad,.falsch td:nth-child(4),.Fehler td:nth-child(4),.Token-Limit td:nth-child(4){color:var(--bad)}"
+        ".ok td:nth-child(4){color:var(--ok)}"), encoding="utf-8")
 
 
 # ---------- Selbsttest und Anzeige ----------
@@ -328,13 +367,18 @@ def zeige(args):
 
 
 def main(argv=None):
+    global A
     ap = argparse.ArgumentParser(prog="baenchie aufgaben", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     add_common_args(ap, "aufgaben")
     ap.add_argument("--profil", choices=list(A.PROFILES), default="schnell")
-    ap.add_argument("--bereiche", nargs="+", choices=A.BEREICHE, default=A.BEREICHE)
+    ap.add_argument("--satz", choices=["aktuell", "v2"], default="aktuell",
+                    help="Aufgabensatz: aktuell (neueste Version je Bereich) oder der eingefrorene v2 vom 06.12.2026")
+    ap.add_argument("--bereiche", nargs="+", choices=A.BEREICHE, help="Standard: alle Bereiche des Satzes")
     ap.add_argument("--seed", type=int, default=1, help="Startwert für die Aufgaben (Standard 1, gleich für alle Modelle)")
-    ap.add_argument("--max-tokens", type=int, default=16384, help="Grenze je Antwort (Thinking braucht viel)")
+    ap.add_argument("--max-tokens", type=int,
+                    help="Grenze je Antwort für alle Modelle. Ohne: n-predict des Presets aus der models.ini, sonst "
+                         "32768 (aktuell, genug für Thinking) bzw. 16384 (v2, wie damals)")
     ap.add_argument("--greedy", action="store_true", help="temperature 0 statt der Sampling-Werte aus der models.ini")
     ap.add_argument("--sandbox", choices=["docker", "lokal"], default="docker",
                     help="wo Modell-Code läuft (lokal nur zum Testen auf dem eigenen Rechner)")
@@ -343,6 +387,15 @@ def main(argv=None):
     ap.add_argument("--ohne-neustart", action="store_true",
                     help="laufenden Server nutzen, Backend nicht wechseln (nur das erste aus --backends)")
     args = ap.parse_args(argv)
+    if args.satz == "v2":
+        from . import aufgaben_v2 as A
+    args.bereiche = args.bereiche or list(A.BEREICHE)
+    fremd = [b for b in args.bereiche if b not in A.BEREICHE]
+    if fremd:
+        ap.error(f"Bereich {', '.join(fremd)} gibt es im Satz {args.satz} nicht")
+    fest = args.max_tokens is not None
+    args.max_tokens = args.max_tokens or (16384 if args.satz == "v2" else 32768)
+    args.limits = {}
 
     if args.zeige:
         return zeige(args)
@@ -361,6 +414,10 @@ def main(argv=None):
         if not args.ohne_neustart:
             raise
         dev = None
+    if not fest and args.satz != "v2":
+        args.limits = token_limits(args)
+        if args.limits:
+            print("Token-Grenze aus models.ini: " + ", ".join(f"{m} {limit(args, m)}" for m in args.models))
     env = Env(Sandbox(args.sandbox))
     env.sandbox.prepare()
     now = datetime.datetime.now()

@@ -20,6 +20,7 @@ import re
 import time
 import urllib.request
 
+from . import ui
 from .common import (bench_lock, Sampler, add_common_args, find_amd_device, find_power_file, finish, read_mib,
                      resolve_compose, restart_backend, slug)
 
@@ -133,11 +134,11 @@ def write_report(rows, outdir: pathlib.Path):
             f'<div><h3>{b}</h3><iframe src="{b}/{slug(m)}.html"></iframe></div>'
             for b in ("rocm", "vulkan")
             if any(r["model"] == m and r["backend"] == b and r.get("html") for r in rows))
-        (outdir / f"vs_{slug(m)}.html").write_text(
-            f"<!doctype html><meta charset=utf-8><title>{html.escape(m)}</title>"
-            "<style>body{font-family:sans-serif;margin:1rem}.g{display:grid;grid-template-columns:1fr 1fr;gap:1rem}"
-            "iframe{width:100%;height:80vh;border:1px solid #ccc}</style>"
-            f"<h2>{html.escape(m)}</h2><div class=g>{frames}</div>", encoding="utf-8")
+        (outdir / f"vs_{slug(m)}.html").write_text(ui.page(
+            f"{m} · ROCm gegen Vulkan", f"<h1>{html.escape(m)}</h1><div class=g>{frames}</div>", "uebersicht",
+            ".g{display:grid;grid-template-columns:1fr 1fr;gap:1rem}h3{margin:.2rem 0}"
+            "iframe{width:100%;height:80vh;border:1px solid var(--border);border-radius:10px;background:#fff}"
+            "@media (max-width:820px){.g{grid-template-columns:1fr}iframe{height:65vh}}"), encoding="utf-8")
 
     head = "".join(f"<th>{c}</th>" for c in COLS[:-2]) + "<th>Giraffe</th><th>Fehler</th>"
     body = ""
@@ -146,13 +147,12 @@ def write_report(rows, outdir: pathlib.Path):
         link = (f'<a href="{r["html"]}">öffnen</a> · <a href="vs_{slug(r["model"])}.html">vs</a>'
                 if r.get("html") else "–")
         body += f"<tr>{cells}<td>{link}</td><td>{html.escape(r.get('error', ''))}</td></tr>"
-    (outdir / "index.html").write_text(
-        "<!doctype html><meta charset=utf-8><title>baenchie · Giraffen-Test</title>"
-        "<style>body{font-family:sans-serif;margin:1rem}table{border-collapse:collapse}"
-        "td,th{border:1px solid #ccc;padding:.3rem .5rem;text-align:right}"
-        "td:first-child,td:nth-child(2){text-align:left}tr:nth-child(4n+1),tr:nth-child(4n+2){background:#f4f4f4}</style>"
-        f"<h1>baenchie · Giraffen-Test</h1><p>{datetime.datetime.now():%Y-%m-%d %H:%M} · Prompt: "
-        f"{html.escape(PROMPT)}</p><table><tr>{head}</tr>{body}</table>", encoding="utf-8")
+    (outdir / "index.html").write_text(ui.page(
+        "baenchie · Giraffen-Test",
+        f"<h1>Giraffen-Test</h1><p class=muted>{datetime.datetime.now():%Y-%m-%d %H:%M} · Prompt: "
+        f"{html.escape(PROMPT)}</p><table><tr>{head}</tr>{body}</table>", "uebersicht",
+        "td{text-align:right}td:first-child,td:nth-child(2),td:last-child{text-align:left}"
+        "td:last-child{color:var(--bad)}"), encoding="utf-8")
 
 
 def main(argv=None):

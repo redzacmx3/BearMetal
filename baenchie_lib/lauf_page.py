@@ -1,21 +1,31 @@
 """Seite /lauf: Serverstatus, Läufe starten und verfolgen."""
 
-PAGE = r"""<!doctype html><meta charset=utf-8><title>baenchie · Lauf starten</title>
-<style>
-body{font-family:sans-serif;margin:1rem;max-width:70rem}
-.box{border:1px solid #ccc;border-radius:6px;padding:.6rem .9rem;margin-bottom:1rem}
-.ok{color:#080}.bad{color:#b00}.warn{color:#a60}
-fieldset{border:1px solid #ddd;margin:.4rem 0;padding:.4rem .7rem}legend{font-weight:bold}
-label{margin-right:.8rem;white-space:nowrap;display:inline-block}
-#models label{min-width:14rem}
-#queue{border-collapse:collapse;margin:.4rem 0}#queue td,#queue th{border:1px solid #ccc;padding:.25rem .4rem;font-size:.85rem}
-#queue button{font-size:.75rem;padding:.1rem .4rem;margin-right:.2rem}
-pre{background:#111;color:#ddd;padding:.6rem;max-height:32rem;overflow:auto;font-size:.8rem;white-space:pre-wrap}
-button{font-size:.95rem;padding:.3rem .8rem;margin-right:.4rem}
-.hide{display:none}small{color:#666}
-</style>
-<p><a href='/'>← Übersicht</a> · <a href='/rangliste'>Rangliste</a> · <a href='/stats'>Statistik</a></p>
-<h1>baenchie · Lauf starten</h1>
+from . import ui
+
+CSS = r"""
+fieldset{border:1px solid var(--border);border-radius:8px;margin:.5rem 0;padding:.5rem .8rem}legend{font-weight:600;padding:0 .3rem}
+label{margin-right:.9rem;white-space:nowrap;display:inline-block;padding:.12rem 0}
+#models{display:grid;grid-template-columns:repeat(auto-fill,minmax(15rem,1fr));gap:.1rem .6rem}
+#models label{white-space:normal;margin:0}
+#status{margin:.4rem 0 0;padding-left:1.1rem}
+.qi{display:grid;grid-template-columns:7rem 1fr 8rem 5rem auto;gap:.5rem;align-items:center;padding:.45rem .5rem;
+border-top:1px solid var(--border);font-size:.88rem}
+.qi:first-child{border-top:0}.qi.sel{background:var(--row);border-radius:8px}
+.qi .cmd{color:var(--muted);font-size:.78rem;word-break:break-word}
+.qi button{font-size:.78rem;padding:.2rem .5rem;margin:.1rem .15rem .1rem 0}
+pre{max-height:32rem;font-size:.8rem;white-space:pre-wrap}
+.hide{display:none}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem}
+@media (max-width:820px){
+.qi{grid-template-columns:1fr auto;grid-template-areas:"t s" "c c" "d b";}
+.qi .t{grid-area:t}.qi .s{grid-area:s;text-align:right}.qi .c{grid-area:c}.qi .d{grid-area:d}.qi .b{grid-area:b;text-align:right}
+.qi .e{display:none}
+#formbox button{width:100%;margin:.2rem 0}
+label{white-space:normal}
+}
+"""
+
+BODY = r"""<h1>Lauf starten</h1>
 
 <div class=box><b>Status</b> <button onclick="loadStatus()" style="font-size:.8rem">neu prüfen</button>
 <ul id=status><li>prüfe …</li></ul></div>
@@ -34,23 +44,30 @@ button{font-size:.95rem;padding:.3rem .8rem;margin-right:.4rem}
 <label><input type=checkbox id=ohne_neustart> laufenden Server nutzen, nicht neu starten <small>(nur erstes Backend, nur Aufgaben)</small></label>
 </fieldset>
 <fieldset id=opt_aufgaben><legend>Aufgaben</legend>
+Satz <select id=satz title="aktuell: neueste Version je Bereich · v2: eingefroren, vergleichbar mit alten Läufen"></select>
 Profil <select id=profil></select>
+Token-Grenze <select id=maxtok><option value="">aus models.ini (n-predict)</option></select>
 <span id=bereiche></span>
 Seed <input id=seed type=number value=1 min=0 style="width:5rem">
 <label><input type=checkbox id=greedy> greedy (temperature 0)</label>
 </fieldset>
 <fieldset id=opt_parcours class=hide><legend>Parcours</legend>
 Wiederholungen <input id=runs type=number value=3 min=1 max=10 style="width:4rem"></fieldset>
-<p><button onclick="startJob(false)"><b>Einreihen</b></button>
+<p class=row><button class=primary onclick="startJob(false)">Einreihen</button>
 <button onclick="startJob(true)">Selbsttest (Prüfer + Sandbox, ohne GPU)</button>
 <span id=msg></span></p>
 <p><small>Jobs kommen in die Warteschlange und starten nacheinander. Benchmarks starten den llama-Container neu (Backend-Wechsel) und brauchen Docker-Rechte.
 Ein Lauf über alle Modelle und beide Backends dauert Stunden; das Fenster darf geschlossen werden.</small></p>
 </div>
 
+<div class=box><b>Lücken im aktuellen Satz</b> <small id=vers class=muted></small>
+<div id=luecken><p class=muted>lade …</p></div>
+<p class=row><button class=primary onclick="lueckenEinreihen()">Lücken einreihen</button>
+<small class=muted>nur Modelle, die schon einmal Aufgaben gelaufen sind. Reiht je Gruppe von Modellen mit gleichen fehlenden Bereichen einen Aufgaben-Job ein (Profil, Seed und Backends aus dem Formular oben)</small></p></div>
+
 <div class=box><b>Warteschlange</b> <span id=qstate></span>
 <button id=pausebtn onclick="pauseQ()" style="font-size:.8rem"></button>
-<table id=queue><tr><th>Eingereiht</th><th>Test</th><th>Status</th><th>Dauer</th><th></th></tr></table>
+<div id=queue></div>
 <p><small>Es arbeitet immer nur ein Job, die übrigen warten. Jobs laufen weiter, wenn der Browser zu ist,
 und auch nach einem Neustart von serve. Von der Konsole gestartete Läufe halten die Warteschlange an, bis sie fertig sind.</small></p></div>
 
@@ -82,6 +99,8 @@ async function loadStatus(){
     $('#models').innerHTML = s.auswahl.models.map(m =>
       `<label><input type=checkbox name=m value="${esc(m)}"> ${esc(m)}${live.size && !live.has(m) ? ' <small>(nicht in /v1/models)</small>' : ''}</label>`).join('');
     $('#profil').innerHTML = s.auswahl.profile.map(p => `<option>${p}</option>`).join('');
+    $('#satz').innerHTML = s.auswahl.saetze.map(x => `<option>${x}</option>`).join('');
+    $('#maxtok').innerHTML += s.auswahl.max_tokens.map(x => `<option>${x}</option>`).join('');
     $('#bereiche').innerHTML = 'Bereiche ' + s.auswahl.bereiche.map(b =>
       `<label><input type=checkbox name=ber value=${b} checked> ${b}</label>`).join('');
   }
@@ -97,6 +116,7 @@ async function api(path, body){
 async function startJob(selbsttest){
   const p = {selbsttest, befehl: document.querySelector('input[name=befehl]:checked').value, models: vals('m'),
     backends: vals('b'), profil: $('#profil').value, bereiche: vals('ber'), seed: +$('#seed').value,
+    satz: $('#satz').value, max_tokens: $('#maxtok').value ? +$('#maxtok').value : null,
     greedy: $('#greedy').checked, ohne_neustart: $('#ohne_neustart').checked, runs: +$('#runs').value};
   if (!selbsttest && !confirm(`${p.befehl} einreihen: ${p.models.length} Modell(e) × ${p.backends.length} Backend(s)?`)) return;
   const j = await api('/api/job', p);
@@ -121,15 +141,17 @@ async function refresh(){
   const run = q.jobs.find(j => j.status === 'läuft');
   const lief = q.jobs.find(j => j.dauer_s != null);
   if (follow) shown = run ? run.id : (lief ? lief.id : null);
-  $('#queue').innerHTML = '<tr><th>Eingereiht</th><th>Test</th><th>Status</th><th>Dauer</th><th></th></tr>' + q.jobs.map(j => {
+  $('#queue').innerHTML = q.jobs.length ? q.jobs.map(j => {
     let b = `<button onclick="showLog('${j.id}')">Log</button>`;
     if (j.status === 'wartet') b += `<button onclick="moveJob('${j.id}','hoch')">▲</button><button onclick="moveJob('${j.id}','runter')">▼</button>`
                                  + `<button onclick="stopJob('${j.id}',false,false)">entfernen</button>`;
     if (j.status === 'läuft') b += `<button onclick="stopJob('${j.id}',true,false)">Stoppen</button><button onclick="stopJob('${j.id}',true,true)">Hart beenden</button>`;
     if (j.ergebnis) b += ` <a href="${esc(j.ergebnis)}">Ergebnis</a>`;
-    return `<tr${j.id===shown?' style="background:#eef"':''}><td>${esc(j.erstellt)}</td><td style="text-align:left;max-width:34rem"><b>${esc(j.name)}</b> <small>${esc(j.befehl)}</small></td>`
-      + `<td class=${cls(j.status)}>${esc(j.status)}${j.blockiert ? `<br><small>${esc(j.blockiert)}</small>` : ''}</td><td>${dauer(j.dauer_s)}</td><td style="text-align:left">${b}</td></tr>`;
-  }).join('');
+    return `<div class="qi${j.id===shown?' sel':''}"><div class=e>${esc(j.erstellt)}</div>`
+      + `<div class=t><b>${esc(j.name)}</b> <small class=muted>${esc(j.erstellt)}</small></div>`
+      + `<div class=s><span class="pill ${cls(j.status)}">${esc(j.status)}</span>${j.blockiert ? `<br><small>${esc(j.blockiert)}</small>` : ''}</div>`
+      + `<div class=d>${dauer(j.dauer_s)}</div><div class=b>${b}</div><div class="c cmd">${esc(j.befehl)}</div></div>`;
+  }).join('') : '<p class=muted>Noch keine Jobs.</p>';
   if (shown) {
     const j = await (await fetch('/api/job?id=' + encodeURIComponent(shown))).json();
     $('#jobstate').innerHTML = `<span class=${cls(j.status)}>${esc(j.status)}</span>` + (j.dauer_s != null ? ` · ${dauer(j.dauer_s)}` : '');
@@ -140,5 +162,34 @@ async function refresh(){
   }
   timer = setTimeout(refresh, (run || q.jobs.some(j => j.status === 'wartet')) ? 2000 : 10000);
 }
-loadStatus(); refresh(); showOpts();
+let gaps = [];
+async function loadLuecken(){
+  const d = await (await fetch('/api/luecken')).json();
+  $('#vers').textContent = '(' + Object.entries(d.versionen).map(([b, v]) => `${b} v${v}`).join(', ') + ')';
+  const bs = vals('b');
+  gaps = d.modelle.map(m => ({model: m.model, fehlt: d.bereiche.filter(x => bs.some(b => (m.fehlt[b] || []).includes(x))), schnell: m.nur_schnell}))
+                  .filter(m => m.fehlt.length);
+  $('#luecken').innerHTML = gaps.length ? '<table><tr><th>Modell</th><th>fehlt</th></tr>' + gaps.map(m =>
+    `<tr><td>${esc(m.model)}</td><td>${esc(m.fehlt.join(', '))}</td></tr>`).join('') + '</table>'
+    : '<p class=ok>Für die gewählten Backends ist alles in der aktuellen Version gemessen.</p>';
+}
+async function lueckenEinreihen(){
+  await loadLuecken();
+  if (!gaps.length) return;
+  const gruppen = {};
+  gaps.forEach(m => { const k = m.fehlt.join(' '); (gruppen[k] = gruppen[k] || []).push(m.model); });
+  const n = Object.keys(gruppen).length;
+  if (!confirm(`${n} Aufgaben-Job(s) für ${gaps.length} Modell(e) einreihen (Profil ${$('#profil').value}, Satz aktuell)?`)) return;
+  for (const [ber, models] of Object.entries(gruppen)) {
+    const j = await api('/api/job', {befehl: 'aufgaben', models, backends: vals('b'), profil: $('#profil').value,
+      bereiche: ber.split(' '), seed: +$('#seed').value, greedy: $('#greedy').checked, satz: 'aktuell',
+      max_tokens: $('#maxtok').value ? +$('#maxtok').value : null});
+    if (!j) return;
+  }
+  $('#msg').innerHTML = `<span class=ok>${n} Job(s) eingereiht</span>`; follow = true; shown = null; refresh();
+}
+document.querySelectorAll('input[name=b]').forEach(c => c.addEventListener('change', loadLuecken));
+loadStatus(); refresh(); showOpts(); loadLuecken();
 </script>"""
+
+PAGE = ui.page("baenchie · Lauf", BODY, "lauf", CSS)

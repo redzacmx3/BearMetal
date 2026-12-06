@@ -30,6 +30,7 @@ import time
 import urllib.request
 import zipfile
 
+from . import ui
 from .common import bench_lock, ROOT, add_common_args, finish, resolve_compose, compose
 
 WIKITEXT_URL = "https://huggingface.co/datasets/ggml-org/ci/resolve/main/wikitext-2-raw-v1.zip"
@@ -175,16 +176,14 @@ def write_report(rows, outdir):
         cells = [r["model"], r["backend"], f"{r['kv']} ({r['ctk']})", ppl, delta, flag,
                  r.get("seconds", ""), r.get("error", "")]
         body += "<tr>" + "".join(f"<td>{html.escape(str(c))}</td>" for c in cells) + "</tr>"
-    (outdir / "index.html").write_text(
-        "<!doctype html><meta charset=utf-8><title>baenchie · Korrektheit</title>"
-        "<style>body{font-family:sans-serif;margin:1rem}table{border-collapse:collapse}"
-        "td,th{border:1px solid #ccc;padding:.3rem .5rem}tr:nth-child(even){background:#f4f4f4}"
-        "td:nth-child(6){color:#b00;font-weight:bold}td:last-child{color:#b00}</style>"
-        f"<h1>baenchie · Korrektheit (Perplexity)</h1><p>{datetime.datetime.now():%Y-%m-%d %H:%M} · "
+    (outdir / "index.html").write_text(ui.page(
+        "baenchie · Korrektheit",
+        f"<h1>Korrektheit (Perplexity)</h1><p class=muted>{datetime.datetime.now():%Y-%m-%d %H:%M} · "
         "wikitext-2 test · gleiche Datei, gleiche Einstellungen; Abweichung relativ zu Vulkan. "
         "Unter ±1 % ist normale Rechenungenauigkeit.</p><table><tr><th>Modell</th><th>Backend</th><th>KV-Cache</th>"
         "<th>PPL</th><th>Δ zu Vulkan</th><th></th><th>Dauer s</th><th>Fehler</th></tr>"
-        f"{body}</table>", encoding="utf-8")
+        f"{body}</table>", "uebersicht",
+        "td:nth-child(6){color:var(--bad);font-weight:bold}td:last-child{color:var(--bad)}"), encoding="utf-8")
 
 
 def main(argv=None):

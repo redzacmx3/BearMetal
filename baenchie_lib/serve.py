@@ -23,11 +23,12 @@ import html
 import io
 import http.server
 import json
+import pathlib
 import re
 import urllib.parse
 from urllib.parse import quote
 
-from . import jobs, rangliste
+from . import jobs, rangliste, ui
 from . import ratings as rt
 from . import stats
 from .common import slug
@@ -36,12 +37,26 @@ from .lauf_page import PAGE as LAUF_PAGE
 RESULTS = stats.RESULTS
 RUN_RE = re.compile(r"^[0-9]{8}-[0-9]{4}$")
 
-STYLE = ("<style>body{font-family:sans-serif;margin:1rem}table{border-collapse:collapse}"
-         "td,th{border:1px solid #ccc;padding:.3rem .5rem;text-align:right}"
-         "td:nth-child(-n+2){text-align:left}tr:nth-child(even){background:#f4f4f4}"
-         ".st button{border:0;background:none;font-size:1.3rem;cursor:pointer;color:#ccc;padding:0 .05rem}"
-         ".st button.on{color:#e8a200}.st button.zero{font-size:.9rem;color:#888}.st button.zero.on{color:#b00;font-weight:bold}"
-         ".st .src{font-size:.75rem;color:#888;margin-left:.3rem}</style>")
+SERVE_CSS = (".st{white-space:nowrap}.st button{border:0;background:none;font-size:1.45rem;cursor:pointer;color:var(--border);"
+             "padding:0 .08rem;line-height:1}.st button.on{color:var(--star)}.st button.zero{font-size:.95rem;color:var(--muted)}"
+             ".st button.zero.on{color:var(--bad);font-weight:bold}.st .src{font-size:.75rem;color:var(--muted);margin-left:.3rem}"
+             "td{text-align:right}td:nth-child(-n+2){text-align:left}"
+             ".runs{display:grid;grid-template-columns:repeat(auto-fill,minmax(19rem,1fr));gap:.8rem}"
+             ".runs .card{margin:0}.runs h2{margin:.1rem 0 .5rem;font-size:1.05rem}.runs ul{list-style:none;margin:0;padding:0}"
+             ".runs li{padding:.35rem 0;border-top:1px solid var(--border)}.runs li:first-child{border-top:0}"
+             ".runs li a{font-weight:600}.runs li small{display:block}"
+             ".quick{display:flex;flex-wrap:wrap;gap:.6rem;margin-bottom:1rem}.quick a{text-decoration:none}"
+             ".hero{display:flex;align-items:center;gap:1rem;margin:.4rem 0 1rem}.hero img{width:64px;height:64px}"
+             ".hero h1{margin:0}.hero p{margin:.1rem 0 0}")
+
+
+def _run_label(name):
+    """20261206-0122 -> 06.12.2026 01:22"""
+    try:
+        return f"{name[6:8]}.{name[4:6]}.{name[:4]} {name[9:11]}:{name[11:13]}"
+    except IndexError:
+        return name
+
 
 SCRIPT = """<script>
 async function rate(el, stars){
@@ -66,7 +81,7 @@ def stars_widget(run, row, stars, source):
     btns = '<button class="zero" data-v="0" title="0 – Abbruch/Token-Limit" onclick="rate(this,0)">0</button>'
     btns += "".join(f'<button data-v="{i}" title="{i} – {html.escape(rt.SCALE[i])}" onclick="rate(this,{i})">★</button>'
                     for i in range(1, 6))
-    btns += '<button title="Bewertung löschen" onclick="rate(this,null)" style="color:#888;font-size:.8rem">×</button>'
+    btns += '<button title="Bewertung löschen" onclick="rate(this,null)" style="font-size:.85rem;color:var(--muted)">×</button>'
     return (f'<td class="st" data-run="{html.escape(run)}" data-model="{html.escape(row["model"])}" '
             f'data-backend="{html.escape(row["backend"])}" data-stars="{"" if stars is None else stars}" '
             f'data-source="{source or ""}">{btns}<span class="src"></span></td>')
@@ -87,41 +102,61 @@ def giraffe_page(run: str) -> str:
         body += ("<tr>" + "".join(f"<td>{html.escape(str(c))}</td>" for c in cells)
                  + f"<td>{link}</td>" + stars_widget(run, r, stars, src) + "</tr>")
     legend = " · ".join(f"{k} = {v}" for k, v in rt.SCALE.items())
-    return (f"<!doctype html><meta charset=utf-8><title>Giraffen {run}</title>{STYLE}"
-            f"<p><a href='/'>← Übersicht</a> · <a href='/rangliste'>Rangliste</a> · <a href='/stats'>Statistik</a></p><h1>Giraffen {run}</h1>"
-            f"<p style='color:#666;font-size:.9rem'>Sterne: {html.escape(legend)}. "
-            "Klick speichert sofort. Ohne Ergebnis gilt automatisch 0.</p>"
-            "<table><tr><th>Modell</th><th>Backend</th><th>tok/s</th><th>Tokens</th><th>Dauer min</th>"
-            f"<th>Wh</th><th>Ende</th><th>Giraffe</th><th>Sterne</th></tr>{body}</table>{SCRIPT}")
+    return ui.page(f"Giraffen {run}",
+                   f"<h1>Giraffen {_run_label(run)}</h1>"
+                   f"<p class=muted style='font-size:.9rem'>Sterne: {html.escape(legend)}. "
+                   "Antippen speichert sofort. Ohne Ergebnis gilt automatisch 0.</p>"
+                   "<table><tr><th>Modell</th><th>Backend</th><th>tok/s</th><th>Tokens</th><th>Dauer min</th>"
+                   f"<th>Wh</th><th>Ende</th><th>Giraffe</th><th>Sterne</th></tr>{body}</table>{SCRIPT}",
+                   "uebersicht", SERVE_CSS)
 
 
 def overview() -> str:
-    parts = [f"<!doctype html><meta charset=utf-8><title>baenchie</title>{STYLE}<h1>baenchie</h1>"
-             "<p><a href='/lauf'><b>Lauf starten</b></a> · <a href='/rangliste'><b>Rangliste</b></a> · "
-             "<a href='/stats'><b>Statistik</b></a></p>"]
-    for kind, title in (("giraffe", "Giraffen"), ("aufgaben", "Aufgaben"), ("parcours", "Parcours"),
+    q = jobs.queue_view()
+    run = next((j for j in q["jobs"] if j["status"] == "läuft"), None)
+    wait = sum(j["status"] == "wartet" for j in q["jobs"])
+    if run:
+        job = (f"<span class='pill warn'>läuft</span> <b>{html.escape(run['name'])}</b> seit "
+               f"{(run['dauer_s'] or 0) // 60} min" + (f" · {wait} wartend" if wait else ""))
+    else:
+        job = "Kein Job aktiv" + (f" · {wait} wartend" if wait else "") + (" · Warteschlange angehalten" if q["angehalten"] else "")
+    parts = [f"<div class=hero><img src='{ui.ICON_URI}' alt=''><div><h1>baenchie</h1>"
+             "<p class=muted>Benchmarks für llama.cpp auf der R9700 · Vulkan gegen ROCm</p></div></div>"
+             f"<div class=card><a href='/lauf'><b>Lauf und Warteschlange</b></a> · {job}</div>"
+             "<div class=quick><a class='btn primary' href='/lauf'>Lauf einreihen</a>"
+             "<a class=btn href='/rangliste'>Rangliste und Empfehlungen</a><a class=btn href='/stats'>Statistik</a></div>"
+             "<div class=runs>"]
+    for kind, title in (("aufgaben", "Aufgaben"), ("giraffe", "Giraffen"), ("parcours", "Parcours"),
                         ("korrektheit", "Korrektheit")):
         runs = sorted((p for p in (RESULTS / kind).glob("*") if p.is_dir()), reverse=True)
         if not runs:
             continue
         items = []
-        for p in runs:
+        for p in runs[:25]:
+            rows = rt.load_rows(p)
+            models = list(dict.fromkeys(r["model"] for r in rows))
+            info = f"{len(models)} Modell{'e' if len(models) != 1 else ''}"
             if kind == "giraffe":
-                rows, rat = rt.load_rows(p), rt.load(p)
+                rat = rt.load(p)
                 open_ = sum(rt.effective(r, rat)[0] is None for r in rows)
-                models = ", ".join(dict.fromkeys(r["model"] for r in rows))
-                note = f" – {html.escape(models)}" + (f" <b>({open_} unbewertet)</b>" if open_ else "")
-                items.append(f"<li><a href='/giraffe/{p.name}/'>{p.name}</a>{note}</li>")
+                href = f"/giraffe/{p.name}/"
+                if open_:
+                    info += f" · <b class=warn>{open_} unbewertet</b>"
             else:
-                items.append(f"<li><a href='/{kind}/{p.name}/index.html'>{p.name}</a></li>")
-        parts.append(f"<h2>{title}</h2><ul>{''.join(items)}</ul>")
-    return "".join(parts)
+                href = f"/{kind}/{p.name}/index.html"
+                if rows and rows[0].get("profil"):
+                    info += f" · Profil {html.escape(str(rows[0]['profil']))} · v{html.escape(str(rows[0].get('suite', '?')))}"
+            items.append(f"<li><a href='{href}'>{_run_label(p.name)}</a><small>{info} · "
+                         f"{html.escape(', '.join(models[:6]))}{' …' if len(models) > 6 else ''}</small></li>")
+        parts.append(f"<div class=card><h2>{title}</h2><ul>{''.join(items)}</ul></div>")
+    parts.append("</div>")
+    return ui.page("baenchie", "".join(parts), "uebersicht", SERVE_CSS)
 
 
 def ranking_page(query: str) -> str:
     q = urllib.parse.parse_qs(query)
     argv = []
-    for k in ("nach", "backend", "max_vram", "min_sterne"):
+    for k in ("nach", "backend", "max_vram", "min_sterne", "satz"):
         v = (q.get(k) or [""])[0].strip()
         if v:
             argv += [f"--{k.replace('_', '-')}", v]
@@ -177,6 +212,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.send_text(200, LAUF_PAGE)
         if path == "/api/status":
             return self.send_json(200, jobs.status())
+        if path == "/api/luecken":
+            return self.send_json(200, jobs.luecken())
         if path == "/api/jobs":
             return self.send_json(200, jobs.queue_view())
         if path == "/api/job":
@@ -187,6 +224,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         m = re.fullmatch(r"/giraffe/([^/]+)/(index\.html)?", path)
         if m and RUN_RE.match(m.group(1)) and (RESULTS / "giraffe" / m.group(1) / "results.json").exists():
             return self.send_text(200, giraffe_page(m.group(1)))
+        f = pathlib.Path(self.translate_path(path))
+        if f.is_dir():
+            f = f / "index.html"
+        if f.suffix == ".html" and f.is_file() and (f.name == "index.html" or f.name.startswith("vs_")):
+            return self.send_text(200, ui.inject(f.read_text(encoding="utf-8", errors="replace"), "uebersicht"))
         return super().do_GET()
 
     def do_POST(self):

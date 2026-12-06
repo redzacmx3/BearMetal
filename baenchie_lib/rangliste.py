@@ -37,9 +37,13 @@ import statistics
 from collections import defaultdict
 
 from . import ratings as rt
+from . import streuung
+from . import ui
 from .common import ROOT
 
 RESULTS = ROOT / "results"
+VERSIONEN_GEWERTET = {}
+FEHLT_AKTUELL = set()  # (Modell, Bereich): nur ältere Versionen vorhanden, daher nicht gewertet
 PERF_KINDS = {"parcours", "korrektheit"}
 
 # Parcours-Kennzahlen: (Schlüssel, Bezeichnung, Einheit, höher_ist_besser)
@@ -70,31 +74,49 @@ def _ver(v) -> int:
         return 0
 
 
-def filter_suite(items: list) -> list:
-    """Automatisch geprüfte Aufgaben: nur der neueste Aufgabensatz zählt, und je Modell, Backend und
-    Bereich nur das größte vorhandene Profil (voll vor schnell). Ältere Läufe bleiben gespeichert,
-    fließen aber nicht mehr ein, damit leichtere oder anders bewertete Aufgaben nichts verfälschen."""
-    suites = [_ver(r["suite"]) for _, _, r in items if "suite" in r]
-    if not suites:
+def filter_suite(items: list, satz: str = None) -> list:
+    """Automatisch geprüfte Aufgaben: je Bereich zählt nur die neueste Version (jeder Bereich hat seine eigene),
+    und je Modell, Backend und Bereich nur das größte vorhandene Profil (voll vor schnell). Ältere Läufe bleiben
+    gespeichert, fließen aber nicht mehr ein, damit leichtere oder anders bewertete Aufgaben nichts verfälschen.
+    satz="v2" wertet stattdessen den eingefrorenen Satz v2 (alle Bereiche in Version 2)."""
+    newest = {}
+    for _, _, r in items:
+        if "suite" in r:
+            b = r.get("aufgabe")
+            newest[b] = 2 if satz == "v2" else max(newest.get(b, 0), _ver(r["suite"]))
+    if not newest:
         return items
-    newest = max(suites)
     rank = {"schnell": 1, "voll": 2}
     best = {}
     for _, _, r in items:
-        if "suite" in r and _ver(r["suite"]) == newest:
+        if "suite" in r and _ver(r["suite"]) == newest[r.get("aufgabe")]:
             k = (r["model"], r["backend"], r.get("aufgabe"))
             best[k] = max(best.get(k, 0), rank.get(r.get("profil"), 0))
+    FEHLT_AKTUELL.clear()
+    for _, _, r in items:
+        if "suite" in r and (r["model"], r["backend"], r.get("aufgabe")) not in best:
+            FEHLT_AKTUELL.add((r["model"], r.get("aufgabe")))
     out = []
     for it in items:
         r = it[2]
         if "suite" not in r:
             out.append(it)
-        elif _ver(r["suite"]) == newest and rank.get(r.get("profil"), 0) == best[(r["model"], r["backend"], r.get("aufgabe"))]:
+        elif (_ver(r["suite"]) == newest[r.get("aufgabe")]
+              and rank.get(r.get("profil"), 0) == best[(r["model"], r["backend"], r.get("aufgabe"))]):
             out.append(it)
     return out
 
 
-def collect(results=None) -> list:
+def versionen(items) -> dict:
+    """Welche Version je Bereich gewertet wird (für die Anzeige)."""
+    v = {}
+    for _, _, r in items:
+        if "suite" in r:
+            v[r["aufgabe"]] = r["suite"]
+    return v
+
+
+def collect(results=None, satz=None) -> list:
     results = results or RESULTS
     E = {}
 
@@ -102,15 +124,26 @@ def collect(results=None) -> list:
         return E.setdefault((m, b), {"model": m, "backend": b, "stars": defaultdict(list),
                                      "wh": defaultdict(list), "dauer": defaultdict(list), "tg": [],
                                      "tok_wh": [], "vram": [], "perf": {}, "ppl_delta": None, "unrated": 0,
-                                     "profil": {}})
+                                     "profil": {}, "ci": defaultdict(list), "konstant": defaultdict(list)})
 
     # Qualitätsaufgaben: jeder Ergebnisordner außer parcours/korrektheit, in dem results.json liegt
     items = []
     for kind in sorted(p for p in results.glob("*") if p.is_dir() and p.name not in PERF_KINDS):
         for run in rt.runs(kind):
             rat = rt.load(run)
-            items += [(kind, rat, r) for r in rt.load_rows(run)]
-    items = filter_suite(items)
+            rows = rt.load_rows(run)
+            att = run / "attempts.json"
+            if rows and "ci95" not in rows[0] and att.exists():  # ältere Läufe: Streuung nachrechnen
+                try:
+                    kz = streuung.kennzahlen(json.loads(att.read_text(encoding="utf-8")))
+                    for r in rows:
+                        r.update(kz.get((r["model"], r["backend"], r.get("aufgabe")), {}))
+                except (OSError, ValueError, KeyError):
+                    pass
+            items += [(kind, rat, r) for r in rows]
+    items = filter_suite(items, satz)
+    VERSIONEN_GEWERTET.clear()
+    VERSIONEN_GEWERTET.update(versionen(items))
     for kind, rat, r in items:
         x = entry(r["model"], r["backend"])
         task = r.get("aufgabe") or kind.name
@@ -119,6 +152,10 @@ def collect(results=None) -> list:
             x["unrated"] += 1
         else:
             x["stars"][task].append(stars)
+            if r.get("ci95") is not None:
+                x["ci"][task].append(r["ci95"])
+            if r.get("konstant") is not None:
+                x["konstant"][task].append(r["konstant"])
         if r.get("profil"):
             x["profil"][task] = "voll" if "voll" in (r["profil"], x["profil"].get(task)) else r["profil"]
         if r.get("energy_wh"):
@@ -171,6 +208,9 @@ def collect(results=None) -> list:
             "aufgaben": per_task,
             "n_aufgaben": {t: len(v) for t, v in x["stars"].items()},
             "profil": x["profil"],
+            # mehrere Läufe derselben Aufgabe: Mittel der Bereiche, durch Wurzel n kleiner
+            "ci": {t: statistics.mean(v) / math.sqrt(len(v)) for t, v in x["ci"].items()},
+            "konstant": {t: statistics.mean(v) for t, v in x["konstant"].items()},
             "qualitaet": _mean(per_task.values()),
             "bewertet": sum(len(v) for v in x["stars"].values()),
             "unbewertet": x["unrated"],
@@ -182,6 +222,11 @@ def collect(results=None) -> list:
             "vram_gb": max(x["vram"]) if x["vram"] else None,
             "ppl_delta": x["ppl_delta"], "ppl_ref": x.get("ppl_ref", False),
         })
+    for e in out:
+        ci = e["ci"]
+        # Unsicherheit des Mittels über die Aufgaben; Aufgaben ohne Angabe (z. B. Giraffe) zählen mit 0
+        e["qualitaet_ci"] = math.sqrt(sum(v * v for v in ci.values())) / len(e["aufgaben"]) if ci and e["aufgaben"] else None
+        e["konstant_avg"] = _mean(e["konstant"].values())
     return out
 
 
@@ -284,7 +329,7 @@ def rank(entries, crit, per_model=False):
 
 
 def build(args_ns) -> tuple:
-    entries = collect()
+    entries = collect(satz=getattr(args_ns, "satz", None))
     entries = apply_filters(entries, args_ns.backend, args_ns.modell, args_ns.max_vram)
     add_indices(entries, tuple(args_ns.gewichte), args_ns.min_sterne)
     return entries
@@ -379,6 +424,11 @@ def empfehlungen(entries, per_model=False) -> list:
             notes.append(f"ohne {', '.join(fehlend)}")
         if len(cands) < 3:
             notes.append(f"nur {len(cands)} Kandidat(en) gemessen")
+        zweit = next((e for e in order[1:] if e["model"] != best["model"]), None)
+        if zweit is not None:
+            spanne = math.sqrt(best["ci"].get(kern, 0) ** 2 + zweit["ci"].get(kern, 0) ** 2)
+            if spanne and sc[id(best)] - sc[id(zweit)] <= spanne:
+                notes.append(f"gleichauf mit {_name(zweit)} ({sc[id(zweit)]:.1f} ★, Unterschied innerhalb der Schwankung)")
         rec["hinweis"] = "; ".join(notes)
         out.append(rec)
 
@@ -444,14 +494,11 @@ def render_empfehlungen_html(entries, per_model) -> str:
             body = "<div class=em-best>–</div>"
         if r["hinweis"]:
             body += f"<div class=em-note>{html.escape(r['hinweis'])}</div>"
-        cards.append(f"<div class=em title='{html.escape(r['basis'])}'><div class=em-t>{html.escape(r['titel'])}</div>"
-                     f"<div class=em-q>{html.escape(r['frage'])}</div>{body}</div>")
-    return ("<style>.ems{display:flex;flex-wrap:wrap;gap:.6rem;margin-bottom:1.5rem}.em{border:1px solid #ccc;"
-            "border-radius:6px;padding:.6rem .8rem;width:15rem}.em-t{font-weight:bold}.em-q{color:#666;font-size:.8rem;"
-            "margin-bottom:.4rem}.em-best{font-size:1.05rem}.em-alt{margin-top:.4rem;font-size:.85rem}"
-            ".em-note{margin-top:.4rem;font-size:.75rem;color:#a60}</style>"
-            "<h2>Empfehlungen je Einsatzgebiet</h2><div class=ems>" + "".join(cards) + "</div>"
-            "<p style='color:#666;font-size:.8rem;margin-top:-1rem'>Grundlage beim Überfahren einer Karte. "
+        cards.append(f"<div class=em><div class=em-t>{html.escape(r['titel'])}</div>"
+                     f"<div class=em-q>{html.escape(r['frage'])}</div>{body}"
+                     f"<div class=em-b>Grundlage: {html.escape(r['basis'])}</div></div>")
+    return ("<h2>Empfehlungen je Einsatzgebiet</h2><div class=ems>" + "".join(cards) + "</div>"
+            "<p class=muted style='font-size:.8rem;margin-top:-.6rem'>"
             f"„schneller“: anderes Modell, höchstens {ABSTAND:g} Sterne schlechter und mindestens 20 % schneller "
             "je Aufgabe.</p>")
 
@@ -468,7 +515,10 @@ def _tempo(e):
     return f"{e['tempo']:.0f}" + ("*" if e["perf"].get("_tg_aus_aufgaben") and e["tempo_basis"] == 1 else "")
 
 
-COLS = [("Ø Sterne", lambda e: _f(e["qualitaet"], "{:.2f}")), ("Tempo", _tempo),
+COLS = [("Ø Sterne", lambda e: _f(e["qualitaet"], "{:.2f}")),
+        ("±", lambda e: _f(e.get("qualitaet_ci"), "{:.2f}")),
+        ("konst.", lambda e: _f(None if e.get("konstant_avg") is None else 100 * e["konstant_avg"], "{:.0f} %")),
+        ("Tempo", _tempo),
         ("Effiz.", lambda e: _f(e["effizienz"], "{:.0f}")), ("Ø Wh", lambda e: _f(e["wh_avg"])),
         ("Ø min", lambda e: _f(e["dauer_avg"])), ("tok/s", lambda e: _f(e["perf"].get("gen_tg"))),
         ("VRAM GB", lambda e: _f(e["vram_gb"])),
@@ -480,10 +530,11 @@ def render_ranking_text(entries, crit, per_model, top=None) -> str:
     fn = criteria(entries)[crit][1]
     have = have[:top] if top else have
     out = [f"Rangliste nach {label}", ""]
-    out.append(f"{'#':>2s}  {'Modell':26s} {'Backend':7s} {label[:14]:>14s} " + " ".join(f"{c:>7s}" for c, _ in COLS))
+    cols = [(c, g) for c, g in COLS if c != label]
+    out.append(f"{'#':>2s}  {'Modell':26s} {'Backend':7s} {label[:14]:>14s} " + " ".join(f"{c:>7s}" for c, _ in cols))
     for i, e in enumerate(have, 1):
         out.append(f"{i:>2d}  {e['model'][:26]:26s} {e['backend']:7s} {fmt.format(fn(e)):>14s} "
-                   + " ".join(f"{g(e):>7s}" for _, g in COLS)
+                   + " ".join(f"{g(e):>7s}" for _, g in cols)
                    + (f"  ({e['unbewertet']} unbewertet)" if e["unbewertet"] else ""))
     if missing:
         out += ["", "Ohne Wert: " + ", ".join(f"{e['model']}|{e['backend']}" for e in missing)]
@@ -504,7 +555,9 @@ def explain(args_ns) -> str:
     return (f"Gesamt = Qualität {w[0]} %, Tempo {w[1]} %, Effizienz {w[2]} %. Effizienz zählt erst ab "
             f"Ø {args_ns.min_sterne:g} Sternen, darunter als 0. Tempo und Effizienz sind relativ zum "
             "Besten der aktuellen Auswahl (100 = Bester). Tempo mit * beruht nur auf tok/s aus den "
-            "Qualitätsaufgaben, weil für diese Kombination noch kein Parcours-Lauf vorliegt.")
+            "Qualitätsaufgaben, weil für diese Kombination noch kein Parcours-Lauf vorliegt. ± ist der "
+            "95-%-Bereich der Sterne: Liegen zwei Einträge näher beieinander, ist der Unterschied nicht belastbar. "
+            "konst. ist der Anteil der Aufgaben, die in allen Durchgängen gelöst wurden.")
 
 
 def render_html(args_ns, entries) -> str:
@@ -514,41 +567,72 @@ def render_html(args_ns, entries) -> str:
         crit = "gesamt"
     label, fmt, have, missing = rank(entries, crit, args_ns.pro_modell)
     fn = crits[crit][1]
+    cols = [(c, g) for c, g in COLS if c != label]
 
     def opt(name, lbl, cur):
         return f"<option value='{html.escape(name)}'{' selected' if name == cur else ''}>{html.escape(lbl)}</option>"
-    form = ("<form method=get style='margin:.5rem 0 1rem'>Wertung <select name=nach onchange='this.form.submit()'>"
-            + "".join(opt(n, f"{n} – {c[0]}", crit) for n, c in crits.items()) + "</select> "
-            "Backend <select name=backend onchange='this.form.submit()'>"
+    form = ("<details class=card><summary><b>Filter und Wertung</b></summary><form method=get class=flt>"
+            "<label>Wertung <select name=nach onchange='this.form.submit()'>"
+            + "".join(opt(n, f"{n} – {c[0]}", crit) for n, c in crits.items()) + "</select></label>"
+            "<label>Backend <select name=backend onchange='this.form.submit()'>"
             + opt("", "beide", args_ns.backend or "") + opt("vulkan", "vulkan", args_ns.backend)
-            + opt("rocm", "rocm", args_ns.backend) + "</select> "
-            f"Modell enthält <input name=modell size=10 value='{html.escape(' '.join(args_ns.modell or []))}'> "
-            f"max. VRAM GB <input name=max_vram size=4 value='{args_ns.max_vram or ''}'> "
-            f"Mindest-Sterne Effizienz <input name=min_sterne size=3 value='{args_ns.min_sterne:g}'> "
-            f"Gewichte Q/T/E <input name=gewichte size=8 value='{' '.join(str(x) for x in args_ns.gewichte)}'> "
+            + opt("rocm", "rocm", args_ns.backend) + "</select></label>"
+            f"<label>Modell enthält <input name=modell size=10 value='{html.escape(' '.join(args_ns.modell or []))}'></label>"
+            f"<label>max. VRAM GB <input name=max_vram size=4 value='{args_ns.max_vram or ''}'></label>"
+            f"<label>Mindest-Sterne Effizienz <input name=min_sterne size=3 value='{args_ns.min_sterne:g}'></label>"
+            f"<label>Gewichte Q/T/E <input name=gewichte size=8 value='{' '.join(str(x) for x in args_ns.gewichte)}'></label>"
+            "<label>Aufgabensatz <select name=satz onchange='this.form.submit()'>"
+            + opt("aktuell", "aktuell (neueste je Bereich)", args_ns.satz) + opt("v2", "v2 (eingefroren)", args_ns.satz)
+            + "</select></label>"
             f"<label><input type=checkbox name=pro_modell value=1{' checked' if args_ns.pro_modell else ''}> "
-            "nur bestes Backend je Modell</label> <button>Anwenden</button></form>")
+            "nur bestes Backend je Modell</label> <button class=primary>Anwenden</button></form></details>")
     win = "".join(
         f"<tr><td><a href='?nach={html.escape(n)}'>{html.escape(n)}</a></td><td>{html.escape(e['model'])}</td>"
         f"<td>{e['backend']}</td><td>{html.escape(lbl)}: <b>{html.escape(v)}</b></td></tr>"
         for n, lbl, e, v, _ in winners(entries, args_ns.pro_modell))
     rows = "".join(
         f"<tr><td>{i}</td><td>{html.escape(e['model'])}</td><td>{e['backend']}</td><td><b>{html.escape(fmt.format(fn(e)))}</b></td>"
-        + "".join(f"<td>{html.escape(g(e))}</td>" for _, g in COLS)
+        + "".join(f"<td>{html.escape(g(e))}</td>" for _, g in cols)
         + f"<td>{e['unbewertet'] or ''}</td></tr>" for i, e in enumerate(have, 1))
-    miss = ("<p style='color:#888'>Ohne Wert: " + html.escape(", ".join(f"{e['model']}|{e['backend']}" for e in missing))
+    miss = ("<p class=muted>Ohne Wert: " + html.escape(", ".join(f"{e['model']}|{e['backend']}" for e in missing))
             + "</p>") if missing else ""
-    return (
-        "<!doctype html><meta charset=utf-8><title>baenchie · Rangliste</title>"
-        "<style>body{font-family:sans-serif;margin:1rem}table{border-collapse:collapse;margin-bottom:1.5rem}"
-        "td,th{border:1px solid #ccc;padding:.3rem .5rem;text-align:right}td:nth-child(-n+3){text-align:left}"
-        "tr:nth-child(even){background:#f4f4f4}input,select{font-size:.9rem}</style>"
-        "<p><a href='/'>← Übersicht</a> · <a href='/stats'>Statistik</a></p><h1>baenchie · Rangliste</h1>"
+    return ui.page("baenchie · Rangliste",
+        "<h1>Rangliste</h1>"
         f"{form}{render_empfehlungen_html(entries, args_ns.pro_modell)}<h2>Sieger je Wertung</h2><table><tr><th>Wertung</th><th>Modell</th><th>Backend</th><th>Wert</th></tr>{win}</table>"
         f"<h2>Rangliste nach {html.escape(label)}</h2><table><tr><th>#</th><th>Modell</th><th>Backend</th>"
-        f"<th>{html.escape(label)}</th>" + "".join(f"<th>{c}</th>" for c, _ in COLS)
+        f"<th>{html.escape(label)}</th>" + "".join(f"<th>{c}</th>" for c, _ in cols)
         + f"<th>unbewertet</th></tr>{rows}</table>{miss}"
-        f"<p style='color:#666;font-size:.9rem'>{html.escape(explain(args_ns))}</p>")
+        f"<p class=muted style='font-size:.9rem'>{html.escape(explain(args_ns))}</p>{_versionen_html()}", "rangliste", RANG_CSS)
+
+
+def _versionen_html() -> str:
+    if not VERSIONEN_GEWERTET:
+        return ""
+    out = ("<p class=muted style='font-size:.85rem'>Gewertete Versionen: "
+           + html.escape(", ".join(f"{b} v{v}" for b, v in sorted(VERSIONEN_GEWERTET.items()))) + ".")
+    if FEHLT_AKTUELL:
+        by = defaultdict(list)
+        for m, b in sorted(FEHLT_AKTUELL):
+            by[m].append(b)
+        out += (" Nicht gewertet, weil nur ältere Versionen vorliegen: "
+                + html.escape("; ".join(f"{m} ({', '.join(bs)})" for m, bs in by.items()))
+                + " – auf <a href='/lauf'>Lauf</a> die Lücken einreihen.")
+    return out + "</p>"
+
+
+RANG_CSS = (
+    "td{text-align:right}td:nth-child(-n+3){text-align:left}"
+    ".flt{display:flex;flex-wrap:wrap;gap:.5rem 1rem;align-items:center;margin-top:.6rem}.flt label{white-space:nowrap}"
+    "summary{cursor:pointer}"
+    ".ems{display:grid;grid-template-columns:repeat(auto-fill,minmax(15rem,1fr));gap:.7rem;margin-bottom:1.5rem}"
+    ".em{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:.7rem .9rem;box-shadow:var(--shadow);"
+    "border-top:3px solid var(--accent)}"
+    ".em-t{font-weight:700}.em-q{color:var(--muted);font-size:.8rem;margin-bottom:.45rem}"
+    ".em-best{font-size:1.05rem;font-weight:600}.em-alt{margin-top:.45rem;font-size:.85rem}"
+    ".em-note{margin-top:.45rem;font-size:.75rem;color:var(--warn)}"
+    ".em-b{margin-top:.45rem;font-size:.72rem;color:var(--muted);border-top:1px dashed var(--border);padding-top:.35rem}"
+    "@media (max-width:820px){.ems{grid-template-columns:1fr 1fr}.flt label{white-space:normal}}"
+    "@media (max-width:480px){.ems{grid-template-columns:1fr}}")
 
 
 def parser():
@@ -562,6 +646,8 @@ def parser():
     ap.add_argument("--gewichte", type=float, nargs=3, default=[50, 30, 20], metavar=("Q", "T", "E"),
                     help="Gewichte für Gesamt: Qualität Tempo Effizienz (Standard 50 30 20)")
     ap.add_argument("--pro-modell", action="store_true", help="je Modell nur das bessere Backend")
+    ap.add_argument("--satz", choices=["aktuell", "v2"], default="aktuell",
+                    help="aktuell: je Bereich die neueste Version (Standard); v2: der eingefrorene Satz v2")
     ap.add_argument("--top", type=int, help="nur die ersten N")
     ap.add_argument("--empfehlung", action="store_true", help="Empfehlung je Einsatzgebiet zeigen")
     ap.add_argument("--json", action="store_true", help="Rohdaten als JSON ausgeben")

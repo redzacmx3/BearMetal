@@ -35,6 +35,7 @@ import urllib.request
 import uuid
 import zlib
 
+from . import ui
 from .common import (bench_lock, Sampler, add_common_args, find_amd_device, find_power_file, finish,
                      resolve_compose, restart_backend)
 
@@ -289,15 +290,13 @@ def write_report(summaries, raw, outdir, pp_lengths):
     body = "".join("<tr>" + "".join(f"<td>{html.escape(fmt(f(s), 2))}</td>" for _, f in cols) + "</tr>"
                    for s in summaries)
     ref = summaries[0].get("reference", "") if summaries else ""
-    (outdir / "index.html").write_text(
-        "<!doctype html><meta charset=utf-8><title>baenchie Parcours</title>"
-        "<style>body{font-family:sans-serif;margin:1rem}table{border-collapse:collapse}"
-        "td,th{border:1px solid #ccc;padding:.3rem .5rem;text-align:right}"
-        "td:nth-child(-n+2){text-align:left}td:last-child{text-align:left;color:#b00}"
-        "tr:nth-child(even){background:#f4f4f4}</style>"
-        f"<h1>baenchie · Performance-Parcours</h1><p>{datetime.datetime.now():%Y-%m-%d %H:%M} · "
+    (outdir / "index.html").write_text(ui.page(
+        "baenchie · Parcours",
+        f"<h1>Performance-Parcours</h1><p class=muted>{datetime.datetime.now():%Y-%m-%d %H:%M} · "
         f"Referenz (= 1000 Punkte): {html.escape(ref)} · Median aus mehreren Läufen</p>"
-        f"<table><tr>{head}</tr>{body}</table>", encoding="utf-8")
+        f"<table><tr>{head}</tr>{body}</table>", "uebersicht",
+        "td{text-align:right}td:nth-child(-n+2){text-align:left}td:last-child{text-align:left;color:var(--bad)}"),
+        encoding="utf-8")
 
 
 def main(argv=None):

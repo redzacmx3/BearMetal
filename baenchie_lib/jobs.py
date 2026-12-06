@@ -22,6 +22,8 @@ from .common import DEFAULT_MODELS, ROOT, lock_holder, read_mib
 JOBS = ROOT / "results" / "jobs"
 BEFEHLE = ["aufgaben", "giraffe", "parcours", "korrektheit"]
 MODEL_RE = re.compile(r"^[\w .:+/()-]{1,80}$")
+SAETZE = ["aktuell", "v2"]
+MAX_TOKENS = [8192, 16384, 32768, 65536]
 CONFIG = {"container": "llamav2", "llama_port": 8080}
 
 _lock = threading.Lock()
@@ -102,8 +104,37 @@ def status() -> dict:
         s["gpu"] = {"ok": False, "text": f"keine AMD-GPU lesbar ({e})"}
     known = list(dict.fromkeys(s["models"] + DEFAULT_MODELS))
     s["auswahl"] = {"models": known, "backends": ["vulkan", "rocm"], "profile": list(A.PROFILES),
-                    "bereiche": A.BEREICHE, "befehle": BEFEHLE}
+                    "bereiche": A.BEREICHE, "befehle": BEFEHLE, "saetze": SAETZE, "max_tokens": MAX_TOKENS,
+                    "versionen": A.VERSIONEN}
     return s
+
+
+def luecken(models=None) -> dict:
+    """Welche Bereiche fehlen je Modell und Backend in der aktuellen Version (A.VERSIONEN)?
+    Ergebnis: {"versionen": {...}, "modelle": [{"model", "fehlt": {backend: [bereiche]}, "profil": {...}}]}"""
+    have = {}  # (model, backend, bereich) -> bestes Profil in aktueller Version
+    getestet = set()  # Modelle mit irgendeinem Aufgabenlauf
+    rank = {"schnell": 1, "voll": 2}
+    for f in (ROOT / "results" / "aufgaben").glob("*/results.json"):
+        try:
+            rows = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        for r in rows:
+            getestet.add(r.get("model"))
+            b = r.get("aufgabe")
+            if b in A.VERSIONEN and str(r.get("suite")) == A.VERSIONEN[b]:
+                k = (r["model"], r["backend"], b)
+                if rank.get(r.get("profil"), 0) >= rank.get(have.get(k), 0):
+                    have[k] = r.get("profil")
+    if models is None:
+        models = sorted(m for m in getestet if m)
+    out = []
+    for m in models:
+        fehlt = {be: [b for b in A.BEREICHE if (m, be, b) not in have] for be in ("vulkan", "rocm")}
+        nur_schnell = sorted({b for (mm, _, b), pr in have.items() if mm == m and pr == "schnell"})
+        out.append({"model": m, "fehlt": fehlt, "nur_schnell": nur_schnell})
+    return {"versionen": A.VERSIONEN, "bereiche": A.BEREICHE, "modelle": out}
 
 
 # ---------- Job ----------
@@ -121,8 +152,11 @@ def _int(v, lo, hi, name):
 def build_argv(p: dict) -> list:
     """Aus den Formularwerten die Argumente für baenchie.py bauen (nur bekannte Werte)."""
     befehl = p.get("befehl")
+    satz = p.get("satz") or "aktuell"
+    if satz not in SAETZE:
+        raise ValueError("Unbekannter Aufgabensatz")
     if p.get("selbsttest"):
-        return ["aufgaben", "--selbsttest"]
+        return ["aufgaben", "--selbsttest", "--satz", satz]
     if befehl not in BEFEHLE:
         raise ValueError("Unbekannter Befehl")
     models = p.get("models") or []
@@ -138,8 +172,12 @@ def build_argv(p: dict) -> list:
         bereiche = p.get("bereiche") or A.BEREICHE
         if any(b not in A.BEREICHE for b in bereiche):
             raise ValueError("Unbekannter Bereich")
-        argv += ["--profil", p["profil"], "--bereiche", *bereiche,
+        argv += ["--satz", satz, "--profil", p["profil"], "--bereiche", *bereiche,
                  "--seed", str(_int(p.get("seed", 1), 0, 1_000_000, "Seed"))]
+        if p.get("max_tokens"):
+            if int(p["max_tokens"]) not in MAX_TOKENS:
+                raise ValueError("Unbekanntes Token-Limit")
+            argv += ["--max-tokens", str(int(p["max_tokens"]))]
         if p.get("greedy"):
             argv.append("--greedy")
         if p.get("ohne_neustart"):

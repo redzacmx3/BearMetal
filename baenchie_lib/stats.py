@@ -2,6 +2,7 @@
 
   * Giraffen: Ø Sterne je Modell (aus allen Läufen, beide Backends), Ø Dauer, Ø Energie, Tempo
   * Backend-Vergleich: Ø Sterne und Tempo je Backend, Paarvergleich Vulkan gegen ROCm mit Vorzeichentest
+  * Aufgaben Vulkan gegen ROCm: gepaarte Differenz je Modell mit 95-%-Bereich (gleicher Lauf, gleiche Aufgabe)
   * Korrektheit: jüngster Perplexity-Vergleich, auffällige Abweichungen
   * Parcours: Punktwerte aus dem jüngsten Lauf
 
@@ -19,6 +20,7 @@ import statistics
 from collections import defaultdict
 
 from . import ratings as rt
+from . import streuung, ui
 from .common import ROOT
 
 RESULTS = ROOT / "results"
@@ -99,7 +101,14 @@ def compute() -> dict:
         runs = sorted((RESULTS / kind).glob("*/summary.json"), reverse=True)
         return (runs[0].parent.name, json.loads(runs[0].read_text(encoding="utf-8"))) if runs else (None, [])
 
-    return {"models": models, "backend": backend, "korrektheit": latest("korrektheit"),
+    attempts = []
+    for f_ in sorted((RESULTS / "aufgaben").glob("*/attempts.json")):
+        try:
+            attempts += [{**a, "_lauf": f_.parent.name} for a in json.loads(f_.read_text(encoding="utf-8"))]
+        except (OSError, ValueError):
+            pass
+    return {"models": models, "backend": backend, "aufgaben_backend": streuung.backend_vergleich(attempts),
+            "korrektheit": latest("korrektheit"),
             "parcours": latest("parcours"), "n_records": len(recs)}
 
 
@@ -134,6 +143,11 @@ def render_text(d) -> str:
             f"  Paarvergleich: Vulkan besser {b['vulkan_better']}× · ROCm besser {b['rocm_better']}× · "
             f"gleich {b['ties']}× · Zufallswahrscheinlichkeit {b['p_value'] * 100:.0f} %",
             f"  Tempo: Vulkan im Schnitt {tempo(b)} gegenüber ROCm (gleiche Modelle)"]
+    if d["aufgaben_backend"]:
+        out += ["", "Aufgaben: Vulkan gegen ROCm (Sterne, positiv = Vulkan besser)"]
+        for r in d["aufgaben_backend"]:
+            ci = "" if r["ci95"] is None else f" ± {r['ci95']:.2f}"
+            out.append(f"  {r['model'][:28]:28s} {r['delta']:+.2f}{ci:8s} ({r['aufgaben']} Aufgaben)  {r['urteil']}")
     run, rows = d["korrektheit"]
     if rows:
         out += ["", f"Korrektheit (Perplexity, Lauf {run})"]
@@ -159,11 +173,7 @@ def render_html(d) -> str:
                            m["unrated"] or ""]) for m in d["models"])
     b = d["backend"]
     parts = [
-        "<!doctype html><meta charset=utf-8><title>baenchie · Statistik</title>"
-        "<style>body{font-family:sans-serif;margin:1rem;max-width:70rem}table{border-collapse:collapse;margin-bottom:1.5rem}"
-        "td,th{border:1px solid #ccc;padding:.3rem .5rem;text-align:right}td:first-child{text-align:left}"
-        "td:nth-child(2){color:#c80;text-align:left}tr:nth-child(even){background:#f4f4f4}.warn{color:#b00}</style>"
-        "<p><a href='/'>← Übersicht</a> · <a href='/rangliste'>Rangliste</a></p><h1>baenchie · Statistik</h1>",
+        "<h1>Statistik</h1>",
         f"<h2>Giraffen ({d['n_records']} Läufe)</h2><table><tr><th>Modell</th><th>Ø Sterne</th><th>Vulkan</th>"
         "<th>ROCm</th><th>Ø Dauer min</th><th>Ø Energie Wh</th><th>tok/s Vulkan</th><th>tok/s ROCm</th>"
         f"<th>unbewertet</th></tr>{giraffe}</table>",
@@ -174,6 +184,13 @@ def render_html(d) -> str:
         f"<b>{b['p_value'] * 100:.0f} %</b> (unter 5 % gilt als belastbar)</li>"
         f"<li>Tempo: Vulkan im Schnitt <b>{tempo(b)}</b> gegenüber ROCm (gleiche Modelle)</li></ul>",
     ]
+    if d["aufgaben_backend"]:
+        body = "".join(row([r["model"], f"{r['delta']:+.2f}", "–" if r["ci95"] is None else f"± {r['ci95']:.2f}",
+                            r["aufgaben"], r["urteil"]]) for r in d["aufgaben_backend"])
+        parts.append("<h2>Aufgaben: Vulkan gegen ROCm</h2><p class=muted>Gleiches Modell, gleicher Lauf, gleiche Aufgabe "
+                     "und gleicher Durchgang. Δ in Sternen, positiv heißt Vulkan besser. Belastbar ist ein Unterschied "
+                     "erst, wenn er größer ist als der 95-%-Bereich.</p><table class=ab><tr><th>Modell</th><th>Δ Sterne</th>"
+                     f"<th>95 %</th><th>Aufgaben</th><th>Urteil</th></tr>{body}</table>")
     run, rows = d["korrektheit"]
     if rows:
         body = "".join(
@@ -188,7 +205,9 @@ def render_html(d) -> str:
                        for r in sorted(rows, key=lambda r: -(r.get("score") or 0)))
         parts.append(f"<h2>Parcours (Lauf {run}, Referenz {html.escape(rows[0].get('reference', ''))} = 1000)</h2>"
                      f"<table><tr><th>Modell</th><th>Backend</th><th>Punkte</th></tr>{body}</table>")
-    return "".join(parts)
+    return ui.page("baenchie · Statistik", "".join(parts), "stats",
+                   "td{text-align:right}td:first-child{text-align:left}td:nth-child(2){color:var(--star);text-align:left}"
+                   ".ab td:nth-child(2){color:inherit;text-align:right}.ab td:last-child{text-align:left}")
 
 
 def main(argv=None):
