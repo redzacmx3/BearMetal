@@ -1,0 +1,10 @@
+{
+  "id": "mail-termin",
+  "frage": "Lies die Mail und gib nur ein JSON mit den Feldern datum (JJJJ-MM-TT), uhrzeit (HH:MM) und ort zurück.\n\nHallo zusammen,\nwir verschieben das Treffen vom Dienstag auf Donnerstag, den 14. Januar 2027, gleiche Uhrzeit wie geplant, also 9:30 Uhr. Raum B2 ist belegt, wir gehen in den Schulungsraum im EG.\nGrüße, Kim",
+  "pruefung": {
+    "art": "json",
+    "erwartet": {"datum": "2027-01-14", "uhrzeit": "09:30", "ort": "Schulungsraum im EG"},
+    "alles_oder_nichts": true
+  },
+  "referenz": "{\"datum\": \"2027-01-14\", \"uhrzeit\": \"09:30\", \"ort\": \"Schulungsraum im EG\"}"
+}

@@ -3,10 +3,15 @@
 Dokumentarten: Rechnung (Summen und Fälligkeit berechnen), Terminmail (Verschiebung im Nachtrag),
 Lieferavis (Teillieferung, Gewicht), Adressänderung (Gültigkeitsdatum, Jahreswechsel).
 Alle Namen und Firmen sind erfunden und werden aus dem Seed gewürfelt.
-Bewertung: Anteil richtiger Felder (0..1); das Detail nennt die falschen Felder.
+Ab v3: Jede Dokumentart hat ein Feld, das nur in etwa der Hälfte der Dokumente vorkommt (Lieferdatum, Videolink,
+Zustelltermin, Telefon des Kunden); fehlt es, ist null richtig und ein erfundener Wert falsch. Die Hälfte der
+Dokumente ist unordentlich wie im Alltag: Mailverlauf mit älterer Nachricht darunter, Signatur und Hinweistext,
+Fußzeile mit Bankdaten und Registernummer, Werbezeile, harte Zeilenumbrüche und doppelte Leerzeichen.
+Bewertung streng: ein Dokument zählt nur, wenn alle Felder stimmen; das Detail nennt die falschen Felder.
 """
 import datetime
 import random
+import textwrap
 
 from . import Task, extract_json, norm_text, same_number
 
@@ -77,11 +82,12 @@ def rechnung(rng, schwer=False):
                       f"{euro(-g / 100):>22}   19 %")
     summe_netto = sum(netto.values())
     mwst = sum((v * s + 50) // 100 for s, v in netto.items())  # kaufmännisch gerundet, je Steuersatz
+    lieferdatum = datum - datetime.timedelta(days=rng.randint(1, 6)) if rng.random() < 0.5 else None
     doc = f"""{firma}
 Industriestraße {rng.randint(1, 90)} · {" ".join(rng.choice(ORTE))}
 
 RECHNUNG {nr}
-Rechnungsdatum: {de_datum(datum)}
+Rechnungsdatum: {de_datum(datum)}{f"{chr(10)}Lieferdatum: {de_datum(lieferdatum)}" if lieferdatum else ""}
 Kundennummer: K-{rng.randint(10000, 99999)}     Ihre Bestellung: B-{rng.randint(100000, 999999)}
 
 Pos Bezeichnung                  Menge  Einzelpreis       Gesamt   USt
@@ -98,10 +104,12 @@ Bei Zahlung innerhalb von 7 Tagen gewähren wir 2 % Skonto."""
         "anzahl_positionen": ("num", len(pos)),
         "summe_netto": ("num", summe_netto / 100),
         "summe_brutto": ("num3", (summe_netto + mwst) / 100),
+        "lieferdatum": ("text", lieferdatum.isoformat() if lieferdatum else None),
     }
     schema = ('{"lieferant": str, "rechnungsnummer": str, "rechnungsdatum": "JJJJ-MM-TT", '
               '"faellig_am": "JJJJ-MM-TT" (Datum, bis zu dem ohne Abzug zu zahlen ist), "anzahl_positionen": int (nur Artikelpositionen), '
-              '"summe_netto": float, "summe_brutto": float (inkl. Umsatzsteuer, auf Cent gerundet)}')
+              '"summe_netto": float, "summe_brutto": float (inkl. Umsatzsteuer, auf Cent gerundet), '
+              '"lieferdatum": "JJJJ-MM-TT" oder null}')
     return doc, schema, soll
 
 
@@ -136,6 +144,9 @@ def terminmail(rng, schwer=False):
     if "raum" in aenderungen:
         f_raum = rng.choice([r for r in RAEUME if r != raum])
         nachtrag.append(f"Der Raum {raum} ist belegt, wir weichen in den Raum {f_raum} aus.")
+    video = f"https://meet.example.org/{rng.choice(['proj', 'team', 'plan'])}-{rng.randint(1000, 9999)}" \
+        if rng.random() < 0.5 else None
+    video_satz = f" Wer nicht vor Ort sein kann, wählt sich über {video} ein." if video else ""
     teil = leute + [absender]
     nachtrag2 = []
     if schwer:
@@ -164,7 +175,7 @@ Hallo zusammen,
 
 wie besprochen treffen wir uns am {de_datum(termin, True)} um {std}:{minute:02d} Uhr im Raum {raum}.
 Dabei sind {", ".join(leute[:-1])} und {leute[-1]}, und ich bin natürlich auch da. {absage.split()[0]} \
-({absage}) hat leider abgesagt. Geplant ist {dauer[1]}.
+({absage}) hat leider abgesagt. Geplant ist {dauer[1]}.{video_satz}
 
 Nachtrag: {" ".join(nachtrag)} Alles andere bleibt wie besprochen.{zusatz}
 
@@ -176,10 +187,12 @@ Viele Grüße
         "ort": ("ort", f"Raum {f_raum}"),
         "teilnehmer": ("liste", sorted(teil)),
         "dauer_minuten": ("num", dauer[0]),
+        "videolink": ("text", video),
     }
     schema = ('{"datum": "JJJJ-MM-TT", "uhrzeit": "HH:MM", "ort": str, '
               '"teilnehmer": [vollständige Namen aller Teilnehmenden inkl. Absender, alphabetisch], '
-              '"dauer_minuten": int} – maßgeblich ist der endgültige Stand nach allen Nachträgen')
+              '"dauer_minuten": int, "videolink": str oder null} – maßgeblich ist der endgültige Stand nach allen '
+              'Nachträgen')
     return doc, schema, soll
 
 
@@ -202,12 +215,13 @@ def lieferavis(rng, schwer=False):
         geliefert[teil["nr"]] = n
         hinweise.append(f"Von Artikel {teil['nr']} können wir zunächst nur {n} statt {teil['menge']} Stück senden, "
                         "der Rest folgt.")
+    zustellung = datetime.date(2026, 1, 5) + datetime.timedelta(days=rng.randint(0, 340)) if rng.random() < 0.5 else None
     tabelle = "\n".join(f"{i['nr']}  {i['name']:<28} bestellt: {i['menge']:>2} Stk.  Gewicht je Stk.: "
                         f"{str(i['kg']).replace('.', ',')} kg" for i in items)
     doc = f"""{rng.choice(FIRMEN)} · Versandabteilung
 
 Lieferavis zu Ihrer Bestellung {bestellnr}
-Sendungsnummer: {rng.randint(10 ** 11, 10 ** 12 - 1)}
+Sendungsnummer: {rng.randint(10 ** 11, 10 ** 12 - 1)}{f"{chr(10)}Voraussichtliche Zustellung: {de_datum(zustellung, True)}" if zustellung else ""}
 
 {tabelle}
 
@@ -220,10 +234,11 @@ Alle übrigen Positionen werden vollständig geliefert."""
         "gelieferte_artikel": ("liste", sorted(n for n, m in geliefert.items() if m > 0)),
         "offene_artikel": ("liste", sorted(i["nr"] for i in items if geliefert[i["nr"]] < i["menge"])),
         "gesamtgewicht_kg": ("num", round(gewicht, 2)),
+        "zustelltermin": ("text", zustellung.isoformat() if zustellung else None),
     }
     schema = ('{"bestellnummer": str, "gelieferte_artikel": [Artikelnummern, von denen jetzt mindestens ein Stück '
               'kommt], "offene_artikel": [Artikelnummern, von denen noch etwas nachgeliefert wird], '
-              '"gesamtgewicht_kg": float (Gewicht dieser Sendung)}')
+              '"gesamtgewicht_kg": float (Gewicht dieser Sendung), "zustelltermin": "JJJJ-MM-TT" oder null}')
     return doc, schema, soll
 
 
@@ -247,6 +262,8 @@ def adressaenderung(rng, schwer=False):
         neu_text = f"{strasse} {falsch}"
         ps = f"\n\nPS: Die neue Hausnummer ist natürlich {neu.split()[-1]}, nicht {falsch} – Tippfehler, Entschuldigung."
     rechnung_nr = f"RE-{rng.randint(10000, 99999)}"
+    tel = f"0{rng.choice(['431', '40', '421', '511'])}/{rng.randint(100000, 9999999)}" if rng.random() < 0.5 else None
+    tel_satz = f" Für Rückfragen erreichen Sie mich unter {tel}." if tel else ""
     ab_text = f"dem {ab.day}. {MONATE[ab.month - 1]}"
     doc = f"""Gesendet: {de_datum(sent)}
 Von: {kunde}
@@ -256,7 +273,7 @@ Guten Tag,
 wir ziehen um und ich wollte rechtzeitig Bescheid geben. Meine Kundennummer ist {knr}, \
 die letzte Rechnung hatte die Nummer {rechnung_nr}. Bis zum Umzug bitte noch an die alte Adresse \
 {alt}, {alt_ort[0]} {alt_ort[1]} schicken. Ab {ab_text} gilt dann die neue Anschrift: {neu_text} in \
-{neu_ort[1]}, Postleitzahl {neu_ort[0]}.
+{neu_ort[1]}, Postleitzahl {neu_ort[0]}.{tel_satz}
 
 Danke und freundliche Grüße
 {kunde}{ps}"""
@@ -267,18 +284,75 @@ Danke und freundliche Grüße
         "neue_stadt": ("text", neu_ort[1]),
         "gueltig_ab": ("text", ab.isoformat()),
         "alte_plz": ("text", alt_ort[0]),
+        "telefon": ("tel", tel),
     }
     schema = ('{"kundennummer": str, "neue_strasse": str (Straße und Hausnummer), "neue_plz": str, '
-              '"neue_stadt": str, "gueltig_ab": "JJJJ-MM-TT", "alte_plz": str}')
+              '"neue_stadt": str, "gueltig_ab": "JJJJ-MM-TT", "alte_plz": str, '
+              '"telefon": str oder null (Telefonnummer des Kunden)}')
     return doc, schema, soll
 
 
 ARTEN = [rechnung, terminmail, lieferavis, adressaenderung]
 
 
+# ---------- Alltagsdreck ----------
+
+def _umbrechen(doc, rng):
+    """Lange Fließtextzeilen hart umbrechen wie in weitergeleiteten Mails; Tabellenzeilen bleiben."""
+    out = []
+    for z in doc.split("\n"):
+        if len(z) > 70 and "  " not in z:
+            out += textwrap.wrap(z, rng.randint(58, 72), break_long_words=False, break_on_hyphens=False)
+        else:
+            out.append(z)
+    return "\n".join(out)
+
+
+def _leerzeichen(doc, rng):
+    return "\n".join((z.replace(", ", ",  ", 1) if rng.random() < 0.3 else z) + (" " if rng.random() < 0.2 else "")
+                     for z in doc.split("\n"))
+
+
+def verschmutze(doc, art, rng):
+    """Unordentliche Fassung: Ablenkungen mit eigenen Zahlen, Daten und Namen, aber kein Widerspruch zur Antwort."""
+    alt = datetime.date(2025, 1, 1) + datetime.timedelta(days=rng.randint(0, 300))
+    hotline = f"0800 {rng.randint(100000, 999999)}"
+    if art == "rechnung":
+        doc = ("Seite 1 von 1\n\n" + doc
+               + f"\n\nNur diesen Monat: {rng.choice([5, 10, 15])} % Rabatt auf alle Ordner bis zum {de_datum(alt.replace(year=2027))}."
+               + f"\n\n{rng.choice(FIRMEN)} · Geschäftsführer: {rng.choice(VORNAMEN)} {rng.choice(NACHNAMEN)} · "
+               f"Amtsgericht Kiel HRB {rng.randint(1000, 99999)}\nUSt-IdNr. DE{rng.randint(10 ** 8, 10 ** 9 - 1)} · "
+               f"IBAN DE{rng.randint(10 ** 19, 10 ** 20 - 1)} · Service-Hotline {hotline}")
+    elif art == "lieferavis":
+        doc = (_umbrechen(doc, rng) + f"\n\nFragen zur Sendung? Hotline {hotline} (Mo–Fr 8–18 Uhr). "
+               f"Retouren bitte innerhalb von 14 Tagen anmelden.\nDiese Nachricht wurde automatisch erstellt.")
+    else:
+        zitat = {
+            "terminmail": [f"Hallo {rng.choice(VORNAMEN)},", "können wir uns zur Projektplanung abstimmen?",
+                           f"Mein Vorschlag wäre der {de_datum(alt)} um {rng.choice([8, 11, 16])}:00 Uhr im Raum "
+                           f"{rng.choice(RAEUME)}.", "Gruß"],
+            "adressaenderung": ["Sehr geehrte Kundin, sehr geehrter Kunde,",
+                                f"vielen Dank für Ihre Bestellung vom {de_datum(alt)}.",
+                                f"Bei Fragen erreichen Sie unseren Kundenservice unter {hotline}.",
+                                "Ihr Serviceteam"],
+        }[art]
+        doc = (_umbrechen(doc, rng) + "\n\n-- \nGesendet von unterwegs. Diese E-Mail kann vertrauliche Informationen "
+               "enthalten. Wenn Sie nicht der richtige Empfänger sind, informieren Sie bitte den Absender."
+               f"\n\n-----Ursprüngliche Nachricht-----\nGesendet: {de_datum(alt, True)}\n"
+               + "\n".join("> " + z for z in zitat))
+    return _leerzeichen(doc, rng)
+
+
 # ---------- Prüfung ----------
 
+LEER = {"", "null", "none", "unbekannt", "nicht bekannt", "nicht angegeben", "keine angabe", "-", "n/a"}
+
+
 def _same(kind, got, exp) -> bool:
+    if exp is None:
+        return got is None or norm_text(got) in LEER
+    if kind == "tel":
+        return "".join(c for c in str(got) if c.isdigit()) == "".join(c for c in exp if c.isdigit())
     if kind == "num":
         return same_number(got, exp)
     if kind == "num3":
@@ -302,8 +376,8 @@ def make_check(soll):
         data = extract_json(answer)
         if data is None:
             return 0.0, "kein JSON-Objekt in der Antwort"
-        wrong = [f"{k}: erwartet {exp!r}, erhalten {data.get(k)!r}" for k, (kind, exp) in soll.items()
-                 if not _same(kind, data.get(k), exp)]
+        wrong = [f"{k}: {'steht nicht im Dokument, erfunden' if exp is None else f'erwartet {exp!r}, erhalten'} "
+                 f"{data.get(k)!r}" for k, (kind, exp) in soll.items() if not _same(kind, data.get(k), exp)]
         if not wrong:
             return 1.0, "alle Felder richtig"
         # streng (ab v2): ein Dokument mit falschem Feld ist im Alltag unbrauchbar
@@ -318,12 +392,16 @@ def generate(profile: dict, seed: int) -> list:
         schwer = (i % 2 == 1) if i < len(ARTEN) else (i % 2 == 0)
         rng = random.Random(f"extraktion-{seed}-{i}")
         doc, schema, soll = art(rng, schwer)
+        unordentlich = (i // 2) % 2 == 1
+        if unordentlich:
+            doc = verschmutze(doc, art.__name__, random.Random(f"extraktion-dreck-{seed}-{i}"))
         prompt = ("Extrahiere die folgenden Angaben aus dem Dokument. Antworte nur mit einem JSON-Objekt in einem "
-                  f"```json-Block, genau mit diesen Feldern:\n{schema}\n\nDokument:\n\"\"\"\n{doc}\n\"\"\"")
+                  f"```json-Block, genau mit diesen Feldern:\n{schema}\n\nFehlt eine Angabe im Dokument, setze null; "
+                  f"erfinde nichts.\n\nDokument:\n\"\"\"\n{doc}\n\"\"\"")
         ref = {k: v for k, (_, v) in soll.items()}
         import json
         tasks.append(Task(id=f"extraktion/{art.__name__}-{i // len(ARTEN) + 1}", bereich="extraktion",
                           prompt=prompt, check=make_check(soll),
                           reference=f"```json\n{json.dumps(ref, ensure_ascii=False)}\n```", seed=seed,
-                          meta={"felder": len(soll), "schwer": schwer}))
+                          meta={"felder": len(soll), "schwer": schwer, "unordentlich": unordentlich}))
     return tasks

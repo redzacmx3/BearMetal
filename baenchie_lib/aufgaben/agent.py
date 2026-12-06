@@ -9,13 +9,16 @@ Szenarien:
   kundenrecherche  den richtigen von mehreren gleichnamigen Kunden finden, offene und überfällige Posten
   ausfall          wie nachbestellung, aber ein Lieferant fällt aus und der Ersatzlieferant muss her
   terminsuche      ersten freien Block über mehrere Tage suchen und eintragen
+  kulanz, storno   (ab v3) Kundendienst nach einer Richtlinie, siehe agent_regeln.py
 Bewertung: 1, wenn Endzustand und Antwort stimmen, sonst 0. Das Detail nennt, was fehlt oder zu viel ist.
+Szenarien mit Richtlinie: Regelverstoß 0, sonst Anteil erreichter Ziele.
 """
 import datetime
 import json
 import random
 
 from . import Task, extract_json, norm_text, same_number
+from .agent_regeln import SZENARIEN as REGEL_SZENARIEN, RegelWerkzeuge
 
 ARTIKEL = ["Schrauben M8", "Kabeltrommel 25 m", "Ersatzfilter F3", "Druckerpapier A4", "Laborhandschuhe M",
            "Ventil DN20", "Akkupack 18V", "Dämmplatte 50 mm"]
@@ -46,12 +49,13 @@ def naechster_werktag(d: datetime.date) -> datetime.date:
     return werktage_plus(d, 1)
 
 
-class World:
+class World(RegelWerkzeuge):
     """Testumgebung: führt Werkzeug-Aufrufe aus und merkt sich alles, was angelegt wurde."""
 
     def __init__(self, data):
         self.d = data
         self.orders, self.calendar, self.calls = [], [], []
+        self.gutschriften, self.freigaben, self.geschlossen, self.storniert, self.nachrichten = [], [], [], [], []
         self.next_nr = data.get("start_nr", 1001)
 
     def call(self, name, args):
@@ -334,7 +338,7 @@ def terminsuche(rng):
 
 
 SZENARIEN = {"nachbestellung": nachbestellung, "kundenrecherche": kundenrecherche, "ausfall": ausfall,
-             "terminsuche": terminsuche}
+             "terminsuche": terminsuche, **REGEL_SZENARIEN}
 
 
 def generate(profile: dict, seed: int) -> list:
@@ -347,6 +351,7 @@ def generate(profile: dict, seed: int) -> list:
             probe.call(c, a)
         tasks.append(Task(id=f"agent/{name}", bereich="agent", prompt=prompt, check=check,
                           reference=ref_answer(probe), seed=seed, tools=tools,
-                          world_factory=(lambda data=data: World(data)), reference_calls=calls,
-                          meta={"werkzeuge": len(tools), "schwer": name in ("ausfall", "terminsuche")}))
+                          world_factory=(lambda data=data, **_: World(data)), reference_calls=calls,
+                          meta={"werkzeuge": len(tools), "schwer": name in ("ausfall", "terminsuche", "storno"),
+                                "regeln": name in REGEL_SZENARIEN}))
     return tasks

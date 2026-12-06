@@ -16,18 +16,25 @@ SATZ = "aktuell"
 SUITE_VERSION = "3"  # Bezeichnung des ganzen Satzes; für die Wertung zählt die Version je Bereich
 # Version je Bereich: steigt nur, wenn sich Aufgaben oder Bewertung dieses Bereichs ändern. Ergebnisse
 # unveränderter Bereiche bleiben dadurch gültig und müssen nicht neu gemessen werden.
-VERSIONEN = {"code": "2", "extraktion": "2", "kontext": "2", "agent": "2"}
+VERSIONEN = {"code": "2", "extraktion": "3", "kontext": "3", "agent": "3", "anweisungen": "1", "werkstatt": "1"}
 # v2: Extraktion streng (ein Dokument zählt nur ganz richtig), schwere Varianten, harte Code-Aufgaben,
 #     Kontext mit Korrekturketten und vier Fragen, neuer Bereich agent (Werkzeug-Aufrufe)
+# v3: Extraktion mit unordentlichen Dokumenten (Mailverlauf, Fußzeilen, Umbrüche) und einem Feld, das manchmal
+#     fehlt (dann null, Erfundenes zählt falsch); Kontext mit einer unbeantwortbaren Frage (Erfinden kostet
+#     einen Punkt); neuer Bereich anweisungen (prüfbare Formvorgaben); Agent mit Richtlinie (kulanz, storno:
+#     Regelverstoß 0, sonst Anteil erreichter Ziele); neuer Bereich werkstatt (Fehler in einem Projekt beheben,
+#     fail-to-pass und pass-to-pass, veränderte Tests geben 0)
 
 # Profile: wie viele Aufgaben je Bereich und wie oft jede läuft
 PROFILES = {
     "schnell": {"wiederholungen": 1, "code": ["rle", "datum", "ausdruck", "topo"], "extraktion": 4,
-                "kontext": [8, 32], "agent": ["nachbestellung", "kundenrecherche"]},
+                "kontext": [8, 32], "agent": ["nachbestellung", "kundenrecherche", "kulanz"], "anweisungen": 5,
+                "werkstatt": 2},
     "voll": {"wiederholungen": 3, "code": ["rle", "intervalle", "datum", "binaersuche", "woerter", "isbn", "spirale",
                                           "csv", "eindeutig", "dauer", "ausdruck", "topo", "arbeitstage", "lru"],
              "extraktion": 8, "kontext": [8, 32, 64, 120],
-             "agent": ["nachbestellung", "kundenrecherche", "ausfall", "terminsuche"]},
+             "agent": ["nachbestellung", "kundenrecherche", "ausfall", "terminsuche", "kulanz", "storno"],
+             "anweisungen": 10, "werkstatt": 5},
 }
 
 
@@ -96,9 +103,21 @@ def same_number(a, b, tol=0.011) -> bool:
 
 
 def generate(bereich: str, profil: str, seed: int) -> list:
-    from . import agent, code, extraktion, kontext
-    mod = {"code": code, "extraktion": extraktion, "kontext": kontext, "agent": agent}[bereich]
+    from . import agent, anweisungen, code, eigene, extraktion, kontext, werkstatt
+    mod = {"code": code, "extraktion": extraktion, "kontext": kontext, "agent": agent, "anweisungen": anweisungen,
+           "werkstatt": werkstatt, "eigene": eigene}[bereich]
     return mod.generate(PROFILES[profil], seed)
 
 
-BEREICHE = ["code", "extraktion", "kontext", "agent"]
+BEREICHE = ["code", "extraktion", "kontext", "agent", "anweisungen", "werkstatt"]  # laufen standardmäßig
+OPTIONAL = ["eigene"]  # nur auf Wunsch, und nur sichtbar, wenn es Fälle gibt
+
+
+def bereiche_alle() -> list:
+    """Standardbereiche plus optionale, die Inhalt haben. Setzt dabei die Version von eigene (Prüfsumme)."""
+    from . import eigene
+    if eigene.vorhanden():
+        VERSIONEN["eigene"] = eigene.version()
+        return BEREICHE + ["eigene"]
+    VERSIONEN.pop("eigene", None)
+    return list(BEREICHE)

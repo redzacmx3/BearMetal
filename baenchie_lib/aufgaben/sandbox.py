@@ -5,6 +5,7 @@ Speicher-, Prozess- und Zeitlimit, als Benutzer nobody. "lokal" startet nur eine
 Zeitlimit und ist für Tests auf dem eigenen Rechner gedacht, nicht für fremden Code auf dem Server.
 """
 import json
+import os
 import pathlib
 import subprocess
 import sys
@@ -60,6 +61,34 @@ class Sandbox:
             if not have:
                 print(f"Lade {IMAGE} für die Code-Prüfung ...", flush=True)
                 subprocess.run(["docker", "pull", "-q", IMAGE], check=True)
+
+    def shell(self, workdir, befehl: str, timeout: int = None) -> dict:
+        """Befehl in einem Arbeitsordner ausführen (Werkstatt). Docker: Wegwerf-Container ohne Netz, nur der
+        Ordner ist beschreibbar. Ergebnis: exit und gekürzte Ausgabe (stdout und stderr zusammen)."""
+        timeout = timeout or self.timeout
+        if self.mode == "docker":
+            cmd = ["docker", "run", "--rm", "--network", "none", "--read-only", "--user", "65534:65534",
+                   "--memory", "512m", "--pids-limit", "64", "--cpus", "2", "--cap-drop", "ALL",
+                   "--security-opt", "no-new-privileges", "--tmpfs", "/tmp:size=32m", "-e", "HOME=/tmp",
+                   "-e", "PYTHONDONTWRITEBYTECODE=1", "-v", f"{workdir}:/w", "-w", "/w", IMAGE,
+                   "timeout", str(timeout), "sh", "-c", "umask 000; " + befehl]
+            kw, limit = {}, timeout + 30
+        else:  # lokal nur zum Testen: Shell des eigenen Rechners
+            cmd, kw, limit = befehl, {"shell": True, "cwd": workdir}, timeout
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=limit, encoding="utf-8", errors="replace",
+                               env=None if self.mode == "docker" else {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+                               **kw)
+        except subprocess.TimeoutExpired:
+            return {"exit": 124, "ausgabe": f"Zeitlimit von {timeout} s überschritten"}
+        out = (r.stdout or "") + (r.stderr or "")
+        if r.returncode in (124, 137) and self.mode == "docker":
+            out += f"\n(Zeit- oder Speicherlimit, exit {r.returncode})"
+        return {"exit": r.returncode, "ausgabe": out[-4000:] if len(out) > 4000 else out}
+
+    def python(self) -> str:
+        """Python-Aufruf für shell(): im Container python3, lokal der laufende Interpreter."""
+        return "python3" if self.mode == "docker" else f'"{sys.executable}"'
 
     def run_tests(self, code: str, name: str, cases: list) -> dict:
         with tempfile.TemporaryDirectory(prefix="baenchie-") as d:

@@ -1,0 +1,19 @@
+{
+  "_hinweis": "Vorlage. Als abgleich.json speichern und echte Werte eintragen. Modellnamen = Preset-Namen aus der models.ini. Je Quelle ein Gesamtwert (Zahl) oder Werte je Kategorie (Objekt, optional mit gesamt). Die Zahlen hier sind Platzhalter, keine echten Messwerte.",
+  "quellen": {
+    "livebench": "https://livebench.ai (Stand eintragen)",
+    "artificialanalysis": "https://artificialanalysis.ai (Intelligence Index, Stand eintragen)"
+  },
+  "zuordnung": {
+    "coding": ["code", "werkstatt"],
+    "agentic": ["agent"],
+    "instruction": ["anweisungen"],
+    "data": ["extraktion"],
+    "long_context": ["kontext"]
+  },
+  "modelle": {
+    "Modell-A": {"livebench": {"gesamt": 60.0, "coding": 55.0, "instruction": 70.0}, "artificialanalysis": 40},
+    "Modell-B": {"livebench": {"gesamt": 50.0, "coding": 48.0, "instruction": 61.0}, "artificialanalysis": 33},
+    "Modell-C": {"livebench": {"gesamt": 42.0, "coding": 35.0, "instruction": 58.0}, "artificialanalysis": 28}
+  }
+}

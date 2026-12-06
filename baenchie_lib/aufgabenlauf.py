@@ -51,13 +51,13 @@ class Env:
 MAX_SCHRITTE = 20
 
 
-def ask_agent(args, model, task, max_tokens) -> dict:
+def ask_agent(args, model, task, max_tokens, sandbox=None) -> dict:
     """Werkzeug-Schleife: Modell ruft Werkzeuge, wir führen sie in einer frischen Testumgebung aus."""
-    world = task.world_factory()
+    world = task.world_factory(sandbox=sandbox)
     msgs = [{"role": "user", "content": task.prompt}]
     log, tot = [], {"wall_s": 0.0, "prompt_tok": 0, "gen_tok": 0, "pred_ms": 0.0, "pp_ms": 0.0}
     content, reasoning, finish = "", "", ""
-    for schritt in range(1, MAX_SCHRITTE + 1):
+    for schritt in range(1, task.meta.get("max_schritte", MAX_SCHRITTE) + 1):
         payload = {"model": model, "messages": msgs, "tools": task.tools, "tool_choice": "auto",
                    "max_tokens": max_tokens, "seed": task.seed, "stream": False}
         if args.greedy:
@@ -183,7 +183,7 @@ def run_combo(args, dev, backend, model, outdir, env):
         for rep, task in todo:
             try:
                 if task.tools:
-                    r = ask_agent(args, model, task, task.max_tokens or limit(args, model))
+                    r = ask_agent(args, model, task, task.max_tokens or limit(args, model), env.sandbox)
                 else:
                     r = ask(args, model, task.prompt, task.max_tokens or limit(args, model), task.seed)
             except Exception as e:
@@ -208,7 +208,8 @@ def run_combo(args, dev, backend, model, outdir, env):
             elif r["finish"] == "length":
                 a.update(status="Token-Limit", score=0.0, detail="Antwort am Token-Limit abgeschnitten")
             elif r["finish"] == "schritte":
-                a.update(status="falsch", score=0.0, detail=f"nach {MAX_SCHRITTE} Schritten nicht fertig")
+                a.update(status="falsch", score=0.0,
+                         detail=f"nach {task.meta.get('max_schritte', MAX_SCHRITTE)} Schritten nicht fertig")
             else:
                 score, detail = task.check(r["content"], Env(env.sandbox, r.get("world")))
                 a.update(status="ok" if score == 1 else "teilweise" if score > 0 else "falsch",
@@ -336,15 +337,21 @@ def selbsttest(args):
     env = Env(Sandbox(args.sandbox))
     env.sandbox.prepare()
     bad = 0
-    for bereich in A.BEREICHE:
+    for bereich in _alle():
         for seed in (args.seed, args.seed + 1):
-            for t in A.generate(bereich, "voll", seed):
+            try:
+                tasks = A.generate(bereich, "voll", seed)
+            except ValueError as e:  # fehlerhafter eigener Fall
+                print(f"  FEHLER {bereich}: {e}", flush=True)
+                bad += 1
+                break
+            for t in tasks:
                 if t.tools:  # Agent: Referenz-Aufrufe ausführen, dann prüfen; leere Umgebung muss 0 ergeben
-                    w = t.world_factory()
+                    w = t.world_factory(sandbox=env.sandbox)
                     for c, a in t.reference_calls:
                         w.call(c, a)
                     good, gd = t.check(t.reference, Env(env.sandbox, w))
-                    wrong, _ = t.check("Ich weiß es nicht.", Env(env.sandbox, t.world_factory()))
+                    wrong, _ = t.check("Ich weiß es nicht.", Env(env.sandbox, t.world_factory(sandbox=env.sandbox)))
                 else:
                     good, gd = t.check(t.reference, env)
                     wrong, _ = t.check("Ich weiß es nicht.", env)
@@ -356,13 +363,17 @@ def selbsttest(args):
     return bad == 0
 
 
+def _alle():
+    return A.bereiche_alle() if hasattr(A, "bereiche_alle") else list(A.BEREICHE)
+
+
 def zeige(args):
-    for bereich in A.BEREICHE:
+    for bereich in _alle():
         for t in A.generate(bereich, "voll", args.seed):
             if t.id == args.zeige or t.id.startswith(args.zeige + "-"):
                 print(f"=== {t.id} (Seed {args.seed}) ===\n\n{t.prompt}\n\n--- Referenz ---\n{t.reference}")
                 return
-    ids = [t.id for b in A.BEREICHE for t in A.generate(b, "voll", args.seed)]
+    ids = [t.id for b in _alle() for t in A.generate(b, "voll", args.seed)]
     raise SystemExit(f"Unbekannte Aufgabe. Vorhanden: {', '.join(ids)}")
 
 
@@ -374,7 +385,8 @@ def main(argv=None):
     ap.add_argument("--profil", choices=list(A.PROFILES), default="schnell")
     ap.add_argument("--satz", choices=["aktuell", "v2"], default="aktuell",
                     help="Aufgabensatz: aktuell (neueste Version je Bereich) oder der eingefrorene v2 vom 06.12.2026")
-    ap.add_argument("--bereiche", nargs="+", choices=A.BEREICHE, help="Standard: alle Bereiche des Satzes")
+    ap.add_argument("--bereiche", nargs="+", choices=A.BEREICHE + A.OPTIONAL,
+                    help="Standard: alle Bereiche des Satzes; eigene (Fälle aus eigene/) nur auf Wunsch")
     ap.add_argument("--seed", type=int, default=1, help="Startwert für die Aufgaben (Standard 1, gleich für alle Modelle)")
     ap.add_argument("--max-tokens", type=int,
                     help="Grenze je Antwort für alle Modelle. Ohne: n-predict des Presets aus der models.ini, sonst "
@@ -390,9 +402,16 @@ def main(argv=None):
     if args.satz == "v2":
         from . import aufgaben_v2 as A
     args.bereiche = args.bereiche or list(A.BEREICHE)
-    fremd = [b for b in args.bereiche if b not in A.BEREICHE]
+    fremd = [b for b in args.bereiche if b not in _alle()]
+    if fremd == ["eigene"] and args.satz != "v2":
+        ap.error("Bereich eigene: keine Fälle in eigene/ (Dateien mit _ am Anfang sind nur Beispiele)")
     if fremd:
         ap.error(f"Bereich {', '.join(fremd)} gibt es im Satz {args.satz} nicht")
+    if "eigene" in args.bereiche:
+        try:
+            A.generate("eigene", "voll", 0)
+        except ValueError as e:
+            ap.error(f"Bereich eigene: {e}")
     fest = args.max_tokens is not None
     args.max_tokens = args.max_tokens or (16384 if args.satz == "v2" else 32768)
     args.limits = {}

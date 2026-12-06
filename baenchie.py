@@ -4,11 +4,12 @@
 Befehle:
   giraffe      Giraffen-Test: ein Three.js-Prompt, Ergebnis als HTML-Galerie
   parcours     Performance-Parcours: Chat, Prompt-Tempo, Agenten-Schleife, Generierung, Vision
-  aufgaben     Automatisch geprüfte Aufgaben: Code, Extraktion, Kontext-Leiter, Agent (0–5 Sterne)
+  aufgaben     Automatisch geprüfte Aufgaben: Code, Werkstatt, Extraktion, Kontext, Agent, Anweisungen (0–5 Sterne)
   korrektheit  Perplexity-Vergleich: rechnen Vulkan und ROCm gleich genau?
   rate         Giraffen mit Sternen (0–5) bewerten
   rangliste    Bestenlisten und Empfehlungen je Einsatzgebiet, mit Filtern
   stats        Statistik: Ø Sterne, Dauer, Energie, Backend-Vergleich, Korrektheit, Parcours
+  abgleich     eigene Rangliste gegen öffentliche Ranglisten (abgleich.json)
   serve        Ergebnisse im Browser, Sterne per Klick, Läufe starten unter /lauf
 
 Beispiele (Benchmarks brauchen sudo wegen Docker, rate/rangliste/stats/serve nicht):
@@ -27,10 +28,11 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
-from baenchie_lib import __version__, aufgabenlauf, giraffe, korrektheit, parcours, rangliste, ratings, serve, stats  # noqa: E402
+from baenchie_lib import __version__, abgleich, aufgabenlauf, giraffe, korrektheit, parcours, rangliste, ratings, serve, stats  # noqa: E402
 
 COMMANDS = {"giraffe": giraffe.main, "parcours": parcours.main, "aufgaben": aufgabenlauf.main, "korrektheit": korrektheit.main,
-            "rate": ratings.main, "rangliste": rangliste.main, "stats": stats.main, "serve": serve.main}
+            "rate": ratings.main, "rangliste": rangliste.main, "stats": stats.main, "serve": serve.main,
+            "abgleich": abgleich.main}
 
 
 def main():

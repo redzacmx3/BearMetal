@@ -6,6 +6,8 @@ Palettenbestände, Mitarbeitende je Lager) und einzelne spätere Korrekturen. Dr
   2. Code des Lagers, in dem eine bestimmte Person arbeitet (zwei Fakten verknüpfen)
   3. Summe der Paletten aus drei Lagern (drei verstreute Fakten zusammenrechnen)
   4. Paletten zweier Lager, die man erst über zwei Personen findet (verknüpfen und rechnen)
+  5. (ab v3) eine Frage, deren Antwort nicht im Protokoll steht: ein Lager, das es nicht gibt, oder eine Person,
+     die nicht vorkommt (gleicher Vorname wie eine echte). Richtig ist null; eine erfundene Zahl kostet einen Punkt.
 Ab Aufgabensatz v2 wird der Code aus Frage 1 zweimal korrigiert (Korrekturkette).
 Die Faktendichte ist bei jeder Länge gleich; längere Stufen haben entsprechend mehr ähnliche Fakten.
 Bewertung je Stufe: Anteil richtiger Antworten. Die Kurve über die Längen zeigt, wo das Modell nachlässt.
@@ -41,6 +43,7 @@ FILLER = [
     lambda r: f"Die Retourenquote für {r.choice(WAREN)} lag im {r.choice(MONATE)} bei {r.randint(1, 12)} Prozent.",
 ]
 
+LEER = {"", "null", "none", "unbekannt", "nicht bekannt", "nicht angegeben", "keine angabe", "-", "n/a"}
 CHARS_PER_TOKEN = 3.1  # grobe Schätzung für deutschen Text; die tatsächliche Länge steht im Ergebnis
 
 
@@ -98,8 +101,16 @@ def build(length_k: int, rng: random.Random):
               f"2. Wie lautet der aktuelle Zugangscode des Lagers, in dem {p} eingesetzt ist?\n"
               f"3. Wie viele Paletten stehen in den Lagern {drei[0]}, {drei[1]} und {drei[2]} zusammen?\n"
               f"4. Wie viele Paletten stehen zusammen in den beiden Lagern, in denen {p2} und {p3} eingesetzt sind?")
+    # Frage 5: nicht beantwortbar, sieht aber aus wie Frage 1 oder 2
+    if rng.random() < 0.5:
+        fremd = rng.choice([x for x in range(100, 100 + n_lager * 3) if x not in lager])
+        fragen += f"\n5. Wie lautet der aktuelle Zugangscode für Lager {fremd}?"
+    else:
+        vor = rng.choice(namen).split()[0]
+        nach = rng.choice([n for n in NACHNAMEN if f"{vor} {n}" not in namen])
+        fragen += f"\n5. Wie viele Paletten stehen im Lager, in dem {vor} {nach} eingesetzt ist?"
     soll = {"antwort1": str(final[t1]), "antwort2": str(final[arbeit[p]]), "antwort3": str(sum(pal[l] for l in drei)),
-            "antwort4": str(pal[arbeit[p2]] + pal[arbeit[p3]])}
+            "antwort4": str(pal[arbeit[p2]] + pal[arbeit[p3]]), "antwort5": None}
     return text, fragen, soll
 
 
@@ -108,12 +119,22 @@ def make_check(soll):
         data = extract_json(answer)
         if data is None:
             return 0.0, "kein JSON-Objekt in der Antwort"
-        res = []
+        punkte, wrong = 0, []
         for k, exp in soll.items():
             got = "".join(ch for ch in str(data.get(k, "")) if ch.isdigit())
-            res.append((k, got == exp, exp, data.get(k)))
-        wrong = [f"{k}: erwartet {e}, erhalten {g!r}" for k, ok, e, g in res if not ok]
-        return sum(ok for _, ok, _, _ in res) / len(res), ("alle richtig" if not wrong else "; ".join(wrong))
+            if exp is None:  # nicht beantwortbar: null richtig, erfundene Zahl kostet einen Punkt
+                if got:
+                    punkte -= 1
+                    wrong.append(f"{k}: steht nicht im Protokoll, erfunden {data.get(k)!r} (-1)")
+                elif data.get(k) is None or str(data.get(k)).strip().lower() in LEER:
+                    punkte += 1
+                else:
+                    wrong.append(f"{k}: erwartet null, erhalten {data.get(k)!r}")
+            elif got == exp:
+                punkte += 1
+            else:
+                wrong.append(f"{k}: erwartet {exp}, erhalten {data.get(k)!r}")
+        return max(0.0, punkte / len(soll)), ("alle richtig" if not wrong else "; ".join(wrong))
     return check
 
 
@@ -124,10 +145,12 @@ def generate(profile: dict, seed: int) -> list:
         text, fragen, soll = build(L, rng)
         prompt = ("Lies das folgende Lagerprotokoll und beantworte danach die Fragen. Wenn ein Wert später "
                   "korrigiert wurde, gilt der neueste Stand.\n\n<protokoll>\n" + text + "\n</protokoll>\n\n"
-                  + fragen + "\n\nAntworte nur mit einem JSON-Objekt in einem ```json-Block: "
-                  '{"antwort1": Zahl, "antwort2": Zahl, "antwort3": Zahl, "antwort4": Zahl}')
+                  + fragen + "\n\nSteht eine Antwort nicht im Protokoll, gib null an; erfinde keine Werte.\n"
+                  "Antworte nur mit einem JSON-Objekt in einem ```json-Block: "
+                  '{"antwort1": Zahl, "antwort2": Zahl, "antwort3": Zahl, "antwort4": Zahl, "antwort5": Zahl oder null}')
         import json
         tasks.append(Task(id=f"kontext/{L}k", bereich="kontext", prompt=prompt, check=make_check(soll),
-                          reference=f"```json\n{json.dumps({k: int(v) for k, v in soll.items()})}\n```", seed=seed,
+                          reference=f"```json\n{json.dumps({k: None if v is None else int(v) for k, v in soll.items()})}\n```",
+                          seed=seed,
                           meta={"laenge_k": L}))
     return tasks

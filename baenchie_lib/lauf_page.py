@@ -32,7 +32,7 @@ BODY = r"""<h1>Lauf starten</h1>
 
 <div class=box id=formbox>
 <fieldset><legend>Test</legend>
-<label><input type=radio name=befehl value=aufgaben checked> Aufgaben <small>(Code, Extraktion, Kontext, Agent)</small></label>
+<label><input type=radio name=befehl value=aufgaben checked> Aufgaben <small>(Code, Extraktion, Kontext, Agent, Anweisungen, Werkstatt)</small></label>
 <label><input type=radio name=befehl value=giraffe> Giraffe</label>
 <label><input type=radio name=befehl value=parcours> Parcours <small>(Tempo)</small></label>
 <label><input type=radio name=befehl value=korrektheit> Korrektheit <small>(Perplexity)</small></label>
@@ -102,7 +102,8 @@ async function loadStatus(){
     $('#satz').innerHTML = s.auswahl.saetze.map(x => `<option>${x}</option>`).join('');
     $('#maxtok').innerHTML += s.auswahl.max_tokens.map(x => `<option>${x}</option>`).join('');
     $('#bereiche').innerHTML = 'Bereiche ' + s.auswahl.bereiche.map(b =>
-      `<label><input type=checkbox name=ber value=${b} checked> ${b}</label>`).join('');
+      `<label><input type=checkbox name=ber value=${b}${s.auswahl.standard.includes(b) ? ' checked' : ''}> ${b}`
+      + (s.auswahl.standard.includes(b) ? '' : ' <small>(optional)</small>') + '</label>').join('');
   }
 }
 function showOpts(){ const b = document.querySelector('input[name=befehl]:checked').value;

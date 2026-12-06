@@ -104,7 +104,7 @@ def status() -> dict:
         s["gpu"] = {"ok": False, "text": f"keine AMD-GPU lesbar ({e})"}
     known = list(dict.fromkeys(s["models"] + DEFAULT_MODELS))
     s["auswahl"] = {"models": known, "backends": ["vulkan", "rocm"], "profile": list(A.PROFILES),
-                    "bereiche": A.BEREICHE, "befehle": BEFEHLE, "saetze": SAETZE, "max_tokens": MAX_TOKENS,
+                    "bereiche": A.bereiche_alle(), "standard": A.BEREICHE, "befehle": BEFEHLE, "saetze": SAETZE, "max_tokens": MAX_TOKENS,
                     "versionen": A.VERSIONEN}
     return s
 
@@ -112,6 +112,7 @@ def status() -> dict:
 def luecken(models=None) -> dict:
     """Welche Bereiche fehlen je Modell und Backend in der aktuellen Version (A.VERSIONEN)?
     Ergebnis: {"versionen": {...}, "modelle": [{"model", "fehlt": {backend: [bereiche]}, "profil": {...}}]}"""
+    alle = A.bereiche_alle()  # setzt auch die Version von eigene
     have = {}  # (model, backend, bereich) -> bestes Profil in aktueller Version
     getestet = set()  # Modelle mit irgendeinem Aufgabenlauf
     rank = {"schnell": 1, "voll": 2}
@@ -131,10 +132,10 @@ def luecken(models=None) -> dict:
         models = sorted(m for m in getestet if m)
     out = []
     for m in models:
-        fehlt = {be: [b for b in A.BEREICHE if (m, be, b) not in have] for be in ("vulkan", "rocm")}
+        fehlt = {be: [b for b in alle if (m, be, b) not in have] for be in ("vulkan", "rocm")}
         nur_schnell = sorted({b for (mm, _, b), pr in have.items() if mm == m and pr == "schnell"})
         out.append({"model": m, "fehlt": fehlt, "nur_schnell": nur_schnell})
-    return {"versionen": A.VERSIONEN, "bereiche": A.BEREICHE, "modelle": out}
+    return {"versionen": A.VERSIONEN, "bereiche": alle, "modelle": out}
 
 
 # ---------- Job ----------
@@ -170,7 +171,7 @@ def build_argv(p: dict) -> list:
         if p.get("profil") not in A.PROFILES:
             raise ValueError("Unbekanntes Profil")
         bereiche = p.get("bereiche") or A.BEREICHE
-        if any(b not in A.BEREICHE for b in bereiche):
+        if any(b not in A.bereiche_alle() for b in bereiche):
             raise ValueError("Unbekannter Bereich")
         argv += ["--satz", satz, "--profil", p["profil"], "--bereiche", *bereiche,
                  "--seed", str(_int(p.get("seed", 1), 0, 1_000_000, "Seed"))]

@@ -347,6 +347,6 @@ def generate(profile: dict, seed: int) -> list:
             probe.call(c, a)
         tasks.append(Task(id=f"agent/{name}", bereich="agent", prompt=prompt, check=check,
                           reference=ref_answer(probe), seed=seed, tools=tools,
-                          world_factory=(lambda data=data: World(data)), reference_calls=calls,
+                          world_factory=(lambda data=data, **_: World(data)), reference_calls=calls,
                           meta={"werkzeuge": len(tools), "schwer": name in ("ausfall", "terminsuche")}))
     return tasks

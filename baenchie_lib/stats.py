@@ -205,6 +205,13 @@ def render_html(d) -> str:
                        for r in sorted(rows, key=lambda r: -(r.get("score") or 0)))
         parts.append(f"<h2>Parcours (Lauf {run}, Referenz {html.escape(rows[0].get('reference', ''))} = 1000)</h2>"
                      f"<table><tr><th>Modell</th><th>Backend</th><th>Punkte</th></tr>{body}</table>")
+    try:
+        from . import abgleich
+        daten = abgleich.lade()
+        if daten:
+            parts.append(abgleich.render_html(abgleich.vergleiche(daten, abgleich.eigene_werte()), daten.get("quellen")))
+    except (OSError, ValueError) as e:
+        parts.append(f"<p class=bad>abgleich.json nicht lesbar: {html.escape(str(e))}</p>")
     return ui.page("baenchie · Statistik", "".join(parts), "stats",
                    "td{text-align:right}td:first-child{text-align:left}td:nth-child(2){color:var(--star);text-align:left}"
                    ".ab td:nth-child(2){color:inherit;text-align:right}.ab td:last-child{text-align:left}")

@@ -1,0 +1,15 @@
+{
+  "id": "kennzeichen",
+  "frage": "Schreibe eine Python-Funktion normiere(k), die ein deutsches Kfz-Kennzeichen vereinheitlicht: Großbuchstaben, Unterscheidungszeichen und Buchstaben mit Bindestrich, dann ein Leerzeichen und die Ziffern. Eingaben können Leerzeichen, Bindestriche oder Kleinbuchstaben enthalten, z. B. 'm ab 123' oder 'M-AB-123'. Ergebnis: 'M-AB 123'. Gib die Funktion in einem ```python-Block zurück.",
+  "pruefung": {
+    "art": "python",
+    "funktion": "normiere",
+    "tests": [
+      [["m ab 123"], "M-AB 123"],
+      [["M-AB-123"], "M-AB 123"],
+      [["HH-X 1"], "HH-X 1"],
+      [["b  xy 4711"], "B-XY 4711"]
+    ]
+  },
+  "referenz": "```python\nimport re\n\ndef normiere(k):\n    teile = re.findall(r'[A-Za-zÄÖÜäöü]+|\\d+', k)\n    return f\"{teile[0].upper()}-{teile[1].upper()} {teile[2]}\"\n```"
+}

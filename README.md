@@ -14,7 +14,7 @@ Images `ghcr.io/ggml-org/llama.cpp:server-vulkan` / `server-rocm`.
 |---|---|
 | `giraffe` | Ein Prompt („laufende Giraffe in Three.js“, angelehnt an giraffebench.net) pro Modell und Backend. Ergebnis: HTML-Galerie zum Ansehen, dazu Tempo, VRAM, Energie. |
 | `parcours` | Performance-Parcours im Stil von 3DMark: Chat, Prompt-Tempo (4k/16k/64k), Agenten-Schleife mit Cache, lange Generierung (MTP), Vision. Median aus mehreren Läufen, Punktwert relativ zu einer Referenz. |
-| `aufgaben` | Automatisch geprüfte Qualitätsaufgaben, Teil B: **Code** (Funktionen schreiben und Fehler beheben, versteckte Unit-Tests in einem Wegwerf-Container ohne Netz), **Extraktion** (Rechnung, Terminmail, Lieferavis, Adressänderung → JSON, mit kleinen Rechenschritten), **Kontext-Leiter** (8k–120k: neuesten Stand finden, Korrekturketten, Fakten verknüpfen, zusammenrechnen), **Agent** (mehrstufige Szenarien mit Werkzeug-Aufrufen gegen eine Testumgebung: Nachbestellung, Kundenrecherche, Lieferantenausfall, Terminsuche; geprüft wird der Endzustand, braucht `--jinja`). Profile `schnell` und `voll`, Aufgaben aus einem Seed. Jeder Bereich ergibt 0–5 Sterne und zählt in der Rangliste zur Qualität. `--selbsttest` prüft Prüfer und Sandbox ohne Modell, `--zeige <aufgabe>` zeigt einen Prompt. |
+| `aufgaben` | Automatisch geprüfte Qualitätsaufgaben, Teil B: **Code** (Funktionen schreiben und Fehler beheben, versteckte Unit-Tests in einem Wegwerf-Container ohne Netz), **Extraktion** (Rechnung, Terminmail, Lieferavis, Adressänderung → JSON, mit kleinen Rechenschritten; ab v3 zur Hälfte unordentlich mit Mailverlauf, Fußzeilen und Umbrüchen, und je ein Feld, das oft fehlt: dann ist null richtig, Erfundenes falsch), **Kontext-Leiter** (8k–120k: neuesten Stand finden, Korrekturketten, Fakten verknüpfen, zusammenrechnen; ab v3 eine unbeantwortbare Frage, bei der eine erfundene Zahl einen Punkt kostet), **Werkstatt** (ein kleines Projekt mit fünf Modulen und Tests, ein Fehler und eine Fehlermeldung aus Nutzersicht; das Modell sucht und behebt ihn mit `shell` und `datei_schreiben` in der Sandbox ohne Netz; bestanden nur, wenn die versteckten Tests zur Meldung (fail-to-pass) und alle vorhandenen Tests (pass-to-pass) grün sind; wer eine vorhandene Testdatei ändert, bekommt 0; bis 30 Schritte), **Anweisungen** (Kundenmail, Ankündigung, Protokoll, Produkttext, Terminbestätigung mit 3–6 prüfbaren Vorgaben: Aufzählung, Absätze oder Tabelle, Wortzahl, Satzlänge, Pflicht- und verbotene Wörter, Anrede/Gruß, Betreff, Datumsformat; Punkte = Anteil eingehaltener Vorgaben, ohne Pflichtinhalt 0), **Agent** (mehrstufige Szenarien mit Werkzeug-Aufrufen gegen eine Testumgebung: Nachbestellung, Kundenrecherche, Lieferantenausfall, Terminsuche; geprüft wird der Endzustand, braucht `--jinja`; ab v3 auch Kundendienst nach einer Richtlinie: Kulanz-Tickets mit Identitätsprüfung und Gutschriftgrenze, Stornos mit versendeten und fremden Bestellungen und Bestätigung nur an die hinterlegte Adresse; ein Regelverstoß gibt 0, sonst zählt der Anteil erreichter Ziele). Optional **eigene** Fälle aus dem Ordner `eigene/` (siehe `eigene/README.md`): läuft nur auf Wunsch (`--bereiche eigene`) und ist unsichtbar, solange dort keine Fälle liegen. Profile `schnell` und `voll`, Aufgaben aus einem Seed. Jeder Bereich ergibt 0–5 Sterne und zählt in der Rangliste zur Qualität. `--selbsttest` prüft Prüfer und Sandbox ohne Modell, `--zeige <aufgabe>` zeigt einen Prompt. |
 | `korrektheit` | Perplexity auf wikitext-2 mit `llama-perplexity` (Images `full-vulkan`/`full-rocm`), gleiche GGUF und Einstellungen aus der `models.ini`. Zeigt, ob ein Backend messbar ungenauer rechnet (Abweichung > 1 % gilt als auffällig). `--kv preset f16` trennt den Einfluss des quantisierten KV-Caches. |
 | `rate` | Giraffen mit Sternen 0–5 bewerten (0 = Abbruch oder Token-Limit ohne Ergebnis, wird automatisch vergeben). |
 | `rangliste` | Bestenlisten über alle Läufe. Ohne Option: Sieger je Wertung. `--nach gesamt/qualitaet/tempo/effizienz/vram/korrektheit/giraffe/chat/pp/agent/gen/vision`. Filter: `--backend`, `--modell`, `--max-vram`, `--pro-modell`, `--top`; `--gewichte` und `--min-sterne` steuern die Gesamtwertung. `--empfehlung` zeigt das beste Modell je Einsatzgebiet (Programmieren, Agenten, Büro, lange Texte, Kreativ/Visuell, schneller Chat, sparsam, Allrounder) samt schnellerer Alternative. Auch im Browser unter `/rangliste`. |
@@ -38,10 +38,21 @@ python3 baenchie.py parcours --help
 Benutzer. `rate`, `stats` und `serve` laufen ohne `sudo`; nur wer über `/lauf` Benchmarks starten will,
 startet `sudo python3 baenchie.py serve` (Dateien gehören trotzdem dem eigenen Benutzer).
 
+## Abgleich mit öffentlichen Ranglisten
+
+`python3 baenchie.py abgleich` vergleicht die eigene Reihenfolge mit öffentlichen Benchmarks (LiveBench,
+Artificial Analysis, BenchLM …): Spearman-Rangkorrelation je Quelle und Kategorie, dazu die Modelle mit der
+größten Rangabweichung. Die öffentlichen Werte kommen in `abgleich.json` (Vorlage `abgleich.beispiel.json`,
+Modellnamen wie in der models.ini); `zuordnung` legt fest, welche eigenen Bereiche zu einer Kategorie gehören.
+Hohe Übereinstimmung heißt, wir messen Ähnliches; große Abweichungen zeigen, wo Quantisierung, deutsche Texte,
+Backend oder unsere Aufgaben einen Unterschied machen. Der Abgleich steht auch unter `/stats`.
+
 ## Wertungen
 
-- **Qualität**: Ø Sterne (0–5) je Aufgabe, dann Mittel über die Aufgaben; jede zählt gleich: `giraffe`
-  (von Hand bewertet) sowie `code`, `extraktion`, `kontext` und `agent` aus `aufgaben` (5 × Anteil gelöst).
+- **Qualität**: Ø Sterne (0–5) je Bereich, dann gewichtetes Mittel über die Bereiche: `werkstatt` und `agent`
+  zählen 1,5, `giraffe` (von Hand bewertet) 0,5, `code`, `extraktion`, `kontext`, `anweisungen` und `eigene` je 1
+  (5 × Anteil gelöst). Fehlende Bereiche zählen nicht als 0, sondern fallen heraus; die Spalte „Abdeck.“ zeigt,
+  auf wie vielen Bereichen der Wert beruht (für faire Vergleiche nur Modelle mit voller Abdeckung vergleichen).
   Von Hand vergebene Sterne haben Vorrang vor automatischen. Kontext-Stufen, die über die `ctx-size`
   des Modells hinausgehen, zählen nicht mit und stehen im Bericht als „zu lang“.
   Jeder Bereich hat eine eigene Version. Aus `aufgaben` zählt je Bereich nur die neueste Version und je Modell,
@@ -109,7 +120,7 @@ Ansehen: `python3 baenchie.py serve`, dann `http://<server>:8090`. Ohne Anmeldun
 
 ## Geplant
 
-- Weitere Bereiche für `aufgaben`: Anweisungen (prüfbare Formvorgaben), Rechnen/Logik, Vision mit selbst
+- Weitere Bereiche für `aufgaben`: Rechnen/Logik, Vision mit selbst
   erzeugten Bildern, kreatives Schreiben (schwer automatisch zu prüfen).
 - Grenzen: Schwierigkeits-Leiter, Agenten-Ausdauer (30–50 Schritte), Denk-Budget.
 - Szenario: ein Arbeitsablauf, der alle Fähigkeiten zusammen braucht.

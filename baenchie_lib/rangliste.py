@@ -43,6 +43,11 @@ from .common import ROOT
 
 RESULTS = ROOT / "results"
 VERSIONEN_GEWERTET = {}
+# Gewicht je Bereich im Qualitäts-Index: alltagsnahe, schwer zu fälschende Bereiche zählen mehr. Fehlende
+# Bereiche zählen nicht als 0, sie fallen heraus; die Spalte „Abdeck.“ zeigt, auf wie vielen Bereichen der Wert
+# beruht. Unbekannte Bereiche (z. B. alte Aufgaben) zählen 1.
+GEWICHTE = {"werkstatt": 1.5, "agent": 1.5, "code": 1.0, "extraktion": 1.0, "kontext": 1.0, "anweisungen": 1.0,
+            "eigene": 1.0, "giraffe": 0.5}
 FEHLT_AKTUELL = set()  # (Modell, Bereich): nur ältere Versionen vorhanden, daher nicht gewertet
 PERF_KINDS = {"parcours", "korrektheit"}
 
@@ -53,6 +58,11 @@ PERF = [("gen_tg", "Generierung", "tok/s", True), ("pp", "Prompt", "tok/s", True
 DISCIPLINES = {"chat": "chat_ttft", "pp": "pp", "agent": "agent_s", "gen": "gen_tg", "vision": "vision_ttft"}
 TEMPO_KEYS = ["gen_tg", "pp", "agent_s", "chat_ttft"]
 LOWER_BETTER = {k for k, _, _, hi in PERF if not hi}
+
+
+def _gewichtet(per_task):
+    w = {t: GEWICHTE.get(t, 1.0) for t in per_task}
+    return sum(w[t] * v for t, v in per_task.items()) / sum(w.values()) if per_task else None
 
 
 def _mean(xs):
@@ -79,17 +89,23 @@ def filter_suite(items: list, satz: str = None) -> list:
     und je Modell, Backend und Bereich nur das größte vorhandene Profil (voll vor schnell). Ältere Läufe bleiben
     gespeichert, fließen aber nicht mehr ein, damit leichtere oder anders bewertete Aufgaben nichts verfälschen.
     satz="v2" wertet stattdessen den eingefrorenen Satz v2 (alle Bereiche in Version 2)."""
+    # eigene Fälle: nur Ergebnisse zur aktuellen Fallsammlung (Prüfsumme), ohne Fälle oder bei v2 gar nicht
+    from . import aufgaben as A
+    eigene_v = None if satz == "v2" else ("eigene" in A.bereiche_alle() and A.VERSIONEN.get("eigene"))
+    items = [it for it in items if it[2].get("aufgabe") != "eigene" or "suite" not in it[2]
+             or it[2]["suite"] == eigene_v]
     newest = {}
     for _, _, r in items:
         if "suite" in r:
             b = r.get("aufgabe")
             newest[b] = 2 if satz == "v2" else max(newest.get(b, 0), _ver(r["suite"]))
+    newest = {b: (eigene_v if b == "eigene" else v) for b, v in newest.items()}
     if not newest:
         return items
     rank = {"schnell": 1, "voll": 2}
     best = {}
     for _, _, r in items:
-        if "suite" in r and _ver(r["suite"]) == newest[r.get("aufgabe")]:
+        if "suite" in r and _gleich(r, newest):
             k = (r["model"], r["backend"], r.get("aufgabe"))
             best[k] = max(best.get(k, 0), rank.get(r.get("profil"), 0))
     FEHLT_AKTUELL.clear()
@@ -101,10 +117,15 @@ def filter_suite(items: list, satz: str = None) -> list:
         r = it[2]
         if "suite" not in r:
             out.append(it)
-        elif (_ver(r["suite"]) == newest[r.get("aufgabe")]
+        elif (_gleich(r, newest)
               and rank.get(r.get("profil"), 0) == best[(r["model"], r["backend"], r.get("aufgabe"))]):
             out.append(it)
     return out
+
+
+def _gleich(r, newest) -> bool:
+    v = newest[r.get("aufgabe")]
+    return r["suite"] == v if r.get("aufgabe") == "eigene" else _ver(r["suite"]) == v
 
 
 def versionen(items) -> dict:
@@ -211,7 +232,8 @@ def collect(results=None, satz=None) -> list:
             # mehrere Läufe derselben Aufgabe: Mittel der Bereiche, durch Wurzel n kleiner
             "ci": {t: statistics.mean(v) / math.sqrt(len(v)) for t, v in x["ci"].items()},
             "konstant": {t: statistics.mean(v) for t, v in x["konstant"].items()},
-            "qualitaet": _mean(per_task.values()),
+            "qualitaet": _gewichtet(per_task),
+            "qualitaet_ungewichtet": _mean(per_task.values()),
             "bewertet": sum(len(v) for v in x["stars"].values()),
             "unbewertet": x["unrated"],
             "wh": {t: statistics.mean(v) for t, v in x["wh"].items()},
@@ -225,7 +247,9 @@ def collect(results=None, satz=None) -> list:
     for e in out:
         ci = e["ci"]
         # Unsicherheit des Mittels über die Aufgaben; Aufgaben ohne Angabe (z. B. Giraffe) zählen mit 0
-        e["qualitaet_ci"] = math.sqrt(sum(v * v for v in ci.values())) / len(e["aufgaben"]) if ci and e["aufgaben"] else None
+        wsum = sum(GEWICHTE.get(t, 1.0) for t in e["aufgaben"])
+        e["qualitaet_ci"] = (math.sqrt(sum((GEWICHTE.get(t, 1.0) * v) ** 2 for t, v in ci.items())) / wsum
+                             if ci and wsum else None)
         e["konstant_avg"] = _mean(e["konstant"].values())
     return out
 
@@ -236,7 +260,11 @@ def tasks_of(entries) -> list:
 
 # ---------- Indizes relativ zur Auswahl ----------
 
+ABDECKUNG = [0]  # Zahl der Qualitätsbereiche in der Auswahl (für die Spalte Abdeck.)
+
+
 def add_indices(entries, weights=(50, 30, 20), min_stars=3.0):
+    ABDECKUNG[0] = len({t for e in entries for t in e["aufgaben"]})
     best = {}
     for k in TEMPO_KEYS:
         vals = [e["perf"][k] for e in entries if e["perf"].get(k)]
@@ -308,6 +336,10 @@ def apply_filters(entries, backend=None, models=None, max_vram=None, min_stars=N
     return out
 
 
+def wenig_daten(e) -> bool:
+    return bool(ABDECKUNG[0]) and len(e["aufgaben"]) * 2 < ABDECKUNG[0]
+
+
 def rank(entries, crit, per_model=False):
     label, fn, higher, fmt = criteria(entries)[crit]
     have = [e for e in entries if fn(e) is not None]
@@ -315,7 +347,9 @@ def rank(entries, crit, per_model=False):
     def key(e):
         v = fn(e)
         tie = e["dauer"].get(crit) if crit in e["aufgaben"] else None
-        return (-v if higher else v, tie if tie is not None else 1e9, -(e["gesamt"] or 0))
+        # Qualität und Gesamt: wer weniger als die Hälfte der Bereiche hat, steht hinter den gut abgedeckten
+        duenn = crit in ("qualitaet", "gesamt") and wenig_daten(e)
+        return (duenn, -v if higher else v, tie if tie is not None else 1e9, -(e["gesamt"] or 0))
     have.sort(key=key)
     if per_model:
         seen, keep = set(), []
@@ -350,12 +384,16 @@ def winners(entries, per_model=False) -> list:
 
 # Schlüssel: (Titel, Frage, {Aufgabe: Gewicht}, Kernaufgabe, Hinweis zur Grundlage)
 EINSATZ = [
-    ("programmieren", "Programmieren", "Code schreiben und Fehler beheben", {"code": 2, "giraffe": 1}, "code",
-     "Code-Aufgaben mit versteckten Tests, dazu SVG-Code der Giraffe"),
+    ("programmieren", "Programmieren", "Code schreiben und Fehler beheben", {"code": 2, "werkstatt": 2, "giraffe": 1},
+     "code", "Code-Aufgaben mit versteckten Tests, Werkstatt (Fehler in einem Projekt per Shell beheben, "
+     "fail-to-pass und pass-to-pass), dazu SVG-Code der Giraffe"),
     ("agenten", "Agenten & Werkzeuge", "mehrstufig planen und Werkzeuge aufrufen", {"agent": 1}, "agent",
-     "Agenten-Szenarien mit Werkzeug-Aufrufen, geprüft am Endzustand"),
-    ("buero", "Büro & Dokumente", "Rechnungen, Mails, Avise auswerten", {"extraktion": 1}, "extraktion",
-     "Extraktion, ein Dokument zählt nur ganz richtig"),
+     "Agenten-Szenarien mit Werkzeug-Aufrufen, geprüft am Endzustand; Kundendienst nach Richtlinie "
+     "(Regelverstoß gibt 0)"),
+    ("buero", "Büro & Dokumente", "Dokumente auswerten, Texte nach Vorgabe schreiben",
+     {"extraktion": 2, "anweisungen": 1}, "extraktion",
+     "Extraktion (ein Dokument zählt nur ganz richtig, auch unordentliche, nichts erfinden) und Anweisungen "
+     "(Formvorgaben einhalten)"),
     ("lange_texte", "Lange Texte & Recherche", "in langen Dokumenten Fakten finden und verknüpfen",
      {"kontext": 1}, "kontext", "Kontext-Leiter bis 120k Tokens"),
     ("kreativ", "Kreativ & Visuell", "Bilder als Code, Gestaltung", {"giraffe": 1}, "giraffe",
@@ -517,6 +555,7 @@ def _tempo(e):
 
 COLS = [("Ø Sterne", lambda e: _f(e["qualitaet"], "{:.2f}")),
         ("±", lambda e: _f(e.get("qualitaet_ci"), "{:.2f}")),
+        ("Abdeck.", lambda e: f"{len(e['aufgaben'])}/{ABDECKUNG[0]}{'!' if wenig_daten(e) else ''}" if ABDECKUNG[0] else "–"),
         ("konst.", lambda e: _f(None if e.get("konstant_avg") is None else 100 * e["konstant_avg"], "{:.0f} %")),
         ("Tempo", _tempo),
         ("Effiz.", lambda e: _f(e["effizienz"], "{:.0f}")), ("Ø Wh", lambda e: _f(e["wh_avg"])),
@@ -557,7 +596,10 @@ def explain(args_ns) -> str:
             "Besten der aktuellen Auswahl (100 = Bester). Tempo mit * beruht nur auf tok/s aus den "
             "Qualitätsaufgaben, weil für diese Kombination noch kein Parcours-Lauf vorliegt. ± ist der "
             "95-%-Bereich der Sterne: Liegen zwei Einträge näher beieinander, ist der Unterschied nicht belastbar. "
-            "konst. ist der Anteil der Aufgaben, die in allen Durchgängen gelöst wurden.")
+            "konst. ist der Anteil der Aufgaben, die in allen Durchgängen gelöst wurden. Ø Sterne ist gewichtet "
+            "(Werkstatt und Agent 1,5, Giraffe 0,5, übrige 1); fehlende Bereiche zählen nicht als 0, Abdeck. zeigt, "
+            "auf wie vielen Bereichen der Wert beruht; mit weniger als der Hälfte (!) steht ein Eintrag in Qualität und "
+            "Gesamt hinter den gut abgedeckten.")
 
 
 def render_html(args_ns, entries) -> str:

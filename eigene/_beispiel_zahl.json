@@ -1,0 +1,6 @@
+{
+  "id": "lager-paletten",
+  "frage": "Im Lager stehen 14 Paletten mit je 36 Kartons. Heute gehen 3 volle Paletten und 20 einzelne Kartons raus, es kommen 2 Paletten mit je 40 Kartons rein. Wie viele Kartons sind danach im Lager? Antworte am Ende mit: Ergebnis: <Zahl>",
+  "pruefung": {"art": "zahl", "wert": 456},
+  "referenz": "14·36 = 504, minus 3·36 = 108 und 20 ergibt 376, plus 2·40 = 80 ergibt 456.\nErgebnis: 456"
+}
