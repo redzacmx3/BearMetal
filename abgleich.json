@@ -1,0 +1,30 @@
+{
+  "_hinweis": "Öffentliche Werte, abgelesen am 07.12.2026. Je öffentliches Modell nur das Standard-Preset (Q4, Thinking an); Q8- und Fast-Varianten von Inkling haben keine eigenen öffentlichen Werte. Qwen3.6 (35B A3B) hat bei Artificial Analysis keinen Index und fehlt in LiveBench 2.0.",
+  "quellen": {
+    "artificialanalysis": "https://artificialanalysis.ai/models (Intelligence Index v5, ganzzahlig; Qwen3.8 27B: Xhigh bzw. Non-reasoning für das Fast-Preset)",
+    "livebench": "https://livebench.ai (LiveBench 2.0, Release 2026-11-06, Stand 11.11.2026)"
+  },
+  "zuordnung": {
+    "coding": ["code"],
+    "agentic": ["agent"],
+    "data_analysis": ["extraktion"],
+    "research": ["kontext"]
+  },
+  "modelle": {
+    "Qwen4": {
+      "artificialanalysis": 25,
+      "livebench": {"gesamt": 61.1, "agentic": 24.7, "coding": 77.8, "data_analysis": 74.2, "research": 77.5, "reasoning": 75.8}
+    },
+    "Inkling-2-Mini": {
+      "artificialanalysis": 20,
+      "livebench": {"gesamt": 54.9, "agentic": 18.9, "coding": 59.0, "data_analysis": 71.6, "research": 71.8, "reasoning": 78.9}
+    },
+    "Qwen3.8-27B": {
+      "artificialanalysis": 20,
+      "livebench": {"gesamt": 54.0, "agentic": 15.9, "coding": 69.3, "data_analysis": 76.6, "research": 61.3, "reasoning": 80.0}
+    },
+    "Qwen3.8-27B - Fast": {
+      "artificialanalysis": 10
+    }
+  }
+}
