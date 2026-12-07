@@ -8,6 +8,20 @@ Vergleicht Modelle und die Backends **Vulkan** und **ROCm** auf derselben Hardwa
 Entwickelt auf: Ubuntu 24.04, AMD Radeon AI PRO R9700 (gfx1201, 32 GB), Kernel 7.0 mit Inbox-amdgpu,
 Images `ghcr.io/ggml-org/llama.cpp:server-vulkan` / `server-rocm`.
 
+> **Neuer Name:** Das Projekt wird in **BearMetal** umbenannt. Im Code heißt es vorerst noch `baenchie`.
+> Die Umbenennung folgt zusammen mit den UI-Änderungen.
+
+## Dokumentation
+
+| Dokument | Inhalt |
+|---|---|
+| [docs/BETRIEB.md](docs/BETRIEB.md) | Installation, Compose- und models.ini-Anforderungen, typischer Ablauf, Fehlersuche |
+| [docs/METHODIK.md](docs/METHODIK.md) | was gemessen wird, Bewertung, Statistik, faire Vergleiche, Grenzen |
+| [docs/ARCHITEKTUR.md](docs/ARCHITEKTUR.md) | Aufbau des Codes, Ablauf einer Messung, neuen Aufgabenbereich anlegen |
+| [docs/ERKENNTNISSE.md](docs/ERKENNTNISSE.md) | Ergebnisse der bisherigen Läufe und des Abgleichs |
+| [eigene/README.md](eigene/README.md) | eigene Testfälle schreiben |
+| [CHANGELOG.md](CHANGELOG.md) | Änderungen je Version |
+
 ## Befehle
 
 | Befehl | Was er macht |
@@ -75,7 +89,8 @@ Backend oder unsere Aufgaben einen Unterschied machen. Der Abgleich steht auch u
   Agenten-Schleife und Antwortzeit (Parcours). Ohne Parcours-Lauf nur tok/s aus den Qualitätsaufgaben (`*`).
 - **Effizienz**: Energie je Aufgabe relativ zum Sparsamsten, nur für Kombinationen ab `--min-sterne` (Standard 3).
 - **Empfehlungen**: je Einsatzgebiet das Modell mit den meisten Sternen in den passenden Aufgaben
-  (Programmieren = code ×2 + giraffe, Agenten = agent, Büro = extraktion, lange Texte = kontext, Kreativ = giraffe),
+  (Programmieren = code ×2 + werkstatt ×2 + giraffe, Agenten = agent, Büro = extraktion ×2 + anweisungen,
+  lange Texte = kontext, Kreativ = giraffe),
   ab 3 Sternen; dazu eine Alternative, die höchstens 0,5 Sterne schlechter und mindestens 20 % schneller ist.
   Hinweise warnen bei dünner Datenlage (nur Profil `schnell`, wenige Kandidaten). Kreatives Schreiben wird
   nicht geprüft.
@@ -120,6 +135,8 @@ Ansehen: `python3 baenchie.py serve`, dann `http://<server>:8090`. Ohne Anmeldun
 
 ## Geplant
 
+- Umbenennung in **BearMetal** und überarbeitete Weboberfläche.
+- v3-Lauf im Profil `voll` für die Shortlist, danach Abgleich wiederholen.
 - Weitere Bereiche für `aufgaben`: Rechnen/Logik, Vision mit selbst
   erzeugten Bildern, kreatives Schreiben (schwer automatisch zu prüfen).
 - Grenzen: Schwierigkeits-Leiter, Agenten-Ausdauer (30–50 Schritte), Denk-Budget.

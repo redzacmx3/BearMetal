@@ -1,0 +1,103 @@
+# Methodik
+
+Was baenchie misst, wie es bewertet und wo die Grenzen liegen.
+
+## Ziel
+
+Die Frage ist nicht „welches Modell ist das beste der Welt“, sondern: **Welches Modell und welches Backend
+passen auf diesen Server für diese Arbeit?** Darum gilt:
+
+- Gemessen wird der echte Betrieb (Router-Modus, `models.ini`, Quantisierung, Kontextgröße).
+- Aufgaben sind **deutsch und alltagsnah**: Büro-Dokumente, Kundendienst, kleine Projekte.
+- Alles wird **automatisch per Code geprüft**. Kein Sprachmodell bewertet ein anderes. Ausnahme ist die
+  Giraffe, die von Hand Sterne bekommt und deshalb nur halb zählt.
+- Aufgaben entstehen aus einem **Seed** neu. Kein Modell kann sie aus dem Training kennen.
+
+## Bereiche (Satz v3)
+
+| Bereich | Version | Was geprüft wird | Bewertung |
+|---|---|---|---|
+| `code` | 2 | Funktionen schreiben oder Fehler beheben, 14 Vorlagen (davon 4 schwere) | versteckte Unit-Tests in der Sandbox, Anteil bestanden |
+| `extraktion` | 3 | Rechnung, Terminmail, Lieferavis, Adressänderung → JSON, mit Rechenschritten; zur Hälfte unordentlich | ein Dokument zählt nur ganz richtig; fehlt ein Feld, ist `null` richtig und Erfundenes falsch |
+| `kontext` | 3 | Leiter 8k / 32k / 64k / 120k Tokens: neuester Stand, Korrekturketten, Fakten verknüpfen, rechnen | Anteil richtiger Fragen; die unbeantwortbare Frage kostet bei erfundener Zahl einen Punkt |
+| `agent` | 3 | mehrstufige Werkzeug-Szenarien (Nachbestellung, Kundenrecherche, Lieferantenausfall, Terminsuche) und Kundendienst nach Richtlinie (Kulanz, Storno) | Endzustand der Testumgebung; ein Regelverstoß gibt 0, sonst Anteil erreichter Ziele |
+| `anweisungen` | 1 | Alltagstexte mit 3–6 prüfbaren Formvorgaben (Wortzahl, Absätze, Tabelle, Pflicht- und Verbotswörter, Datumsformat …) | Anteil eingehaltener Vorgaben; ohne Pflichtinhalt 0 |
+| `werkstatt` | 1 | kleines Python-Projekt mit Fehlermeldung aus Nutzersicht; das Modell arbeitet mit `shell` und `datei_schreiben` | nur bestanden, wenn fail-to-pass **und** pass-to-pass grün sind; veränderte Tests geben 0; bis 30 Schritte |
+| `eigene` | Prüfsumme | eigene Fälle aus `eigene/` | je nach Prüfart (enthält, exakt, Zahl, Regex, JSON, Python) |
+| `giraffe` | – | SVG/Three.js-Giraffe aus einem Prompt | Sterne von Hand, Gewicht 0,5 |
+
+Vorbilder: Werkstatt ähnelt SWE-bench, Agent mit Richtlinie ähnelt tau-bench, Anweisungen ähnelt IFEval,
+die Strafe fürs Erfinden folgt der Wissensbewertung von Artificial Analysis.
+
+### Profile
+
+| | `schnell` | `voll` |
+|---|---|---|
+| Durchgänge je Aufgabe | 1 | 3 |
+| code | 4 Vorlagen | 14 Vorlagen |
+| extraktion | 4 | 8 |
+| kontext | 8k, 32k | 8k, 32k, 64k, 120k |
+| agent | 3 Szenarien | 6 Szenarien |
+| anweisungen | 5 | 10 |
+| werkstatt | 2 | 5 |
+
+`schnell` dient zum Ausprobieren. Für die Rangliste zählt je Modell, Backend und Bereich das größte vorhandene
+Profil. Belastbare Aussagen (Schwankung, Konstanz) gibt es nur mit `voll`.
+
+## Wertung
+
+- **Sterne je Bereich:** 5 × Anteil der Punkte.
+- **Qualität:** gewichtetes Mittel der Bereiche. `werkstatt` und `agent` zählen 1,5, weil sie dem echten
+  Einsatz am nächsten kommen und schwer zu „erraten“ sind; `giraffe` 0,5; alle anderen 1. Fehlende Bereiche
+  zählen nicht als 0, sie fallen heraus. Die Spalte **Abdeck.** zeigt, auf wie vielen Bereichen der Wert beruht.
+  Einträge mit weniger als der Hälfte (markiert mit `!`) stehen hinter gut abgedeckten.
+- **Tempo:** Index 0–100 relativ zum Besten der Auswahl, geometrisches Mittel aus Generierung,
+  Prompt-Tempo, Agenten-Schleife und Antwortzeit (Parcours). Ohne Parcours nur tok/s der Aufgaben (`*`).
+- **Effizienz:** Energie je Aufgabe relativ zum Sparsamsten, erst ab 3 Sternen.
+- **Gesamt:** Qualität 50 %, Tempo 30 %, Effizienz 20 %.
+- **Empfehlungen:** je Einsatzgebiet eine gewichtete Auswahl der Bereiche, z. B. Programmieren =
+  code ×2 + werkstatt ×2 + giraffe ×1, Büro = extraktion ×2 + anweisungen ×1. Dazu eine schnellere
+  Alternative (höchstens 0,5 Sterne schlechter, mindestens 20 % schneller).
+
+## Statistik
+
+- **±** ist die halbe Breite des 95-%-Bereichs der Sterne. Gerechnet wird über die Aufgaben (Durchgänge
+  derselben Aufgabe zählen zusammen), weil die Aufgaben die eigentliche Stichprobe sind.
+- **konst.** ist der Anteil der Aufgaben, die in **allen** Durchgängen gelöst wurden. Für Agenten im Alltag
+  zählt, ob es jedes Mal klappt, nicht im Schnitt.
+- **Vulkan gegen ROCm** wird gepaart verglichen: gleicher Lauf, gleiche Aufgabe, gleicher Durchgang.
+  Ergebnis ist „belastbar besser“ oder „kein belastbarer Unterschied“.
+- **Gleichauf:** Liegen zwei Empfehlungen innerhalb der Schwankung, sagt die Empfehlung das dazu.
+
+## Faire Vergleiche
+
+- Alle Modelle mit **demselben Seed und Profil** laufen lassen.
+- **Token-Grenze:** ohne `--max-tokens` gilt `n-predict` aus der `models.ini`, sonst 32768. Modelle mit
+  Thinking brauchen mehr Platz; mit einer festen Grenze für alle würden sie bestraft. Antworten, die an der
+  Grenze abbrechen, zählen als falsch und stehen im Bericht als „Token-Limit“.
+- **Kontext:** Stufen über der `ctx-size` des Modells zählen nicht und stehen als „zu lang“ im Bericht.
+- **Versionen werden nie gemischt:** Je Bereich zählt nur die neueste Version. Wer einen Bereich ändert,
+  erhöht dessen Version und misst nur ihn neu.
+
+## Korrektheit
+
+`korrektheit` misst die Perplexity auf wikitext-2 mit `llama-perplexity`, mit derselben GGUF und denselben
+Einstellungen wie im Betrieb. Eine Abweichung zwischen den Backends über 1 % gilt als auffällig. Mit
+`--kv preset f16` lässt sich der Einfluss eines quantisierten KV-Caches getrennt messen.
+
+## Abgleich mit öffentlichen Ranglisten
+
+`abgleich` hält die eigene Reihenfolge gegen öffentliche Benchmarks (Spearman je Quelle und Kategorie).
+Übereinstimmung heißt, wir messen Ähnliches. Abweichungen zeigen, wo deutsche Texte, Quantisierung, Backend
+oder Token-Grenze einen Unterschied machen. Bei weniger als 5 gemeinsamen Modellen ist die Korrelation nur
+ein grober Hinweis.
+
+## Grenzen
+
+- Ein Server, eine GPU (AMD R9700). Werte gelten für genau diese Umgebung.
+- Wenige Aufgaben je Bereich. Kleine Unterschiede (unter dem ±-Wert) sind nicht belastbar.
+- Starke Modelle stoßen in manchen Bereichen an die Decke (5,0). Dann muss der Bereich schwerer werden
+  (neue Version).
+- Kreatives Schreiben und Vision werden nicht automatisch geprüft.
+- Thinking-Modelle können sich in langen Denkphasen verlieren; das zählt als Fehler, weil es im Alltag
+  genauso stört.
