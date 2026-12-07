@@ -50,7 +50,9 @@ Profil. Belastbare Aussagen (Schwankung, Konstanz) gibt es nur mit `voll`.
 - **Qualität:** gewichtetes Mittel der Bereiche. `werkstatt` und `agent` zählen 1,5, weil sie dem echten
   Einsatz am nächsten kommen und schwer zu „erraten“ sind; `giraffe` 0,5; alle anderen 1. Fehlende Bereiche
   zählen nicht als 0, sie fallen heraus. Die Spalte **Abdeck.** zeigt, auf wie vielen Bereichen der Wert beruht.
-  Einträge mit weniger als der Hälfte (markiert mit `!`) stehen hinter gut abgedeckten.
+  Einträge mit weniger als der Hälfte (markiert mit `!`) stehen in Qualität, Gesamt, Effizienz und den
+  Empfehlungen „Schneller Chat“, „Sparsam“ und „Allrounder“ hinter gut abgedeckten. Reine Tempo-Wertungen
+  bleiben davon unberührt, weil Tempo nicht von der Qualität abhängt.
 - **Tempo:** Index 0–100 relativ zum Besten der Auswahl, geometrisches Mittel aus Generierung,
   Prompt-Tempo, Agenten-Schleife und Antwortzeit (Parcours). Ohne Parcours nur tok/s der Aufgaben (`*`).
 - **Effizienz:** Energie je Aufgabe relativ zum Sparsamsten, erst ab 3 Sternen.

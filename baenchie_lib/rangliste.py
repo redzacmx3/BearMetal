@@ -48,7 +48,7 @@ VERSIONEN_GEWERTET = {}
 # beruht. Unbekannte Bereiche (z. B. alte Aufgaben) zählen 1.
 GEWICHTE = {"werkstatt": 1.5, "agent": 1.5, "code": 1.0, "extraktion": 1.0, "kontext": 1.0, "anweisungen": 1.0,
             "eigene": 1.0, "giraffe": 0.5}
-FEHLT_AKTUELL = set()  # (Modell, Bereich): nur ältere Versionen vorhanden, daher nicht gewertet
+FEHLT_AKTUELL = set()  # (Modell, Backend, Bereich): nur ältere Versionen vorhanden, daher nicht gewertet
 PERF_KINDS = {"parcours", "korrektheit"}
 
 # Parcours-Kennzahlen: (Schlüssel, Bezeichnung, Einheit, höher_ist_besser)
@@ -111,7 +111,7 @@ def filter_suite(items: list, satz: str = None) -> list:
     FEHLT_AKTUELL.clear()
     for _, _, r in items:
         if "suite" in r and (r["model"], r["backend"], r.get("aufgabe")) not in best:
-            FEHLT_AKTUELL.add((r["model"], r.get("aufgabe")))
+            FEHLT_AKTUELL.add((r["model"], r["backend"], r.get("aufgabe")))
     out = []
     for it in items:
         r = it[2]
@@ -336,6 +336,9 @@ def apply_filters(entries, backend=None, models=None, max_vram=None, min_stars=N
     return out
 
 
+DUENN_HINTEN = ("qualitaet", "gesamt", "effizienz")
+
+
 def wenig_daten(e) -> bool:
     return bool(ABDECKUNG[0]) and len(e["aufgaben"]) * 2 < ABDECKUNG[0]
 
@@ -347,8 +350,9 @@ def rank(entries, crit, per_model=False):
     def key(e):
         v = fn(e)
         tie = e["dauer"].get(crit) if crit in e["aufgaben"] else None
-        # Qualität und Gesamt: wer weniger als die Hälfte der Bereiche hat, steht hinter den gut abgedeckten
-        duenn = crit in ("qualitaet", "gesamt") and wenig_daten(e)
+        # Qualität, Gesamt und Effizienz (zählt erst ab Mindest-Sternen): wer weniger als die Hälfte der Bereiche
+        # hat, steht hinter den gut abgedeckten
+        duenn = crit in DUENN_HINTEN and wenig_daten(e)
         return (duenn, -v if higher else v, tie if tie is not None else 1e9, -(e["gesamt"] or 0))
     have.sort(key=key)
     if per_model:
@@ -399,6 +403,7 @@ EINSATZ = [
     ("kreativ", "Kreativ & Visuell", "Bilder als Code, Gestaltung", {"giraffe": 1}, "giraffe",
      "nur die Giraffe (SVG-Zeichnung, Sterne von Hand oder automatisch); kreatives Schreiben wird nicht geprüft"),
 ]
+_DUENN = "Qualität beruht auf weniger als der Hälfte der Bereiche, noch unsicher"
 ABSTAND = 0.5   # Sterne, um die eine schnellere Alternative schlechter sein darf
 MIN_EMPF = 3.0  # darunter wird nichts empfohlen
 
@@ -474,15 +479,19 @@ def empfehlungen(entries, per_model=False) -> list:
     rec = {"key": "chat", "titel": "Schneller Chat", "frage": "kurze Antworten ohne Wartezeit",
            "basis": f"Tempo-Index bei mindestens {MIN_EMPF + 0.5:g} Ø Sternen", "best": None, "alt": None, "hinweis": ""}
     ok = one_per_model(sorted([e for e in entries if e["tempo"] is not None and (e["qualitaet"] or 0) >= MIN_EMPF + 0.5],
-                              key=lambda e: -e["tempo"]))
+                              key=lambda e: (wenig_daten(e), -e["tempo"])))
     if ok:
         rec.update(best=ok[0], wert=f"Tempo {ok[0]['tempo']:.0f}, {ok[0]['qualitaet']:.1f} ★")
         better = [e for e in ok[1:] if e["model"] != ok[0]["model"] and e["qualitaet"] > ok[0]["qualitaet"] + 0.3]
         if better:
             b = better[0]
             rec.update(alt=b, alt_label="klüger", alt_grund=f"{b['qualitaet']:.1f} ★ bei Tempo {b['tempo']:.0f}")
+        notes = []
         if ok[0]["perf"].get("_tg_aus_aufgaben"):
-            rec["hinweis"] = "Tempo nur aus tok/s der Aufgaben, Parcours fehlt"
+            notes.append("Tempo nur aus tok/s der Aufgaben, Parcours fehlt")
+        if wenig_daten(ok[0]):
+            notes.append(_DUENN)
+        rec["hinweis"] = "; ".join(notes)
     else:
         rec["hinweis"] = "Kein Modell mit genug Qualität und Tempo-Messung."
     out.append(rec)
@@ -497,6 +506,8 @@ def empfehlungen(entries, per_model=False) -> list:
             rec.update(best=have[0], wert=f"{fmt.format(v)} ({have[0]['qualitaet'] or 0:.1f} ★)")
             if len(have) > 1:
                 rec.update(alt=have[1], alt_label="Zweiter", alt_grund=f"{fmt.format(criteria(entries)[crit][1](have[1]))}")
+            if wenig_daten(have[0]):
+                rec["hinweis"] = _DUENN
         else:
             rec["hinweis"] = "Noch zu wenig Daten (Energie wird nur mit GPU-Sensor gemessen)."
         out.append(rec)
@@ -598,8 +609,8 @@ def explain(args_ns) -> str:
             "95-%-Bereich der Sterne: Liegen zwei Einträge näher beieinander, ist der Unterschied nicht belastbar. "
             "konst. ist der Anteil der Aufgaben, die in allen Durchgängen gelöst wurden. Ø Sterne ist gewichtet "
             "(Werkstatt und Agent 1,5, Giraffe 0,5, übrige 1); fehlende Bereiche zählen nicht als 0, Abdeck. zeigt, "
-            "auf wie vielen Bereichen der Wert beruht; mit weniger als der Hälfte (!) steht ein Eintrag in Qualität und "
-            "Gesamt hinter den gut abgedeckten.")
+            "auf wie vielen Bereichen der Wert beruht; mit weniger als der Hälfte (!) steht ein Eintrag in Qualität, "
+            "Gesamt und Effizienz sowie bei den Empfehlungen hinter den gut abgedeckten.")
 
 
 def render_html(args_ns, entries) -> str:
@@ -654,8 +665,8 @@ def _versionen_html() -> str:
            + html.escape(", ".join(f"{b} v{v}" for b, v in sorted(VERSIONEN_GEWERTET.items()))) + ".")
     if FEHLT_AKTUELL:
         by = defaultdict(list)
-        for m, b in sorted(FEHLT_AKTUELL):
-            by[m].append(b)
+        for m, be, b in sorted(FEHLT_AKTUELL):
+            by[f"{m} | {be}"].append(b)
         out += (" Nicht gewertet, weil nur ältere Versionen vorliegen: "
                 + html.escape("; ".join(f"{m} ({', '.join(bs)})" for m, bs in by.items()))
                 + " – auf <a href='/lauf'>Lauf</a> die Lücken einreihen.")
