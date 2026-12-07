@@ -22,7 +22,7 @@ passen auf diesen Server für diese Arbeit?** Darum gilt:
 | `kontext` | 3 | Leiter 8k / 32k / 64k / 120k Tokens: neuester Stand, Korrekturketten, Fakten verknüpfen, rechnen | Anteil richtiger Fragen; die unbeantwortbare Frage kostet bei erfundener Zahl einen Punkt |
 | `agent` | 3 | mehrstufige Werkzeug-Szenarien (Nachbestellung, Kundenrecherche, Lieferantenausfall, Terminsuche) und Kundendienst nach Richtlinie (Kulanz, Storno) | Endzustand der Testumgebung; ein Regelverstoß gibt 0, sonst Anteil erreichter Ziele |
 | `anweisungen` | 1 | Alltagstexte mit 3–6 prüfbaren Formvorgaben (Wortzahl, Absätze, Tabelle, Pflicht- und Verbotswörter, Datumsformat …) | Anteil eingehaltener Vorgaben; ohne Pflichtinhalt 0 |
-| `werkstatt` | 1 | kleines Python-Projekt mit Fehlermeldung aus Nutzersicht; das Modell arbeitet mit `shell` und `datei_schreiben` | nur bestanden, wenn fail-to-pass **und** pass-to-pass grün sind; veränderte Tests geben 0; bis 30 Schritte |
+| `werkstatt` | 2 | Python-Projekt mit elf Modulen und einer Meldung aus Nutzersicht; das Modell arbeitet mit `shell` und `datei_schreiben`. Zwei leichte Fälle und vier schwere: Ursache in einem Helfer statt im gemeldeten Modul, derselbe Fehler an zwei Stellen, eine naheliegende Korrektur, die einen vorhandenen Test bricht, ein kleines Feature nach Vorgabe | nur bestanden, wenn fail-to-pass **und** pass-to-pass grün sind; veränderte Tests geben 0; bis 40 Schritte |
 | `eigene` | Prüfsumme | eigene Fälle aus `eigene/` | je nach Prüfart (enthält, exakt, Zahl, Regex, JSON, Python) |
 | `giraffe` | – | SVG/Three.js-Giraffe aus einem Prompt | Sterne von Hand, Gewicht 0,5 |
 
@@ -39,7 +39,7 @@ die Strafe fürs Erfinden folgt der Wissensbewertung von Artificial Analysis.
 | kontext | 8k, 32k | 8k, 32k, 64k, 120k |
 | agent | 3 Szenarien | 6 Szenarien |
 | anweisungen | 5 | 10 |
-| werkstatt | 2 | 5 |
+| werkstatt | 2 (1 leicht, 1 schwer) | 6 (2 leicht, 4 schwer) |
 
 `schnell` dient zum Ausprobieren. Für die Rangliste zählt je Modell, Backend und Bereich das größte vorhandene
 Profil. Belastbare Aussagen (Schwankung, Konstanz) gibt es nur mit `voll`.

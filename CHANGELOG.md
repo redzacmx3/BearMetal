@@ -5,6 +5,12 @@ bis dahin heißt alles noch `baenchie`.
 
 ## 07.12.2026
 
+- **Werkstatt v2:** Projekt mit elf Modulen, sechs Fälle (zwei leicht, vier schwer: Ursache in einem Helfer, Fehler
+  an zwei Stellen, Falle bei der naheliegenden Korrektur, kleines Feature), bis 40 Schritte. Erwartete Werte rechnet
+  der Generator mit dem richtigen Code aus. Der Selbsttest prüft zusätzlich, dass die sichtbaren Tests mit dem Fehler
+  grün und die versteckten rot sind und dass bekannte Teil-Korrekturen 0 Punkte ergeben.
+- Rangliste: Einträge mit wenig Abdeckung stehen auch bei Effizienz und in den Empfehlungen hinten; der Hinweis
+  „nicht gewertet“ nennt das Backend.
 - `abgleich.json` mit öffentlichen Werten (Artificial Analysis Intelligence Index v5, LiveBench 2.0).
 - Projektdoku: Architektur, Methodik, Betrieb, bisherige Erkenntnisse, dieses Änderungsprotokoll.
 

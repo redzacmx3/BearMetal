@@ -16,7 +16,7 @@ SATZ = "aktuell"
 SUITE_VERSION = "3"  # Bezeichnung des ganzen Satzes; für die Wertung zählt die Version je Bereich
 # Version je Bereich: steigt nur, wenn sich Aufgaben oder Bewertung dieses Bereichs ändern. Ergebnisse
 # unveränderter Bereiche bleiben dadurch gültig und müssen nicht neu gemessen werden.
-VERSIONEN = {"code": "2", "extraktion": "3", "kontext": "3", "agent": "3", "anweisungen": "1", "werkstatt": "1"}
+VERSIONEN = {"code": "2", "extraktion": "3", "kontext": "3", "agent": "3", "anweisungen": "1", "werkstatt": "2"}
 # v2: Extraktion streng (ein Dokument zählt nur ganz richtig), schwere Varianten, harte Code-Aufgaben,
 #     Kontext mit Korrekturketten und vier Fragen, neuer Bereich agent (Werkzeug-Aufrufe)
 # v3: Extraktion mit unordentlichen Dokumenten (Mailverlauf, Fußzeilen, Umbrüche) und einem Feld, das manchmal
@@ -24,6 +24,8 @@ VERSIONEN = {"code": "2", "extraktion": "3", "kontext": "3", "agent": "3", "anwe
 #     einen Punkt); neuer Bereich anweisungen (prüfbare Formvorgaben); Agent mit Richtlinie (kulanz, storno:
 #     Regelverstoß 0, sonst Anteil erreichter Ziele); neuer Bereich werkstatt (Fehler in einem Projekt beheben,
 #     fail-to-pass und pass-to-pass, veränderte Tests geben 0)
+# werkstatt 2 (07.12.2026): elf Module statt fünf, zwei leichte und vier schwere Fälle (Ursache in einem Helfer,
+#     Fehler an zwei Stellen, Falle bei der naheliegenden Korrektur, kleines Feature); v1 war zu leicht
 
 # Profile: wie viele Aufgaben je Bereich und wie oft jede läuft
 PROFILES = {
@@ -34,7 +36,7 @@ PROFILES = {
                                           "csv", "eindeutig", "dauer", "ausdruck", "topo", "arbeitstage", "lru"],
              "extraktion": 8, "kontext": [8, 32, 64, 120],
              "agent": ["nachbestellung", "kundenrecherche", "ausfall", "terminsuche", "kulanz", "storno"],
-             "anweisungen": 10, "werkstatt": 5},
+             "anweisungen": 10, "werkstatt": 6},
 }
 
 

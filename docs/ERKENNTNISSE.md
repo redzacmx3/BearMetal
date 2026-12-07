@@ -49,6 +49,28 @@ Erster Test der Werkstatt auf dem Server: Qwen4 - Fast löste beide Aufgaben im 
 (fail-to-pass und pass-to-pass grün, 6–7 Werkzeug-Aufrufe, 25 s). Sandbox, Werkzeuge und Bewertung funktionieren.
 Ob die Werkstatt starke Modelle trennt, zeigt erst ein Lauf im Profil `voll`.
 
+## v3-Lauf der Shortlist (Lauf 20261207-1034)
+
+Profil `voll`, nur Vulkan, Bereiche extraktion, kontext, agent, anweisungen, werkstatt (Werkstatt v1).
+
+| Modell | Ø Sterne | ± | konst. | tok/s | Ø min je Aufgabe | Ø Wh je Aufgabe |
+|---|---|---|---|---|---|---|
+| Inkling-2-Mini | 4,84 | 0,11 | 96 % | 47 | 21,2 | 81,6 |
+| Qwen4 | 4,79 | 0,16 | 86 % | 116 | 4,7 | 18,4 |
+| Inkling-2-Mini - Q8 | 4,79 | 0,14 | 84 % | 40 | 26,1 | 98,0 |
+| Inkling-2-Mini - Fast | 4,61 | 0,22 | 86 % | 47 | 8,1 | 30,8 |
+| Qwen4 - Fast | 3,82 | 0,42 | 50 % | 95 | 2,2 | 5,5 |
+
+- **Qwen4 und Inkling-2-Mini sind gleichauf** (Unterschied kleiner als die Schwankung). Qwen4 ist rund 2,5-mal so
+  schnell und braucht ein Viertel der Energie, deshalb ist Qwen4 auf Vulkan jetzt der Standard.
+- **Inkling-2-Mini** ist am beständigsten und löste alle Agent-Aufgaben; erste Wahl, wenn Agenten zuverlässig
+  laufen müssen.
+- **Inkling-2-Mini - Q8** bringt gegenüber Q4 nichts, braucht aber mehr VRAM und Zeit.
+- **Inkling-2-Mini - Fast** änderte in der Werkstatt zweimal vorhandene Tests (0 Punkte); bei langen Texten
+  weiter fehlerfrei.
+- **Qwen4 - Fast** taugt für Chat und einfachen Code, verrechnet sich aber bei Dokumenten und langem Kontext.
+- **Werkstatt v1 war zu leicht:** 4 von 5 Modellen hatten 5,0. Daraus entstand Werkstatt v2 mit schwereren Fällen.
+
 ## Abgleich mit öffentlichen Ranglisten
 
 Verglichen mit dem Artificial Analysis Intelligence Index v5 und LiveBench 2.0 (Release 2026-11-06),
@@ -74,9 +96,6 @@ Shortlist muss damit noch gemessen werden.
 
 ## Offen
 
-Der Aufgabensatz v3 ist fertig und auf dem Server im Einsatz. Offen ist nur die Messung damit:
-
-- Lauf im Profil `voll` mit den v3-Bereichen auf einem Backend für die Shortlist (Qwen4, Qwen4 - Fast, Inkling-2-Mini,
-  Inkling-2-Mini - Fast, Inkling-2-Mini - Q8; optional Qwen3.8-27B), Bereiche extraktion, kontext, agent,
-  anweisungen, werkstatt. Bis dahin beruhen die Empfehlungen zum Teil auf v2.
-- Danach Abgleich wiederholen.
+- Werkstatt v2 für die Shortlist im Profil `voll` auf Vulkan messen; die übrigen Bereiche bleiben gültig.
+- Für einen aussagekräftigen Abgleich mehr Modelle messen, die auch öffentlich bewertet sind (z. B. Qwen3.8-27B).
+- Parcours-Läufe fehlen noch; das Tempo beruht bisher nur auf tok/s der Aufgaben.

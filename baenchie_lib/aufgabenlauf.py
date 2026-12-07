@@ -359,6 +359,11 @@ def selbsttest(args):
                 bad += not ok
                 print(f"  {'ok ' if ok else 'FEHLER'} {t.id:28s} Seed {seed}  Referenz {good:.2f}  leer {wrong:.2f}"
                       + ("" if good == 1 else f"  {gd}"), flush=True)
+                # zusätzliche Prüfungen einer Aufgabe (Werkstatt: Fall fair gebaut, Teil-Korrekturen ergeben 0)
+                for name, ok2, d in (getattr(t, "pruefungen", None) or (lambda s: []))(env.sandbox):
+                    bad += not ok2
+                    print(f"  {'ok ' if ok2 else 'FEHLER'} {t.id:28s} Seed {seed}  {name}"
+                          + ("" if ok2 else f"  {d}"), flush=True)
     print("\nSelbsttest bestanden." if not bad else f"\n{bad} Prüfer fehlerhaft.")
     return bad == 0
 
