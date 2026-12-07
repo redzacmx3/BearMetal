@@ -136,7 +136,8 @@ Ansehen: `python3 baenchie.py serve`, dann `http://<server>:8090`. Ohne Anmeldun
 ## Geplant
 
 - Umbenennung in **BearMetal** und überarbeitete Weboberfläche.
-- v3-Lauf im Profil `voll` für die Shortlist, danach Abgleich wiederholen.
+- Messung (der Aufgabensatz v3 selbst ist fertig und läuft): Shortlist im Profil `voll` mit den v3-Bereichen
+  messen, damit die Empfehlungen nicht mehr teilweise auf v2 beruhen; danach Abgleich wiederholen.
 - Weitere Bereiche für `aufgaben`: Rechnen/Logik, Vision mit selbst
   erzeugten Bildern, kreatives Schreiben (schwer automatisch zu prüfen).
 - Grenzen: Schwierigkeits-Leiter, Agenten-Ausdauer (30–50 Schritte), Denk-Budget.

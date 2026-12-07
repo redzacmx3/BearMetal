@@ -69,11 +69,14 @@ ist es umgekehrt. Die Abstände bei uns sind aber winzig und viele Werte liegen 
 3 Modellen kippt ein einziger Platztausch das Vorzeichen. Mögliche Gründe für die Abweichung: deutsche
 Aufgaben, Token-Grenze 16k, Q4-Quantisierung, Backend.
 
-Folgerung: Die v2-Aufgaben trennen die Spitze nicht mehr. Deshalb gibt es v3 mit schwereren Bereichen.
+Folgerung: Die v2-Aufgaben trennen die Spitze nicht mehr. Dafür ist v3 mit schwereren Bereichen da; die
+Shortlist muss damit noch gemessen werden.
 
 ## Offen
 
-- v3-Lauf im Profil `voll` auf einem Backend für die Shortlist (Qwen4, Qwen4 - Fast, Inkling-2-Mini,
+Der Aufgabensatz v3 ist fertig und auf dem Server im Einsatz. Offen ist nur die Messung damit:
+
+- Lauf im Profil `voll` mit den v3-Bereichen auf einem Backend für die Shortlist (Qwen4, Qwen4 - Fast, Inkling-2-Mini,
   Inkling-2-Mini - Fast, Inkling-2-Mini - Q8; optional Qwen3.8-27B), Bereiche extraktion, kontext, agent,
   anweisungen, werkstatt. Bis dahin beruhen die Empfehlungen zum Teil auf v2.
 - Danach Abgleich wiederholen.
