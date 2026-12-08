@@ -1,0 +1,11 @@
+.git
+.github
+results
+data
+design
+docs
+eigene
+deploy
+**/__pycache__
+**/*.pyc
+*.md

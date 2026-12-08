@@ -1,0 +1,412 @@
+"""Läufe aus dem Browser starten: Statusprüfung und eine Warteschlange, die immer nur einen Job arbeiten lässt.
+
+Ein Job ist ein normaler Aufruf von bearmetal.py als eigener Prozess (eigene Prozessgruppe), seine Ausgabe
+landet in results/jobs/<id>-<befehl>.log. Jobs laufen unabhängig vom Browser weiter und überstehen auch einen
+Neustart von serve. Alle Eingaben werden gegen feste Listen geprüft, es wird nie eine Shell benutzt.
+"""
+import datetime
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+
+from . import aufgaben as A
+from .aufgaben.sandbox import IMAGE
+from .common import DEFAULT_MODELS, RESULTS, ROOT, lock_holder, owner_ids, read_mib
+
+JOBS = RESULTS / "jobs"
+BEFEHLE = ["aufgaben", "giraffe", "parcours", "korrektheit"]
+MODEL_RE = re.compile(r"^[\w .:+/()-]{1,80}$")
+SAETZE = ["aktuell", "v2"]
+MAX_TOKENS = [8192, 16384, 32768, 65536]
+CONFIG = {"container": "llamav2", "llama_port": 8080}
+
+_lock = threading.Lock()
+
+
+def _owner_fix(path):
+    """Unter sudo oder im Container gestartet: neue Dateien dem eigentlichen Benutzer geben."""
+    ids = owner_ids()
+    if ids:
+        try:
+            os.chown(path, *ids)
+        except OSError:
+            pass
+
+
+# ---------- Status ----------
+
+def _get(url, timeout=3):
+    with urllib.request.urlopen(url, timeout=timeout) as r:
+        return r.status, r.read()
+
+
+def _docker(*args):
+    try:
+        r = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=10)
+        # bei Fehlern schreibt docker oft eine Leerzeile nach stdout und die Meldung nach stderr
+        out = r.stdout.strip() if r.returncode == 0 else (r.stderr.strip() or r.stdout.strip())
+        return r.returncode, out
+    except FileNotFoundError:
+        return 127, "docker nicht gefunden"
+    except subprocess.TimeoutExpired:
+        return 124, "docker antwortet nicht"
+
+
+def status() -> dict:
+    base = f"http://127.0.0.1:{CONFIG['llama_port']}"
+    s = {"llama": {"url": base}, "docker": {}, "gpu": {}, "sandbox": {}, "models": []}
+    try:
+        code, _ = _get(base + "/health")
+        s["llama"].update(ok=code == 200, text="erreichbar" if code == 200 else f"HTTP {code}")
+    except Exception as e:
+        s["llama"].update(ok=False, text=f"nicht erreichbar ({type(e).__name__}: {str(e)[:120]})")
+    if s["llama"].get("ok"):
+        try:
+            _, body = _get(base + "/v1/models")
+            data = json.loads(body).get("data", [])
+            s["models"] = [m["id"] for m in data if "id" in m]
+            loaded = [m["id"] for m in data if isinstance(m.get("status"), dict)
+                      and m["status"].get("value") in ("loaded", "loading")]
+            s["llama"]["geladen"] = loaded
+        except Exception as e:
+            s["llama"]["models_fehler"] = str(e)[:120]
+
+    rc, out = _docker("inspect", "--format", "{{.State.Status}}|{{.Config.Image}}", CONFIG["container"])
+    if rc == 0 and "|" in out:
+        state, image = out.split("|", 1)
+        backend = next((b for b in ("vulkan", "rocm") if image.endswith(f"server-{b}")), "?")
+        s["docker"] = {"ok": state == "running", "text": f"Container {CONFIG['container']}: {state}",
+                       "image": image, "backend": backend}
+    elif "permission denied" in out.lower():
+        s["docker"] = {"ok": False, "text": "kein Zugriff auf Docker: serve mit sudo starten oder den Benutzer "
+                                            "in die Gruppe docker aufnehmen"}
+    else:
+        s["docker"] = {"ok": False, "text": out[:200] or f"docker inspect Fehler {rc}"}
+    rc, out = _docker("image", "inspect", "--format", "{{.Id}}", IMAGE)
+    if rc == 0:
+        s["sandbox"] = {"ok": True, "text": f"{IMAGE} vorhanden"}
+    elif "no such" in out.lower():
+        s["sandbox"] = {"ok": False, "text": f"{IMAGE} fehlt (wird beim ersten Aufgabenlauf geladen)"}
+    else:
+        s["sandbox"] = {"ok": False, "text": f"{IMAGE} nicht prüfbar: {out[:150]}"}
+
+    try:
+        from .common import find_amd_device
+        dev = find_amd_device()
+        used, total = read_mib(dev / "mem_info_vram_used"), read_mib(dev / "mem_info_vram_total")
+        s["gpu"] = {"ok": True, "text": f"VRAM {used / 1024:.1f} / {total / 1024:.1f} GB belegt"}
+    except (SystemExit, OSError) as e:
+        s["gpu"] = {"ok": False, "text": f"keine AMD-GPU lesbar ({e})"}
+    known = list(dict.fromkeys(s["models"] + DEFAULT_MODELS))
+    s["auswahl"] = {"models": known, "backends": ["vulkan", "rocm"], "profile": list(A.PROFILES),
+                    "bereiche": A.bereiche_alle(), "standard": A.BEREICHE, "befehle": BEFEHLE, "saetze": SAETZE, "max_tokens": MAX_TOKENS,
+                    "versionen": A.VERSIONEN}
+    return s
+
+
+def luecken(models=None) -> dict:
+    """Welche Bereiche fehlen je Modell und Backend in der aktuellen Version (A.VERSIONEN)?
+    Ergebnis: {"versionen": {...}, "modelle": [{"model", "fehlt": {backend: [bereiche]}, "profil": {...}}]}"""
+    alle = A.bereiche_alle()  # setzt auch die Version von eigene
+    have = {}  # (model, backend, bereich) -> bestes Profil in aktueller Version
+    getestet = set()  # Modelle mit irgendeinem Aufgabenlauf
+    rank = {"schnell": 1, "voll": 2}
+    for f in (RESULTS / "aufgaben").glob("*/results.json"):
+        try:
+            rows = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        for r in rows:
+            getestet.add(r.get("model"))
+            b = r.get("aufgabe")
+            if b in A.VERSIONEN and str(r.get("suite")) == A.VERSIONEN[b]:
+                k = (r["model"], r["backend"], b)
+                if rank.get(r.get("profil"), 0) >= rank.get(have.get(k), 0):
+                    have[k] = r.get("profil")
+    if models is None:
+        models = sorted(m for m in getestet if m)
+    out = []
+    for m in models:
+        fehlt = {be: [b for b in alle if (m, be, b) not in have] for be in ("vulkan", "rocm")}
+        nur_schnell = sorted({b for (mm, _, b), pr in have.items() if mm == m and pr == "schnell"})
+        out.append({"model": m, "fehlt": fehlt, "nur_schnell": nur_schnell})
+    return {"versionen": A.VERSIONEN, "bereiche": alle, "modelle": out}
+
+
+# ---------- Job ----------
+
+def _int(v, lo, hi, name):
+    try:
+        v = int(v)
+    except (TypeError, ValueError):
+        raise ValueError(f"{name} muss eine ganze Zahl sein")
+    if not lo <= v <= hi:
+        raise ValueError(f"{name} muss zwischen {lo} und {hi} liegen")
+    return v
+
+
+def build_argv(p: dict) -> list:
+    """Aus den Formularwerten die Argumente für bearmetal.py bauen (nur bekannte Werte)."""
+    befehl = p.get("befehl")
+    satz = p.get("satz") or "aktuell"
+    if satz not in SAETZE:
+        raise ValueError("Unbekannter Aufgabensatz")
+    if p.get("selbsttest"):
+        return ["aufgaben", "--selbsttest", "--satz", satz]
+    if befehl not in BEFEHLE:
+        raise ValueError("Unbekannter Befehl")
+    models = p.get("models") or []
+    if not models or not all(isinstance(m, str) and MODEL_RE.match(m) for m in models):
+        raise ValueError("Bitte mindestens ein gültiges Modell wählen")
+    backends = p.get("backends") or []
+    if not backends or any(b not in ("vulkan", "rocm") for b in backends):
+        raise ValueError("Bitte Vulkan und/oder ROCm wählen")
+    argv = [befehl, "--models", *models, "--backends", *backends]
+    if befehl == "aufgaben":
+        if p.get("profil") not in A.PROFILES:
+            raise ValueError("Unbekanntes Profil")
+        bereiche = p.get("bereiche") or A.BEREICHE
+        if any(b not in A.bereiche_alle() for b in bereiche):
+            raise ValueError("Unbekannter Bereich")
+        argv += ["--satz", satz, "--profil", p["profil"], "--bereiche", *bereiche,
+                 "--seed", str(_int(p.get("seed", 1), 0, 1_000_000, "Seed"))]
+        if p.get("max_tokens"):
+            if int(p["max_tokens"]) not in MAX_TOKENS:
+                raise ValueError("Unbekanntes Token-Limit")
+            argv += ["--max-tokens", str(int(p["max_tokens"]))]
+        if p.get("greedy"):
+            argv.append("--greedy")
+        if p.get("ohne_neustart"):
+            argv.append("--ohne-neustart")
+    elif befehl == "parcours":
+        argv += ["--runs", str(_int(p.get("runs", 3), 1, 10, "Wiederholungen"))]
+    argv += ["--container", CONFIG["container"], "--port", str(CONFIG["llama_port"])]
+    return argv
+
+
+
+# ---------- Warteschlange ----------
+# Zustand in results/jobs/queue.json, damit er einen Neustart von serve übersteht. Ein Arbeits-Thread startet
+# immer nur einen Job; ein Job wartet außerdem, solange ein anderer Benchmark die Sperre hält (z. B. von der
+# Konsole gestartet). Jeder Job läuft über einen kleinen Wächter-Prozess, der den Rückgabewert in eine Datei
+# schreibt; so ist das Ergebnis auch bekannt, wenn serve zwischendurch neu gestartet wurde.
+
+QUEUE = JOBS / "queue.json"
+WAECHTER = r"""
+import os, signal, subprocess, sys
+log, rcf, cmd = sys.argv[1], sys.argv[2], sys.argv[3:]
+kw = {}
+if os.name == "posix":
+    signal.signal(signal.SIGINT, signal.SIG_IGN)  # Wächter überlebt Stopp, damit er den Rückgabewert schreibt
+    kw["preexec_fn"] = lambda: signal.signal(signal.SIGINT, signal.SIG_DFL)
+with open(log, "a", encoding="utf-8") as fh:
+    rc = subprocess.call(cmd, stdout=fh, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, **kw)
+with open(rcf, "w") as f:
+    f.write(str(rc))
+"""
+FERTIG = {"fertig", "Fehler", "gestoppt", "abgebrochen"}
+_procs = {}  # id -> Popen (nur für Jobs, die dieser serve-Prozess gestartet hat)
+_state = None
+
+
+def _load():
+    global _state
+    if _state is None:
+        try:
+            _state = json.loads(QUEUE.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            _state = {"jobs": [], "angehalten": False}
+    return _state
+
+
+def _save():
+    JOBS.mkdir(parents=True, exist_ok=True)
+    _owner_fix(JOBS)
+    tmp = QUEUE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(_state, indent=1, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, QUEUE)
+    _owner_fix(QUEUE)
+
+
+def _alive(j) -> bool:
+    p = _procs.get(j["id"])
+    if p is not None:
+        return p.poll() is None
+    if os.name != "posix" or not j.get("pid"):
+        return False
+    try:
+        os.kill(j["pid"], 0)
+        return True
+    except OSError:
+        return False
+
+
+def _finish(j):
+    rcf = JOBS / f"{j['id']}.rc"
+    rc = None
+    try:
+        rc = int(rcf.read_text().strip())
+    except (OSError, ValueError):
+        pass
+    j["rc"], j["ende"] = rc, time.time()
+    j["status"] = ("gestoppt" if j.get("stopp") else "fertig" if rc == 0 else
+                   "Fehler" if rc is not None else "abgebrochen")
+    j["ergebnis"] = _ergebnis(j)
+    _procs.pop(j["id"], None)
+
+
+def _ergebnis(j):
+    try:
+        lines = (JOBS / j["log"]).read_text(encoding="utf-8", errors="replace").splitlines()[-30:]
+    except OSError:
+        return None
+    for ln in reversed(lines):
+        m = re.search(r"results[/\\](\w+)[/\\](\d{8}-[\d-]+)", ln)
+        if m:
+            return f"/{m.group(1)}/{m.group(2)}/" + ("" if m.group(1) == "giraffe" else "index.html")
+    return None
+
+
+def _launch(j):
+    log, rcf = JOBS / j["log"], JOBS / f"{j['id']}.rc"
+    with open(log, "w", encoding="utf-8") as fh:
+        fh.write(f"$ bearmetal.py {' '.join(j['argv'])}\n\n")
+    _owner_fix(log)
+    kw = {"start_new_session": True} if os.name == "posix" else {}
+    env = {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"}
+    cmd = [sys.executable, "-u", str(ROOT / "bearmetal.py"), *j["argv"]]
+    p = subprocess.Popen([sys.executable, "-c", WAECHTER, str(log), str(rcf), *cmd], cwd=str(ROOT),
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, **kw)
+    _procs[j["id"]] = p
+    j.update(status="läuft", pid=p.pid, start=time.time())
+
+
+def tick():
+    """Einmal aufräumen und ggf. den nächsten Job starten (vom Arbeits-Thread alle 2 s aufgerufen)."""
+    with _lock:
+        st, changed = _load(), False
+        for j in st["jobs"]:
+            if j["status"] == "läuft" and not _alive(j):
+                _finish(j)
+                changed = True
+        if not st["angehalten"] and not any(j["status"] == "läuft" for j in st["jobs"]):
+            nxt = next((j for j in st["jobs"] if j["status"] == "wartet"), None)
+            if nxt:
+                holder = lock_holder() if nxt["argv"][0] != "aufgaben" or "--selbsttest" not in nxt["argv"] else None
+                nxt["blockiert"] = f"anderer Benchmark läuft (PID {holder})" if holder else None
+                if not holder:
+                    _launch(nxt)
+                changed = True
+        if changed:
+            _save()
+
+
+def _worker():
+    while True:
+        try:
+            tick()
+        except Exception as e:  # der Thread darf nicht sterben
+            print("Warteschlange:", e, file=sys.stderr)
+        time.sleep(2)
+
+
+def start_worker():
+    threading.Thread(target=_worker, daemon=True, name="warteschlange").start()
+
+
+def enqueue(p: dict) -> dict:
+    argv = build_argv(p)
+    with _lock:
+        st = _load()
+        jid = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+        while any(j["id"] == jid for j in st["jobs"]):
+            jid += "x"
+        name = "selbsttest" if p.get("selbsttest") else argv[0]
+        j = {"id": jid, "argv": argv, "name": name, "status": "wartet", "erstellt": time.time(),
+             "log": f"{jid}-{name}.log"}
+        st["jobs"].append(j)
+        alte = [x for x in st["jobs"] if x["status"] in FERTIG]
+        if len(alte) > 50:  # nur die letzten 50 beendeten behalten
+            weg = {x["id"] for x in alte[:-50]}
+            st["jobs"] = [x for x in st["jobs"] if x["id"] not in weg]
+        _save()
+    tick()
+    return job_view(j["id"])
+
+
+def stop(jid: str, force=False) -> dict:
+    with _lock:
+        st = _load()
+        j = next((x for x in st["jobs"] if x["id"] == jid), None)
+        if j is None:
+            raise ValueError("Unbekannter Job")
+        if j["status"] == "wartet":
+            j.update(status="abgebrochen", ende=time.time())
+        elif j["status"] == "läuft":
+            j["stopp"] = True
+            if os.name == "posix":
+                # SIGINT zuerst: der Lauf räumt auf (Standard-Backend wiederherstellen, Bericht schreiben)
+                os.killpg(j["pid"], signal.SIGKILL if force else signal.SIGINT)
+            else:
+                p = _procs.get(jid)
+                if p:
+                    p.kill()
+        else:
+            raise ValueError("Job ist schon beendet")
+        _save()
+    return job_view(jid)
+
+
+def move(jid: str, richtung: int):
+    """Wartenden Job in der Reihenfolge nach vorn (-1) oder hinten (+1) schieben."""
+    with _lock:
+        jobs = _load()["jobs"]
+        wait = [i for i, j in enumerate(jobs) if j["status"] == "wartet"]
+        pos = next((k for k, i in enumerate(wait) if jobs[i]["id"] == jid), None)
+        if pos is None:
+            raise ValueError("Nur wartende Jobs lassen sich verschieben")
+        other = pos + richtung
+        if 0 <= other < len(wait):
+            a, b = wait[pos], wait[other]
+            jobs[a], jobs[b] = jobs[b], jobs[a]
+            _save()
+
+
+def pause(an: bool):
+    with _lock:
+        _load()["angehalten"] = bool(an)
+        _save()
+
+
+def _view(j, tail=0):
+    end = j.get("ende") or time.time()
+    v = {k: j.get(k) for k in ("id", "name", "status", "rc", "log", "ergebnis", "blockiert")}
+    v["befehl"] = " ".join(j["argv"])
+    v["dauer_s"] = round(end - j["start"]) if j.get("start") else None
+    v["erstellt"] = datetime.datetime.fromtimestamp(j["erstellt"]).strftime("%d.%m. %H:%M")
+    if tail:
+        try:
+            v["zeilen"] = (JOBS / j["log"]).read_text(encoding="utf-8", errors="replace").splitlines()[-tail:]
+        except OSError:
+            v["zeilen"] = []
+    return v
+
+
+def job_view(jid=None, tail=200) -> dict:
+    with _lock:
+        jobs = _load()["jobs"]
+        j = (next((x for x in jobs if x["id"] == jid), None) if jid else
+             next((x for x in jobs if x["status"] == "läuft"), None) or (jobs[-1] if jobs else None))
+        return _view(j, tail) if j else {"status": "keiner"}
+
+
+def queue_view() -> dict:
+    with _lock:
+        st = _load()
+        return {"angehalten": st["angehalten"], "jobs": [_view(j) for j in reversed(st["jobs"][-40:])]}

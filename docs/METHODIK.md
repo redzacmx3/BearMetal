@@ -1,6 +1,6 @@
 # Methodik
 
-Was baenchie misst, wie es bewertet und wo die Grenzen liegen.
+Was BearMetal misst, wie es bewertet und wo die Grenzen liegen.
 
 ## Ziel
 

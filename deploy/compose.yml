@@ -1,0 +1,28 @@
+# BearMetal auf dem AI-Server. Werte stehen in .env daneben (Vorlage: env.beispiel).
+#
+#   docker compose pull && docker compose up -d     # neueste Version holen und starten
+#
+# Warum alles „unter demselben Pfad“ eingebunden wird: BearMetal ruft über den Docker-Socket des Hosts
+# `docker run -v <pfad>` (Sandbox, llama-perplexity) und `docker compose` (llama-Container) auf. Diese Pfade
+# wertet der Docker-Dienst auf dem Host aus, deshalb müssen sie innen und außen gleich heißen.
+services:
+  bearmetal:
+    image: ghcr.io/redzacmx3/bearmetal:${BEARMETAL_TAG:-latest}
+    container_name: bearmetal
+    restart: unless-stopped
+    # Host-Netz: der llama-server ist so unter 127.0.0.1:8080 erreichbar, die Oberfläche unter :8090
+    network_mode: host
+    command: ["serve", "--port", "${BEARMETAL_PORT:-8090}", "--container", "${LLAMA_CONTAINER:-llamav2}"]
+    environment:
+      BEARMETAL_DATA: ${BEARMETAL_DATA}
+      # neue Dateien gehören diesem Benutzer statt root (id -u / id -g)
+      BEARMETAL_UID: ${BEARMETAL_UID:-1000}
+      BEARMETAL_GID: ${BEARMETAL_GID:-1000}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Ergebnisse, eigene Fälle, Downloads, Arbeitsordner der Sandbox
+      - ${BEARMETAL_DATA}:${BEARMETAL_DATA}
+      # Modelle mit models.ini und HF-Cache (Token-Grenze, Korrektheit)
+      - ${MODELS_DIR}:${MODELS_DIR}:ro
+      # Ordner der compose.yml des llama-Containers (Backend-Wechsel)
+      - ${LLAMA_COMPOSE_DIR}:${LLAMA_COMPOSE_DIR}:ro

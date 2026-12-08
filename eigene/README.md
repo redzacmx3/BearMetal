@@ -1,16 +1,19 @@
 # Eigene Fälle
 
-Hier kommen Aufgaben aus deinem Alltag hinein, die baenchie automatisch prüft. Der Bereich heißt `eigene`
+Hier kommen Aufgaben aus deinem Alltag hinein, die BearMetal automatisch prüft. Der Bereich heißt `eigene`
 und ist **optional**: Er läuft nur, wenn du ihn auswählst (`--bereiche ... eigene` oder Haken auf `/lauf`),
 und ist unsichtbar, solange hier keine Fälle liegen.
+
+Der Ordner liegt im Datenordner: im Docker-Betrieb unter `$BEARMETAL_DATA/eigene/` auf dem Host (z. B.
+`~/bearmetal-data/eigene/`), ohne Docker im Projektordner.
 
 - Je Fall eine Datei `name.json`.
 - Dateien, die mit `_` beginnen, sind Beispiele und werden **ignoriert**. Zum Ausprobieren eine Kopie ohne `_`
   anlegen, z. B. `cp _beispiel_zahl.json lager.json`.
-- Danach prüfen: `python3 baenchie.py aufgaben --selbsttest`. Die Referenz muss volle Punkte bekommen,
+- Danach prüfen: `python3 bearmetal.py aufgaben --selbsttest`. Die Referenz muss volle Punkte bekommen,
   die Antwort „Ich weiß es nicht.“ muss 0 bekommen.
-- Anzeigen: `python3 baenchie.py aufgaben --zeige eigene/<id>`.
-- Laufen lassen: `python3 baenchie.py aufgaben --models ... --bereiche eigene`.
+- Anzeigen: `python3 bearmetal.py aufgaben --zeige eigene/<id>`.
+- Laufen lassen: `python3 bearmetal.py aufgaben --models ... --bereiche eigene`.
 
 **Version:** Die Version des Bereichs ist eine Prüfsumme über alle Fälle. Wer einen Fall ändert, hinzufügt oder
 löscht, bekommt eine neue Version; ältere Ergebnisse bleiben gespeichert, zählen in der Rangliste aber nicht mehr.

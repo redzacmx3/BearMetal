@@ -1,7 +1,18 @@
 # Änderungen
 
-Das Projekt wird in **BearMetal** umbenannt. Die Umbenennung im Code folgt zusammen mit den UI-Änderungen;
-bis dahin heißt alles noch `baenchie`.
+## 0.2.0 · 08.12.2026: BearMetal
+
+- **Neuer Name:** aus `baenchie` wird **BearMetal** (`bearmetal.py`, Paket `bearmetal_lib`). Maskottchen ist
+  Bainchy, der Bär.
+- **Neue Optik** „Mystic Dark-Tech“: dunkel als Standard (hell umschaltbar), Cyan für Messwerte, Bernstein für
+  Empfehlungen, Zahlen in Monospace, Backends als Etikett, Lauf-Status in der Kopfzeile. Ältere Berichte
+  bekommen die neue Optik beim Ansehen.
+- **Neue Startseite:** Bainchy sagt, welches Modell er für fast alles empfiehlt und wo ein anderes vorne liegt;
+  Auswahl nach Einsatzgebiet mit Empfehlungskarte und Messwert-Kacheln, Warnungen („lohnt sich nicht“, fehlende
+  aktuelle Messungen), laufender Benchmark, Kurz-Bestenliste. Die bisherige Übersicht heißt jetzt **Berichte**.
+- **Docker-Image** `ghcr.io/redzacmx3/bearmetal`, gebaut nur von Hand über GitHub Actions; Vorlage
+  `deploy/compose.yml`. Daten liegen im Ordner aus `BEARMETAL_DATA` (Ergebnisse, eigene Fälle, Downloads);
+  neue Dateien gehören `BEARMETAL_UID`/`BEARMETAL_GID` statt root.
 
 ## 07.12.2026
 

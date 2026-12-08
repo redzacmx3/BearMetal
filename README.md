@@ -1,6 +1,6 @@
-<p align="center"><img src="docs/baenchie.svg" width="120" alt="baenchie"></p>
+<p align="center"><img src="docs/bearmetal.png" width="120" alt="BearMetal"></p>
 
-# baenchie
+# BearMetal
 
 Benchmarks für **llama.cpp im Router-Modus** (Docker, `--models-preset`) auf AMD-GPUs.
 Vergleicht Modelle und die Backends **Vulkan** und **ROCm** auf derselben Hardware.
@@ -8,14 +8,24 @@ Vergleicht Modelle und die Backends **Vulkan** und **ROCm** auf derselben Hardwa
 Entwickelt auf: Ubuntu 24.04, AMD Radeon AI PRO R9700 (gfx1201, 32 GB), Kernel 7.0 mit Inbox-amdgpu,
 Images `ghcr.io/ggml-org/llama.cpp:server-vulkan` / `server-rocm`.
 
-> **Neuer Name:** Das Projekt wird in **BearMetal** umbenannt. Im Code heißt es vorerst noch `baenchie`.
-> Die Umbenennung folgt zusammen mit den UI-Änderungen.
+Der Name spielt mit „bare metal“: gemessen wird direkt auf der eigenen Hardware, ohne Cloud. Das Maskottchen
+**Bainchy** (der Bär) sagt auf der Startseite in Alltagssprache, welches Modell wofür passt; darunter stehen die
+Messwerte. Bis Version 0.1 hieß das Projekt `baenchie`.
+
+**Schnellstart mit Docker** (Einzelheiten in [docs/BETRIEB.md](docs/BETRIEB.md)):
+
+```bash
+mkdir -p ~/bearmetal && cd ~/bearmetal
+curl -fsSLO https://raw.githubusercontent.com/redzacmx3/BearMetal/main/deploy/compose.yml
+curl -fsSL https://raw.githubusercontent.com/redzacmx3/BearMetal/main/deploy/env.beispiel -o .env
+nano .env && sudo docker compose up -d      # danach http://<server>:8090
+```
 
 ## Dokumentation
 
 | Dokument | Inhalt |
 |---|---|
-| [docs/BETRIEB.md](docs/BETRIEB.md) | Installation, Compose- und models.ini-Anforderungen, typischer Ablauf, Fehlersuche |
+| [docs/BETRIEB.md](docs/BETRIEB.md) | Docker-Image und direkte Installation, Compose- und models.ini-Anforderungen, Umzug, Fehlersuche |
 | [docs/METHODIK.md](docs/METHODIK.md) | was gemessen wird, Bewertung, Statistik, faire Vergleiche, Grenzen |
 | [docs/ARCHITEKTUR.md](docs/ARCHITEKTUR.md) | Aufbau des Codes, Ablauf einer Messung, neuen Aufgabenbereich anlegen |
 | [docs/ERKENNTNISSE.md](docs/ERKENNTNISSE.md) | Ergebnisse der bisherigen Läufe und des Abgleichs |
@@ -33,28 +43,29 @@ Images `ghcr.io/ggml-org/llama.cpp:server-vulkan` / `server-rocm`.
 | `rate` | Giraffen mit Sternen 0–5 bewerten (0 = Abbruch oder Token-Limit ohne Ergebnis, wird automatisch vergeben). |
 | `rangliste` | Bestenlisten über alle Läufe. Ohne Option: Sieger je Wertung. `--nach gesamt/qualitaet/tempo/effizienz/vram/korrektheit/giraffe/chat/pp/agent/gen/vision`. Filter: `--backend`, `--modell`, `--max-vram`, `--pro-modell`, `--top`; `--gewichte` und `--min-sterne` steuern die Gesamtwertung. `--empfehlung` zeigt das beste Modell je Einsatzgebiet (Programmieren, Agenten, Büro, lange Texte, Kreativ/Visuell, schneller Chat, sparsam, Allrounder) samt schnellerer Alternative. Auch im Browser unter `/rangliste`. |
 | `stats` | Statistik über alle Läufe: Ø Sterne je Modell und Backend, Ø Dauer, Ø Energie, tok/s, Paarvergleich Vulkan gegen ROCm mit Vorzeichentest, jüngste Korrektheits- und Parcours-Ergebnisse. `--html` schreibt `results/stats.html`. |
-| `serve` | Kleiner Webserver (Port 8090) auf `results/`: Übersicht, Giraffen mit klickbaren Sternen, Statistik unter `/stats`, Rangliste mit Empfehlungen, und unter `/lauf` Läufe starten: Status von llama-server (`/health`, geladene Modelle), Container und Backend, GPU-VRAM und Sandbox, Formular für alle Tests inklusive Selbsttest, Live-Log, Stoppen. Jobs kommen in eine Warteschlange (verschieben, entfernen, anhalten); es arbeitet immer nur einer. Jobs laufen ohne Browser weiter und überstehen einen Neustart von `serve`; Zustand und Logs in `results/jobs/`. Alle Benchmarks, auch von der Konsole, teilen sich eine Sperre (`results/.lauf.lock`), damit nie zwei gleichzeitig die GPU benutzen. Zum Starten braucht `serve` Docker-Rechte (`sudo` oder Gruppe `docker`). |
+| `serve` | Kleiner Webserver (Port 8090) auf `results/`: Startseite mit Bainchys Empfehlung je Einsatzgebiet und den Messwerten dazu, Berichte aller Läufe, Giraffen mit klickbaren Sternen, Statistik unter `/stats`, Rangliste mit Empfehlungen, und unter `/lauf` Läufe starten: Status von llama-server (`/health`, geladene Modelle), Container und Backend, GPU-VRAM und Sandbox, Formular für alle Tests inklusive Selbsttest, Live-Log, Stoppen. Jobs kommen in eine Warteschlange (verschieben, entfernen, anhalten); es arbeitet immer nur einer. Jobs laufen ohne Browser weiter und überstehen einen Neustart von `serve`; Zustand und Logs in `results/jobs/`. Alle Benchmarks, auch von der Konsole, teilen sich eine Sperre (`results/.lauf.lock`), damit nie zwei gleichzeitig die GPU benutzen. Zum Starten braucht `serve` Docker-Rechte (`sudo` oder Gruppe `docker`). |
 
 ```bash
-sudo python3 baenchie.py giraffe  --models "Qwen4" "Inkling-2-Mini" --backends vulkan rocm
-sudo python3 baenchie.py parcours --models "Qwen4" "Inkling-2-Mini"
-sudo python3 baenchie.py aufgaben --selbsttest
-sudo python3 baenchie.py aufgaben --models "Qwen4" "Inkling-2-Mini" --profil schnell
-sudo python3 baenchie.py korrektheit --models "Qwen4" "Inkling-2-Mini"
-python3 baenchie.py rate "Qwen4|vulkan=5" "Qwen4|rocm=1"
-python3 baenchie.py rangliste --nach gesamt --pro-modell
-python3 baenchie.py stats
-python3 baenchie.py serve
-python3 baenchie.py parcours --help
+sudo python3 bearmetal.py giraffe  --models "Qwen4" "Inkling-2-Mini" --backends vulkan rocm
+sudo python3 bearmetal.py parcours --models "Qwen4" "Inkling-2-Mini"
+sudo python3 bearmetal.py aufgaben --selbsttest
+sudo python3 bearmetal.py aufgaben --models "Qwen4" "Inkling-2-Mini" --profil schnell
+sudo python3 bearmetal.py korrektheit --models "Qwen4" "Inkling-2-Mini"
+python3 bearmetal.py rate "Qwen4|vulkan=5" "Qwen4|rocm=1"
+python3 bearmetal.py rangliste --nach gesamt --pro-modell
+python3 bearmetal.py stats
+python3 bearmetal.py serve
+python3 bearmetal.py parcours --help
 ```
 
-`sudo` wird für die Benchmarks (Docker) gebraucht, die Ergebnisdateien bekommt am Ende der aufrufende
-Benutzer. `rate`, `stats` und `serve` laufen ohne `sudo`; nur wer über `/lauf` Benchmarks starten will,
-startet `sudo python3 baenchie.py serve` (Dateien gehören trotzdem dem eigenen Benutzer).
+Im Docker-Betrieb stehen die Befehle mit `sudo docker exec bearmetal python3 /app/bearmetal.py …` zur
+Verfügung. Direkt mit Python gilt: `sudo` wird für die Benchmarks (Docker) gebraucht, die Ergebnisdateien
+bekommt am Ende der aufrufende Benutzer. `rate`, `stats` und `serve` laufen ohne `sudo`; nur wer über `/lauf` Benchmarks starten will,
+startet `sudo python3 bearmetal.py serve` (Dateien gehören trotzdem dem eigenen Benutzer).
 
 ## Abgleich mit öffentlichen Ranglisten
 
-`python3 baenchie.py abgleich` vergleicht die eigene Reihenfolge mit öffentlichen Benchmarks (LiveBench,
+`python3 bearmetal.py abgleich` vergleicht die eigene Reihenfolge mit öffentlichen Benchmarks (LiveBench,
 Artificial Analysis, BenchLM …): Spearman-Rangkorrelation je Quelle und Kategorie, dazu die Modelle mit der
 größten Rangabweichung. Die öffentlichen Werte kommen in `abgleich.json` (Vorlage `abgleich.beispiel.json`,
 Modellnamen wie in der models.ini); `zuordnung` legt fest, welche eigenen Bereiche zu einer Kategorie gehören.
@@ -75,7 +86,7 @@ Backend oder unsere Aufgaben einen Unterschied machen. Der Abgleich steht auch u
   nicht. Unter der Rangliste steht, welche Modelle in einem Bereich nur ältere Versionen haben; `/lauf` zeigt
   diese Lücken und reiht sie mit einem Knopf ein. Für faire Vergleiche alle Modelle mit demselben Profil und
   Seed laufen lassen.
-- **Aufgabensatz v2**: eingefroren (Stand 06.12.2026, `baenchie_lib/aufgaben_v2`). `aufgaben --satz v2` misst
+- **Aufgabensatz v2**: eingefroren (Stand 06.12.2026, `bearmetal_lib/aufgaben_v2`). `aufgaben --satz v2` misst
   genau wie damals (Token-Grenze 16384), `rangliste --satz v2` bzw. das Feld „Aufgabensatz“ wertet nur v2.
   So bleiben neue Modelle mit alten Läufen vergleichbar, ohne alles neu zu messen.
 - **Schwankung**: `±` ist die halbe Breite des 95-%-Bereichs der Sterne, gerechnet über die Aufgaben.
@@ -99,9 +110,9 @@ Backend oder unsere Aufgaben einen Unterschied machen. Der Abgleich steht auch u
 
 ## Voraussetzungen
 
-- Python 3.10+ (nur Standardbibliothek)
+- Docker-Image `ghcr.io/redzacmx3/bearmetal` oder Python 3.10+ (nur Standardbibliothek)
 - Laufender llama.cpp-Container im Router-Modus, gestartet mit `docker compose`
-  (auch über Dokploy/Portainer). Projekt und Compose-Datei liest baenchie aus den Container-Labels
+  (auch über Dokploy/Portainer). Projekt und Compose-Datei liest BearMetal aus den Container-Labels
   (`--container`, Standard `llamav2`).
 - Die Compose-Datei muss das Backend über eine Variable wählen:
   ```yaml
@@ -119,7 +130,7 @@ Backend oder unsere Aufgaben einen Unterschied machen. Der Abgleich steht auch u
 
 ## Ergebnisse
 
-Unter `results/<befehl>/<Datum-Uhrzeit>/`:
+Unter `results/<befehl>/<Datum-Uhrzeit>/` im Datenordner (`BEARMETAL_DATA`, ohne Docker der Projektordner):
 
 - `giraffe`: `index.html` (Tabelle), `vs_<Modell>.html` (ROCm und Vulkan nebeneinander),
   `<backend>/<Modell>.html` (die Giraffe), `results.csv/json`
@@ -131,11 +142,10 @@ Unter `results/<befehl>/<Datum-Uhrzeit>/`:
 - `korrektheit`: `index.html`, `summary.json`, `logs/` (Ausgabe von llama-perplexity).
   wikitext-2 wird einmalig nach `data/` geladen.
 
-Ansehen: `python3 baenchie.py serve`, dann `http://<server>:8090`. Ohne Anmeldung, also nur im Heimnetz.
+Ansehen: `python3 bearmetal.py serve`, dann `http://<server>:8090`. Ohne Anmeldung, also nur im Heimnetz.
 
 ## Geplant
 
-- Umbenennung in **BearMetal** und überarbeitete Weboberfläche.
 - Messung (der Aufgabensatz v3 selbst ist fertig und läuft): Shortlist im Profil `voll` mit den v3-Bereichen
   messen, damit die Empfehlungen nicht mehr teilweise auf v2 beruhen; danach Abgleich wiederholen.
 - Weitere Bereiche für `aufgaben`: Rechnen/Logik, Vision mit selbst

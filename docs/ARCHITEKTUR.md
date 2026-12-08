@@ -1,13 +1,10 @@
 # Architektur
 
-> Das Projekt heißt im Code noch **baenchie**. Die Umbenennung in **BearMetal** folgt zusammen mit den
-> UI-Änderungen; bis dahin gelten alle Befehle und Pfade mit `baenchie`.
-
 ## Grundidee
 
-baenchie misst llama.cpp **so, wie es im Alltag läuft**: ein llama-server im Router-Modus in Docker, die
+BearMetal misst llama.cpp **so, wie es im Alltag läuft**: ein llama-server im Router-Modus in Docker, die
 Modelle als Presets in einer `models.ini`, angesprochen über die OpenAI-kompatible API. Gemessen wird nicht
-ein nachgebauter Testaufbau, sondern der echte Container mit den echten Einstellungen. baenchie startet ihn
+ein nachgebauter Testaufbau, sondern der echte Container mit den echten Einstellungen. BearMetal startet ihn
 dafür je Backend (Vulkan oder ROCm) neu, lädt das Modell, misst und stellt am Ende den Ausgangszustand wieder her.
 
 Alles ist reines Python (3.10+, nur Standardbibliothek). Es gibt keine Abhängigkeiten außer Docker.
@@ -15,10 +12,12 @@ Alles ist reines Python (3.10+, nur Standardbibliothek). Es gibt keine Abhängig
 ## Aufbau
 
 ```
-baenchie.py                 Einstieg: verteilt die Befehle an die Module
-baenchie_lib/
-  common.py                 GPU-Sensoren (sysfs), Docker-Compose-Steuerung, Health-Check, Benchmark-Sperre
-  ui.py                     gemeinsame Optik aller HTML-Seiten (Icon, Tabs, Hell/Dunkel)
+bearmetal.py                 Einstieg: verteilt die Befehle an die Module
+bearmetal_lib/
+  common.py                 Datenordner (BEARMETAL_DATA), GPU-Sensoren (sysfs), Docker-Compose-Steuerung,
+                            Health-Check, Benchmark-Sperre
+  ui.py                     gemeinsame Optik aller HTML-Seiten (Farben, Logo, Tabs, Lauf-Status, Dunkel/Hell)
+  assets/                   Logo und Bilder von Bainchy (von serve unter /assets/ ausgeliefert)
 
   giraffe.py                Befehl giraffe: ein kreativer Prompt, Ergebnis als Galerie, Sterne von Hand
   parcours.py               Befehl parcours: Tempo-Messung (Chat, Prompt-Tempo, Agenten-Schleife, Generierung, Vision)
@@ -34,19 +33,26 @@ baenchie_lib/
   abgleich.py               Befehl abgleich: Spearman gegen öffentliche Ranglisten (abgleich.json)
 
   serve.py                  Befehl serve: Webserver auf results/ (Port 8090)
+  start.py                  Startseite: Bainchys Empfehlung je Einsatzgebiet, Messwerte, Warnungen
   lauf_page.py              Seite /lauf: Formular, Status, Warteschlange, Lücken
   jobs.py                   Warteschlange: ein Job zur Zeit, übersteht Neustarts, Logs in results/jobs/
-eigene/                     optionale eigene Testfälle (JSON), siehe eigene/README.md
 abgleich.json               öffentliche Vergleichswerte (Vorlage: abgleich.beispiel.json)
+Dockerfile                  Image: Python plus Docker-CLI mit Compose-Plugin
+deploy/                     compose.yml und env.beispiel für den Server
+.github/workflows/image.yml Image bauen und nach ghcr.io schieben, nur von Hand gestartet
+
+im Datenordner (BEARMETAL_DATA, ohne Docker der Projektordner):
+eigene/                     optionale eigene Testfälle (JSON), siehe eigene/README.md
 results/                    alle Messergebnisse (nicht im Repo)
 data/                       heruntergeladene Daten, z. B. wikitext-2 (nicht im Repo)
+tmp/                        Arbeitsordner von Sandbox und Werkstatt (nur im Container)
 ```
 
 ## Ablauf einer Messung
 
 1. **Sperre holen** (`common.bench_lock`, Datei `results/.lauf.lock`). Konsole und Weboberfläche teilen sie,
    damit nie zwei Benchmarks gleichzeitig die GPU benutzen.
-2. **Compose-Projekt finden.** Projektordner und Compose-Datei liest baenchie aus den Labels des laufenden
+2. **Compose-Projekt finden.** Projektordner und Compose-Datei liest BearMetal aus den Labels des laufenden
    Containers (`--container`, Standard `llamav2`).
 3. **Backend starten.** `docker compose up` mit `LLAMA_BACKEND=server-vulkan` bzw. `server-rocm`, danach auf
    `/health` warten. Ein frischer Start sorgt für leeres VRAM.
@@ -82,13 +88,13 @@ Docker gibt es `--sandbox lokal` (nur auf dem eigenen Rechner verwenden).
 
 ### Einen neuen Bereich anlegen
 
-1. Modul `baenchie_lib/aufgaben/<bereich>.py` mit `generate(profil, seed)` schreiben. Jede Aufgabe braucht
+1. Modul `bearmetal_lib/aufgaben/<bereich>.py` mit `generate(profil, seed)` schreiben. Jede Aufgabe braucht
    eine `reference`, die ihren eigenen `check` besteht.
 2. In `aufgaben/__init__.py`: Bereich in `BEREICHE`, `VERSIONEN` (Start mit `"1"`), `generate()` und beiden
    `PROFILES` eintragen.
 3. In `rangliste.py`: Gewicht in `GEWICHTE`, bei Bedarf in die Empfehlungen (`EINSATZ`) aufnehmen.
 4. In `abgleich.py`: bei Bedarf in `STANDARD_ZUORDNUNG`.
-5. `python3 baenchie.py aufgaben --selbsttest` muss grün sein.
+5. `python3 bearmetal.py aufgaben --selbsttest` muss grün sein.
 
 ### Versionen
 
@@ -112,8 +118,12 @@ Ergebnisordner sind die Wahrheit, alles andere wird bei Bedarf neu berechnet.
 
 ## Weboberfläche
 
-`serve.py` ist ein `http.server` ohne Anmeldung, gedacht nur fürs Heimnetz. Seiten: Übersicht, Giraffen mit
-Sternen, `/rangliste`, `/stats`, `/lauf` sowie die Ergebnisordner selbst. `/api/luecken` liefert, welche
+`serve.py` ist ein `http.server` ohne Anmeldung, gedacht nur fürs Heimnetz. Seiten: Startseite mit
+Bainchys Empfehlung (`start.py`), `/berichte` (alle Läufe), Giraffen mit Sternen, `/rangliste`, `/stats`, `/lauf`
+sowie die Ergebnisordner selbst. Die Startseite rechnet mit denselben Funktionen wie die Rangliste
+(`rangliste.empfehlungen`) und fügt nur die Sätze von Bainchy und die Warnungen hinzu („lohnt sich nicht“: ein
+anderes Modell ist mindestens so gut und braucht höchstens 40 % des Stroms; empfohlene Modelle sind
+ausgenommen). Ältere Berichte bekommen beim Ausliefern die aktuelle Optik (`ui.inject`). `/api/luecken` liefert, welche
 Bereiche je Modell in der aktuellen Version fehlen.
 
 Läufe aus dem Browser gehen in eine Warteschlange (`jobs.py`). Ein Wächter-Prozess startet immer nur einen
