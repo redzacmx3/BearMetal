@@ -16,7 +16,7 @@ SAGT = {
     "agenten": "Plant mehrere Schritte, ruft Werkzeuge in der richtigen Reihenfolge auf und hält sich an Regeln.",
     "buero": "Liest Rechnungen und E-Mails fehlerfrei aus und hält Formvorgaben ein.",
     "lange_texte": "Findet und verknüpft Fakten auch in sehr langen Dokumenten.",
-    "kreativ": "Zeichnet am besten mit Code (SVG). Kreatives Schreiben messe ich noch nicht.",
+    "kreativ": "Baut die überzeugendste Szene als Code: meinen Lachsfang am Wasserfall. Kreatives Schreiben messe ich noch nicht.",
     "chat": "Antwortet fast ohne Wartezeit und bleibt dabei ordentlich.",
     "sparsam": "Braucht am wenigsten Strom je Aufgabe.",
 }

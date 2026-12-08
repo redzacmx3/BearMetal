@@ -13,6 +13,10 @@
 - **Docker-Image** `ghcr.io/redzacmx3/bearmetal`, gebaut nur von Hand über GitHub Actions; Vorlage
   `deploy/compose.yml`. Daten liegen im Ordner aus `BEARMETAL_DATA` (Ergebnisse, eigene Fälle, Downloads);
   neue Dateien gehören `BEARMETAL_UID`/`BEARMETAL_GID` statt root.
+- **Lachsfang statt Giraffe:** neuer Szenen-Test `lachsfang` (ein Bär fängt am Wasserfall springende Lachse,
+  Three.js), eigene Sternskala, zählt wie bisher die Giraffe 0,5 und bestimmt „Kreativ & Visuell“. Die
+  Giraffen-Läufe bleiben als Archiv unter `/giraffe/` ansehbar und bewertbar, zählen aber nicht mehr in
+  Rangliste und Empfehlungen. `rate --test giraffe` bewertet das Archiv.
 
 ## 07.12.2026
 

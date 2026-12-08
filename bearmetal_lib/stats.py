@@ -1,6 +1,7 @@
 """BearMetal stats: Statistik über alle bisherigen Läufe.
 
-  * Giraffen: Ø Sterne je Modell (aus allen Läufen, beide Backends), Ø Dauer, Ø Energie, Tempo
+  * Szenen (Lachsfang, im Archiv die Giraffen): Ø Sterne je Modell (alle Läufe, beide Backends), Ø Dauer,
+    Ø Energie, Tempo
   * Backend-Vergleich: Ø Sterne und Tempo je Backend, Paarvergleich Vulkan gegen ROCm mit Vorzeichentest
   * Aufgaben Vulkan gegen ROCm: gepaarte Differenz je Modell mit 95-%-Bereich (gleicher Lauf, gleiche Aufgabe)
   * Korrektheit: jüngster Perplexity-Vergleich, auffällige Abweichungen
@@ -20,7 +21,7 @@ import statistics
 from collections import defaultdict
 
 from . import ratings as rt
-from . import streuung, ui
+from . import streuung, szene, ui
 from .common import RESULTS
 
 
@@ -39,9 +40,9 @@ def sign_test(wins: int, losses: int) -> float:
     return sum(math.comb(n, i) for i in range(k, n + 1)) / 2 ** n
 
 
-def collect_giraffe():
+def collect_szene(kind: str):
     recs = []
-    for run in rt.runs(RESULTS / "giraffe"):
+    for run in rt.runs(RESULTS / kind):
         rat = rt.load(run)
         for r in rt.load_rows(run):
             stars, src = rt.effective(r, rat)
@@ -53,12 +54,10 @@ def collect_giraffe():
     return recs
 
 
-def compute() -> dict:
-    recs = collect_giraffe()
+def _modelle(recs) -> list:
     by_model = defaultdict(list)
     for r in recs:
         by_model[r["model"]].append(r)
-
     models = []
     for m, rs in by_model.items():
         per_b = {b: [x for x in rs if x["backend"] == b] for b in ("vulkan", "rocm")}
@@ -74,6 +73,19 @@ def compute() -> dict:
             "tg_rocm": _mean(x["tg_tok_s"] for x in per_b["rocm"]),
         })
     models.sort(key=lambda d: (d["stars"] is None, -(d["stars"] or 0), d["gen_min"] or 1e9))
+    return models
+
+
+def compute() -> dict:
+    # Szenen: der aktuelle Test zuerst, Archiv danach; der Backend-Vergleich nimmt beide (Paare je Lauf sind fair)
+    szenen, recs = [], []
+    for kind in sorted(szene.SZENEN, key=lambda k: szene.SZENEN[k]["archiv"]):
+        rs = collect_szene(kind)
+        recs += rs
+        if rs:
+            s = szene.SZENEN[kind]
+            szenen.append({"kind": kind, "titel": s["titel"] + (" (Archiv, zählt nicht mehr)" if s["archiv"] else ""),
+                           "models": _modelle(rs), "n_records": len(rs)})
 
     # Paarvergleich: gleicher Lauf, gleiches Modell, beide Backends bewertet
     pairs = defaultdict(dict)
@@ -106,7 +118,7 @@ def compute() -> dict:
             attempts += [{**a, "_lauf": f_.parent.name} for a in json.loads(f_.read_text(encoding="utf-8"))]
         except (OSError, ValueError):
             pass
-    return {"models": models, "backend": backend, "aufgaben_backend": streuung.backend_vergleich(attempts),
+    return {"szenen": szenen, "backend": backend, "aufgaben_backend": streuung.backend_vergleich(attempts),
             "korrektheit": latest("korrektheit"),
             "parcours": latest("parcours"), "n_records": len(recs)}
 
@@ -128,16 +140,19 @@ def tempo(b) -> str:
 
 
 def render_text(d) -> str:
-    out = [f"Giraffen ({d['n_records']} Läufe)", ""]
-    out.append(f"{'Modell':24s} {'Ø Sterne':12s} {'Vulkan':>6s} {'ROCm':>6s} {'Ø min':>6s} {'Ø Wh':>6s} "
-               f"{'tok/s V':>8s} {'tok/s R':>8s}")
-    for m in d["models"]:
-        out.append(f"{m['model'][:24]:24s} {stars_str(m['stars']):12s} {f(m['stars_vulkan']):>6s} "
-                   f"{f(m['stars_rocm']):>6s} {f(m['gen_min']):>6s} {f(m['energy_wh']):>6s} "
-                   f"{f(m['tg_vulkan']):>8s} {f(m['tg_rocm']):>8s}"
-                   + (f"   ({m['unrated']} unbewertet)" if m["unrated"] else ""))
+    out = []
+    for sz in d["szenen"]:
+        out += [f"{sz['titel']} ({sz['n_records']} Läufe)", ""]
+        out.append(f"{'Modell':24s} {'Ø Sterne':12s} {'Vulkan':>6s} {'ROCm':>6s} {'Ø min':>6s} {'Ø Wh':>6s} "
+                   f"{'tok/s V':>8s} {'tok/s R':>8s}")
+        for m in sz["models"]:
+            out.append(f"{m['model'][:24]:24s} {stars_str(m['stars']):12s} {f(m['stars_vulkan']):>6s} "
+                       f"{f(m['stars_rocm']):>6s} {f(m['gen_min']):>6s} {f(m['energy_wh']):>6s} "
+                       f"{f(m['tg_vulkan']):>8s} {f(m['tg_rocm']):>8s}"
+                       + (f"   ({m['unrated']} unbewertet)" if m["unrated"] else ""))
+        out.append("")
     b = d["backend"]
-    out += ["", "Backend-Vergleich",
+    out += ["Backend-Vergleich (Szenen)",
             f"  Ø Sterne: Vulkan {f(b['stars_vulkan'], 2)} · ROCm {f(b['stars_rocm'], 2)}",
             f"  Paarvergleich: Vulkan besser {b['vulkan_better']}× · ROCm besser {b['rocm_better']}× · "
             f"gleich {b['ties']}× · Zufallswahrscheinlichkeit {b['p_value'] * 100:.0f} %",
@@ -167,16 +182,18 @@ def render_html(d) -> str:
     def row(cells):
         return "<tr>" + "".join(f"<td>{html.escape(str(c))}</td>" for c in cells) + "</tr>"
 
-    giraffe = "".join(row([m["model"], stars_str(m["stars"]), f(m["stars_vulkan"]), f(m["stars_rocm"]),
-                           f(m["gen_min"]), f(m["energy_wh"]), f(m["tg_vulkan"]), f(m["tg_rocm"]),
-                           m["unrated"] or ""]) for m in d["models"])
     b = d["backend"]
-    parts = [
-        "<h1>Statistik</h1>",
-        f"<h2>Giraffen ({d['n_records']} Läufe)</h2><table><tr><th>Modell</th><th>Ø Sterne</th><th>Vulkan</th>"
-        "<th>ROCm</th><th>Ø Dauer min</th><th>Ø Energie Wh</th><th>tok/s Vulkan</th><th>tok/s ROCm</th>"
-        f"<th>unbewertet</th></tr>{giraffe}</table>",
-        "<h2>Backend-Vergleich</h2><ul>"
+    parts = ["<h1>Statistik</h1>"]
+    for sz in d["szenen"]:
+        body = "".join(row([m["model"], stars_str(m["stars"]), f(m["stars_vulkan"]), f(m["stars_rocm"]),
+                            f(m["gen_min"]), f(m["energy_wh"]), f(m["tg_vulkan"]), f(m["tg_rocm"]),
+                            m["unrated"] or ""]) for m in sz["models"])
+        parts.append(
+            f"<h2>{html.escape(sz['titel'])} ({sz['n_records']} Läufe)</h2><table><tr><th>Modell</th><th>Ø Sterne</th>"
+            "<th>Vulkan</th><th>ROCm</th><th>Ø Dauer min</th><th>Ø Energie Wh</th><th>tok/s Vulkan</th>"
+            f"<th>tok/s ROCm</th><th>unbewertet</th></tr>{body}</table>")
+    parts += [
+        "<h2>Backend-Vergleich (Szenen)</h2><ul>"
         f"<li>Ø Sterne: Vulkan <b>{f(b['stars_vulkan'], 2)}</b> · ROCm <b>{f(b['stars_rocm'], 2)}</b></li>"
         f"<li>Paarvergleich (gleiches Modell, gleicher Lauf): Vulkan besser {b['vulkan_better']}×, "
         f"ROCm besser {b['rocm_better']}×, gleich {b['ties']}× · Wahrscheinlichkeit für Zufall "

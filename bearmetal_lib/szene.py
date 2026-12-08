@@ -1,14 +1,18 @@
-"""BearMetal giraffe: Giraffen-Test (Einzelprompt, angelehnt an giraffebench.net).
+"""BearMetal lachsfang: Szene als Code (ein Prompt, Three.js), Sterne von Hand.
+
+Der Lachsfang ersetzt seit 0.2.0 den Giraffen-Test (angelehnt an giraffebench.net). Die Giraffen-Läufe bleiben als
+Archiv unter results/giraffe/ ansehbar, zählen aber nicht mehr in Rangliste und Empfehlungen. Beide nutzen diesen
+Code; neu gemessen wird nur noch der Lachsfang.
 
 Für jedes Modell und Backend:
   * startet den Container mit LLAMA_BACKEND=server-<backend> frisch,
-  * schickt den Giraffen-Prompt an den Router (das Modell lädt mit seiner vollen ctx-size
+  * schickt den Prompt der Szene an den Router (das Modell lädt mit seiner vollen ctx-size
     aus der models.ini, der KV-Cache wird also für den maximalen Kontext reserviert),
   * misst VRAM/GTT-Spitze, GPU-Leistung/Energie, Ladezeit, Prompt- und Generierungs-Tempo,
   * speichert die erzeugte index.html und eine Übersichtsseite.
 
 Beispiele:
-  sudo python3 bearmetal.py giraffe --models "Qwen4" "Inkling-2-Mini" --backends vulkan rocm
+  sudo python3 bearmetal.py lachsfang --models "Qwen4" "Inkling-2-Mini" --backends vulkan rocm
 """
 import argparse
 import csv
@@ -24,18 +28,31 @@ from . import ui
 from .common import (bench_lock, Sampler, add_common_args, find_amd_device, find_power_file, finish, read_mib,
                      resolve_compose, restart_backend, slug)
 
-PROMPT = (
-    "Build a realistic, walking giraffe in Three.js. It must run by opening index.html "
-    "directly, with no server or build step (load Three.js from a CDN via an import map). "
-    "Reply with the complete, self-contained index.html in a single ```html code block."
-)
+_LAUFEN = ("It must run by opening index.html directly, with no server or build step (load Three.js from a CDN via "
+           "an import map). Reply with the complete, self-contained index.html in a single ```html code block.")
+
+# Name -> Titel, Prompt, Spaltenname, archiviert (nur noch ansehen, nicht mehr messen und nicht werten)
+SZENEN = {
+    "lachsfang": {
+        "titel": "Lachsfang",
+        "prompt": ("Build a 3D scene in Three.js: a bear stands in a river below a small waterfall and catches "
+                   "leaping salmon with its paw. Animate the bear, the jumping fish and the flowing water. " + _LAUFEN),
+        "spalte": "Szene", "archiv": False,
+    },
+    "giraffe": {
+        "titel": "Giraffen-Test",
+        "prompt": "Build a realistic, walking giraffe in Three.js. " + _LAUFEN,
+        "spalte": "Giraffe", "archiv": True,
+    },
+}
+AKTUELL = "lachsfang"
+ARCHIV = {k for k, s in SZENEN.items() if s["archiv"]}
 
 
-
-def chat(base: str, model: str, max_tokens: int, timeout: int) -> dict:
+def chat(base: str, model: str, prompt: str, max_tokens: int, timeout: int) -> dict:
     body = json.dumps({
         "model": model,
-        "messages": [{"role": "user", "content": PROMPT}],
+        "messages": [{"role": "user", "content": prompt}],
         "max_tokens": max_tokens,
         "seed": 42,
         "stream": False,
@@ -68,7 +85,7 @@ def run_one(args, dev, backend: str, model: str, outdir: pathlib.Path) -> dict:
     sampler.start()
     t0 = time.monotonic()
     try:
-        resp = chat(base, model, args.max_tokens, args.timeout)
+        resp = chat(base, model, SZENEN[args.szene]["prompt"], args.max_tokens, args.timeout)
         row["error"] = ""
     except Exception as e:  # weiterlaufen, Fehler protokollieren
         resp = None
@@ -120,7 +137,8 @@ COLS = ["model", "backend", "vram_idle_mib", "vram_peak_mib", "gtt_peak_mib", "l
         "power_peak_w", "energy_wh", "wall_s", "html", "error"]
 
 
-def write_report(rows, outdir: pathlib.Path):
+def write_report(rows, outdir: pathlib.Path, name: str = AKTUELL):
+    s = SZENEN[name]
     with open(outdir / "results.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=COLS, extrasaction="ignore")
         w.writeheader()
@@ -140,7 +158,7 @@ def write_report(rows, outdir: pathlib.Path):
             "iframe{width:100%;height:80vh;border:1px solid var(--border);border-radius:10px;background:#fff}"
             "@media (max-width:820px){.g{grid-template-columns:1fr}iframe{height:65vh}}"), encoding="utf-8")
 
-    head = "".join(f"<th>{c}</th>" for c in COLS[:-2]) + "<th>Giraffe</th><th>Fehler</th>"
+    head = "".join(f"<th>{c}</th>" for c in COLS[:-2]) + f"<th>{s['spalte']}</th><th>Fehler</th>"
     body = ""
     for r in sorted(rows, key=lambda r: (models.index(r["model"]), r["backend"])):
         cells = "".join(f"<td>{html.escape(str(r.get(c, '')))}</td>" for c in COLS[:-2])
@@ -148,18 +166,19 @@ def write_report(rows, outdir: pathlib.Path):
                 if r.get("html") else "–")
         body += f"<tr>{cells}<td>{link}</td><td>{html.escape(r.get('error', ''))}</td></tr>"
     (outdir / "index.html").write_text(ui.page(
-        "BearMetal · Giraffen-Test",
-        f"<h1>Giraffen-Test</h1><p class=muted>{datetime.datetime.now():%Y-%m-%d %H:%M} · Prompt: "
-        f"{html.escape(PROMPT)}</p><table><tr>{head}</tr>{body}</table>", "berichte",
+        f"BearMetal · {s['titel']}",
+        f"<h1>{s['titel']}</h1><p class=muted>{datetime.datetime.now():%Y-%m-%d %H:%M} · Prompt: "
+        f"{html.escape(s['prompt'])}</p><table><tr>{head}</tr>{body}</table>", "berichte",
         "td{text-align:right}td:first-child,td:nth-child(2),td:last-child{text-align:left}"
         "td:last-child{color:var(--bad)}"), encoding="utf-8")
 
 
-def main(argv=None):
-    ap = argparse.ArgumentParser(prog="bearmetal giraffe", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    add_common_args(ap, "giraffe")
+def main(argv=None, name: str = AKTUELL):
+    ap = argparse.ArgumentParser(prog=f"bearmetal {name}", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    add_common_args(ap, name)
     ap.add_argument("--max-tokens", type=int, default=16384)
     args = ap.parse_args(argv)
+    args.szene = name
     bench_lock()
     resolve_compose(args)
 
@@ -173,7 +192,7 @@ def main(argv=None):
         for backend in args.backends:
             for model in args.models:
                 rows.append(run_one(args, dev, backend, model, outdir))
-                write_report(rows, outdir)  # Zwischenstand sichern
+                write_report(rows, outdir, name)  # Zwischenstand sichern
     finally:
         finish(args)
     print(f"\nFertig: {outdir / 'index.html'}")

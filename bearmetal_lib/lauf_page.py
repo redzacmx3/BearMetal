@@ -33,7 +33,7 @@ BODY = r"""<h1>Lauf starten</h1>
 <div class=box id=formbox>
 <fieldset><legend>Test</legend>
 <label><input type=radio name=befehl value=aufgaben checked> Aufgaben <small>(Code, Extraktion, Kontext, Agent, Anweisungen, Werkstatt)</small></label>
-<label><input type=radio name=befehl value=giraffe> Giraffe</label>
+<label><input type=radio name=befehl value=lachsfang> Lachsfang <small>(Szene als Code)</small></label>
 <label><input type=radio name=befehl value=parcours> Parcours <small>(Tempo)</small></label>
 <label><input type=radio name=befehl value=korrektheit> Korrektheit <small>(Perplexity)</small></label>
 </fieldset>

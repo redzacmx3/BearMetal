@@ -19,7 +19,8 @@ bearmetal_lib/
   ui.py                     gemeinsame Optik aller HTML-Seiten (Farben, Logo, Tabs, Lauf-Status, Dunkel/Hell)
   assets/                   Logo und Bilder von Bainchy (von serve unter /assets/ ausgeliefert)
 
-  giraffe.py                Befehl giraffe: ein kreativer Prompt, Ergebnis als Galerie, Sterne von Hand
+  szene.py                  Befehl lachsfang: ein kreativer Prompt, Ergebnis als Galerie, Sterne von Hand;
+                            Register SZENEN, darin die archivierte Giraffe (zählt nicht mehr)
   parcours.py               Befehl parcours: Tempo-Messung (Chat, Prompt-Tempo, Agenten-Schleife, Generierung, Vision)
   korrektheit.py            Befehl korrektheit: Perplexity mit llama-perplexity, Vulkan gegen ROCm
   aufgabenlauf.py           Befehl aufgaben: führt die Qualitätsaufgaben aus und schreibt Berichte
@@ -119,7 +120,7 @@ Ergebnisordner sind die Wahrheit, alles andere wird bei Bedarf neu berechnet.
 ## Weboberfläche
 
 `serve.py` ist ein `http.server` ohne Anmeldung, gedacht nur fürs Heimnetz. Seiten: Startseite mit
-Bainchys Empfehlung (`start.py`), `/berichte` (alle Läufe), Giraffen mit Sternen, `/rangliste`, `/stats`, `/lauf`
+Bainchys Empfehlung (`start.py`), `/berichte` (alle Läufe), Lachsfang mit Sternen (`/lachsfang/<lauf>/`, Archiv unter `/giraffe/`), `/rangliste`, `/stats`, `/lauf`
 sowie die Ergebnisordner selbst. Die Startseite rechnet mit denselben Funktionen wie die Rangliste
 (`rangliste.empfehlungen`) und fügt nur die Sätze von Bainchy und die Warnungen hinzu („lohnt sich nicht“: ein
 anderes Modell ist mindestens so gut und braucht höchstens 40 % des Stroms; empfohlene Modelle sind

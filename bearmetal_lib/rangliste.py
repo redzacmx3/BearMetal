@@ -11,7 +11,7 @@ Wertungen (--nach):
               Wer liefert brauchbare Ergebnisse mit dem wenigsten Strom?
   vram        geringster VRAM-Bedarf (Spitze bei vollem Kontext)
   korrektheit kleinste Perplexity-Abweichung zu Vulkan (KV wie in der models.ini)
-  <aufgabe>   eine Qualitätsaufgabe, z. B. giraffe (Sterne, dann Dauer)
+  <aufgabe>   eine Qualitätsaufgabe, z. B. werkstatt oder lachsfang (Sterne, dann Dauer)
   chat, pp, agent, gen, vision   eine Parcours-Disziplin
 
 Mit --empfehlung: Empfehlung je Einsatzgebiet (Programmieren, Agenten, Büro, lange Texte, Kreativ/Visuell,
@@ -26,7 +26,7 @@ Beispiele:
   python3 bearmetal.py rangliste --nach effizienz --min-sterne 4
   python3 bearmetal.py rangliste --nach tempo --backend vulkan --max-vram 24
   python3 bearmetal.py rangliste --nach gesamt --gewichte 70 20 10 --pro-modell
-  python3 bearmetal.py rangliste --nach giraffe --modell Qwen
+  python3 bearmetal.py rangliste --nach lachsfang --modell Qwen
   python3 bearmetal.py rangliste --empfehlung --max-vram 24
 """
 import argparse
@@ -46,9 +46,10 @@ VERSIONEN_GEWERTET = {}
 # Bereiche zählen nicht als 0, sie fallen heraus; die Spalte „Abdeck.“ zeigt, auf wie vielen Bereichen der Wert
 # beruht. Unbekannte Bereiche (z. B. alte Aufgaben) zählen 1.
 GEWICHTE = {"werkstatt": 1.5, "agent": 1.5, "code": 1.0, "extraktion": 1.0, "kontext": 1.0, "anweisungen": 1.0,
-            "eigene": 1.0, "giraffe": 0.5}
+            "eigene": 1.0, "lachsfang": 0.5}
 FEHLT_AKTUELL = set()  # (Modell, Backend, Bereich): nur ältere Versionen vorhanden, daher nicht gewertet
 PERF_KINDS = {"parcours", "korrektheit"}
+ARCHIV_KINDS = {"giraffe"}  # bleiben gespeichert und ansehbar, zählen aber nicht mehr (ersetzt durch lachsfang)
 
 # Parcours-Kennzahlen: (Schlüssel, Bezeichnung, Einheit, höher_ist_besser)
 PERF = [("gen_tg", "Generierung", "tok/s", True), ("pp", "Prompt", "tok/s", True),
@@ -148,7 +149,7 @@ def collect(results=None, satz=None) -> list:
 
     # Qualitätsaufgaben: jeder Ergebnisordner außer parcours/korrektheit, in dem results.json liegt
     items = []
-    for kind in sorted(p for p in results.glob("*") if p.is_dir() and p.name not in PERF_KINDS):
+    for kind in sorted(p for p in results.glob("*") if p.is_dir() and p.name not in PERF_KINDS | ARCHIV_KINDS):
         for run in rt.runs(kind):
             rat = rt.load(run)
             rows = rt.load_rows(run)
@@ -245,7 +246,7 @@ def collect(results=None, satz=None) -> list:
         })
     for e in out:
         ci = e["ci"]
-        # Unsicherheit des Mittels über die Aufgaben; Aufgaben ohne Angabe (z. B. Giraffe) zählen mit 0
+        # Unsicherheit des Mittels über die Aufgaben; Aufgaben ohne Angabe (z. B. Lachsfang) zählen mit 0
         wsum = sum(GEWICHTE.get(t, 1.0) for t in e["aufgaben"])
         e["qualitaet_ci"] = (math.sqrt(sum((GEWICHTE.get(t, 1.0) * v) ** 2 for t, v in ci.items())) / wsum
                              if ci and wsum else None)
@@ -387,9 +388,9 @@ def winners(entries, per_model=False) -> list:
 
 # Schlüssel: (Titel, Frage, {Aufgabe: Gewicht}, Kernaufgabe, Hinweis zur Grundlage)
 EINSATZ = [
-    ("programmieren", "Programmieren", "Code schreiben und Fehler beheben", {"code": 2, "werkstatt": 2, "giraffe": 1},
+    ("programmieren", "Programmieren", "Code schreiben und Fehler beheben", {"code": 2, "werkstatt": 2, "lachsfang": 1},
      "code", "Code-Aufgaben mit versteckten Tests, Werkstatt (Fehler in einem Projekt per Shell beheben, "
-     "fail-to-pass und pass-to-pass), dazu SVG-Code der Giraffe"),
+     "fail-to-pass und pass-to-pass), dazu der Three.js-Code des Lachsfangs"),
     ("agenten", "Agenten & Werkzeuge", "mehrstufig planen und Werkzeuge aufrufen", {"agent": 1}, "agent",
      "Agenten-Szenarien mit Werkzeug-Aufrufen, geprüft am Endzustand; Kundendienst nach Richtlinie "
      "(Regelverstoß gibt 0)"),
@@ -399,8 +400,8 @@ EINSATZ = [
      "(Formvorgaben einhalten)"),
     ("lange_texte", "Lange Texte & Recherche", "in langen Dokumenten Fakten finden und verknüpfen",
      {"kontext": 1}, "kontext", "Kontext-Leiter bis 120k Tokens"),
-    ("kreativ", "Kreativ & Visuell", "Bilder als Code, Gestaltung", {"giraffe": 1}, "giraffe",
-     "nur die Giraffe (SVG-Zeichnung, Sterne von Hand oder automatisch); kreatives Schreiben wird nicht geprüft"),
+    ("kreativ", "Kreativ & Visuell", "Szenen als Code, Gestaltung", {"lachsfang": 1}, "lachsfang",
+     "nur der Lachsfang (Three.js-Szene, Sterne von Hand); kreatives Schreiben wird nicht geprüft"),
 ]
 _DUENN = "Qualität beruht auf weniger als der Hälfte der Bereiche, noch unsicher"
 ABSTAND = 0.5   # Sterne, um die eine schnellere Alternative schlechter sein darf
@@ -436,7 +437,8 @@ def empfehlungen(entries, per_model=False) -> list:
         rec = {"key": key, "titel": titel, "frage": frage, "basis": basis, "best": None, "alt": None, "hinweis": ""}
         if not cands:
             rec["hinweis"] = f"Noch keine Ergebnisse für {kern}" + (
-                " – mit bearmetal.py aufgaben --bereiche agent messen." if kern == "agent" else ".")
+                " – mit bearmetal.py aufgaben --bereiche agent messen." if kern == "agent" else
+                " – auf Lauf den Lachsfang einreihen." if kern == "lachsfang" else ".")
             out.append(rec)
             continue
         cands.sort(key=lambda c: (-c[1], c[0]["dauer"].get(kern, 1e9)))
@@ -607,7 +609,7 @@ def explain(args_ns) -> str:
             "Qualitätsaufgaben, weil für diese Kombination noch kein Parcours-Lauf vorliegt. ± ist der "
             "95-%-Bereich der Sterne: Liegen zwei Einträge näher beieinander, ist der Unterschied nicht belastbar. "
             "konst. ist der Anteil der Aufgaben, die in allen Durchgängen gelöst wurden. Ø Sterne ist gewichtet "
-            "(Werkstatt und Agent 1,5, Giraffe 0,5, übrige 1); fehlende Bereiche zählen nicht als 0, Abdeck. zeigt, "
+            "(Werkstatt und Agent 1,5, Lachsfang 0,5, übrige 1); fehlende Bereiche zählen nicht als 0, Abdeck. zeigt, "
             "auf wie vielen Bereichen der Wert beruht; mit weniger als der Hälfte (!) steht ein Eintrag in Qualität, "
             "Gesamt und Effizienz sowie bei den Empfehlungen hinter den gut abgedeckten.")
 
@@ -719,6 +721,8 @@ def main(argv=None):
         return
     crits = criteria(entries)
     if args.nach and args.nach not in crits:
+        if args.nach in GEWICHTE:
+            raise SystemExit(f"Noch keine Ergebnisse für {args.nach!r}.")
         raise SystemExit(f"Unbekannte Wertung {args.nach!r}. Möglich: {', '.join(crits)}")
     if args.empfehlung:
         print(render_empfehlungen_text(entries, args.pro_modell))

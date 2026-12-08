@@ -1,12 +1,13 @@
-"""BearMetal serve: Ergebnisse im Browser ansehen und Giraffen direkt mit Sternen bewerten.
+"""BearMetal serve: Ergebnisse im Browser ansehen und Szenen (Lachsfang) direkt mit Sternen bewerten.
 
 Startet einen kleinen Webserver auf dem Ergebnisordner:
   /             Empfehlung: Bainchy sagt, welches Modell wofür passt, darunter die Messwerte
   /berichte     alle Läufe und ihre Berichte
-  /giraffe/<lauf>/  Giraffen eines Laufs mit klickbaren Sternen (0–5), wird sofort gespeichert
+  /lachsfang/<lauf>/  Szenen eines Laufs mit klickbaren Sternen (0–5), wird sofort gespeichert
+  /giraffe/<lauf>/    archivierte Giraffen-Läufe (ansehen und bewerten, zählen nicht mehr)
   /stats        Statistik (wie bearmetal.py stats)
   /rangliste    Bestenlisten mit Filtern und Empfehlungen je Einsatzgebiet
-  /lauf         Läufe in eine Warteschlange stellen (Aufgaben, Giraffe, Parcours, Korrektheit, Selbsttest),
+  /lauf         Läufe in eine Warteschlange stellen (Aufgaben, Lachsfang, Parcours, Korrektheit, Selbsttest),
                 Serverstatus, Live-Log. Es arbeitet immer nur ein Job; Jobs laufen ohne Browser weiter.
 
 Ohne Anmeldung, daher nur im Heimnetz betreiben. Zum Ansehen und Bewerten reicht ein normaler Benutzer.
@@ -31,7 +32,7 @@ from urllib.parse import quote
 
 from . import jobs, rangliste, start, ui
 from . import ratings as rt
-from . import stats
+from . import stats, szene
 from .common import slug
 from .lauf_page import PAGE as LAUF_PAGE
 
@@ -62,7 +63,7 @@ SCRIPT = """<script>
 async function rate(el, stars){
   const td = el.closest('td'); const d = td.dataset;
   const r = await fetch('/api/rate', {method:'POST', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({run:d.run, model:d.model, backend:d.backend, stars})});
+    body: JSON.stringify({test:d.test, run:d.run, model:d.model, backend:d.backend, stars})});
   const j = await r.json(); if(!r.ok){alert(j.error); return;}
   paint(td, j.stars, j.source);
 }
@@ -77,18 +78,20 @@ document.querySelectorAll('td.st').forEach(td=>paint(td, td.dataset.stars==='' ?
 </script>"""
 
 
-def stars_widget(run, row, stars, source):
+def stars_widget(kind, run, row, stars, source):
+    skala = rt.SKALEN[kind]
     btns = '<button class="zero" data-v="0" title="0 – Abbruch/Token-Limit" onclick="rate(this,0)">0</button>'
-    btns += "".join(f'<button data-v="{i}" title="{i} – {html.escape(rt.SCALE[i])}" onclick="rate(this,{i})">★</button>'
+    btns += "".join(f'<button data-v="{i}" title="{i} – {html.escape(skala[i])}" onclick="rate(this,{i})">★</button>'
                     for i in range(1, 6))
     btns += '<button title="Bewertung löschen" onclick="rate(this,null)" style="font-size:.85rem;color:var(--muted)">×</button>'
-    return (f'<td class="st" data-run="{html.escape(run)}" data-model="{html.escape(row["model"])}" '
+    return (f'<td class="st" data-test="{kind}" data-run="{html.escape(run)}" data-model="{html.escape(row["model"])}" '
             f'data-backend="{html.escape(row["backend"])}" data-stars="{"" if stars is None else stars}" '
             f'data-source="{source or ""}">{btns}<span class="src"></span></td>')
 
 
-def giraffe_page(run: str) -> str:
-    d = RESULTS / "giraffe" / run
+def szene_page(kind: str, run: str) -> str:
+    s = szene.SZENEN[kind]
+    d = RESULTS / kind / run
     rows, rat = rt.load_rows(d), rt.load(d)
     order = list(dict.fromkeys(r["model"] for r in rows))
     body = ""
@@ -100,14 +103,17 @@ def giraffe_page(run: str) -> str:
         cells = [r["model"], r["backend"], r.get("tg_tok_s", ""), r.get("gen_tok", ""),
                  stats.f(gen), r.get("energy_wh", ""), r.get("finish", "")]
         body += ("<tr>" + "".join(f"<td>{html.escape(str(c))}</td>" for c in cells)
-                 + f"<td>{link}</td>" + stars_widget(run, r, stars, src) + "</tr>")
-    legend = " · ".join(f"{k} = {v}" for k, v in rt.SCALE.items())
-    return ui.page(f"Giraffen {run}",
-                   f"<h1>Giraffen {_run_label(run)}</h1>"
+                 + f"<td>{link}</td>" + stars_widget(kind, run, r, stars, src) + "</tr>")
+    legend = " · ".join(f"{k} = {v}" for k, v in rt.SKALEN[kind].items())
+    archiv = ("<p class=card><span class='tag a'>Archiv</span> Der Giraffen-Test ist durch den Lachsfang ersetzt. "
+              "Diese Ergebnisse bleiben ansehbar, zählen aber nicht mehr in Rangliste und Empfehlungen.</p>"
+              if s["archiv"] else "")
+    return ui.page(f"{s['titel']} {run}",
+                   f"<h1>{s['titel']} {_run_label(run)}</h1>{archiv}"
                    f"<p class=muted style='font-size:.9rem'>Sterne: {html.escape(legend)}. "
                    "Antippen speichert sofort. Ohne Ergebnis gilt automatisch 0.</p>"
                    "<table><tr><th>Modell</th><th>Backend</th><th>tok/s</th><th>Tokens</th><th>Dauer min</th>"
-                   f"<th>Wh</th><th>Ende</th><th>Giraffe</th><th>Sterne</th></tr>{body}</table>{SCRIPT}",
+                   f"<th>Wh</th><th>Ende</th><th>{s['spalte']}</th><th>Sterne</th></tr>{body}</table>{SCRIPT}",
                    "berichte", SERVE_CSS)
 
 
@@ -125,8 +131,8 @@ def berichte() -> str:
              "<div class=quick><a class='btn primary' href='/lauf'>Lauf einreihen</a>"
              "<a class=btn href='/rangliste'>Rangliste und Empfehlungen</a><a class=btn href='/stats'>Statistik</a></div>"
              "<div class=runs>"]
-    for kind, title in (("aufgaben", "Aufgaben"), ("giraffe", "Giraffen"), ("parcours", "Parcours"),
-                        ("korrektheit", "Korrektheit")):
+    for kind, title in (("aufgaben", "Aufgaben"), ("lachsfang", "Lachsfang"), ("parcours", "Parcours"),
+                        ("korrektheit", "Korrektheit"), ("giraffe", "Giraffen (Archiv)")):
         runs = sorted((p for p in (RESULTS / kind).glob("*") if p.is_dir()), reverse=True)
         if not runs:
             continue
@@ -135,10 +141,10 @@ def berichte() -> str:
             rows = rt.load_rows(p)
             models = list(dict.fromkeys(r["model"] for r in rows))
             info = f"{len(models)} Modell{'e' if len(models) != 1 else ''}"
-            if kind == "giraffe":
+            if kind in szene.SZENEN:
                 rat = rt.load(p)
                 open_ = sum(rt.effective(r, rat)[0] is None for r in rows)
-                href = f"/giraffe/{p.name}/"
+                href = f"/{kind}/{p.name}/"
                 if open_:
                     info += f" · <b class=warn>{open_} unbewertet</b>"
             else:
@@ -235,9 +241,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.send_json(200, jobs.job_view((q.get("id") or [None])[0]))
         if path.rstrip("/") == "/rangliste":
             return self.send_text(200, ranking_page(urllib.parse.urlparse(self.path).query))
-        m = re.fullmatch(r"/giraffe/([^/]+)/(index\.html)?", path)
-        if m and RUN_RE.match(m.group(1)) and (RESULTS / "giraffe" / m.group(1) / "results.json").exists():
-            return self.send_text(200, giraffe_page(m.group(1)))
+        m = re.fullmatch(r"/(lachsfang|giraffe)/([^/]+)/(index\.html)?", path)
+        if m and RUN_RE.match(m.group(2)) and (RESULTS / m.group(1) / m.group(2) / "results.json").exists():
+            return self.send_text(200, szene_page(m.group(1), m.group(2)))
         f = pathlib.Path(self.translate_path(path))
         if f.is_dir():
             f = f / "index.html"
@@ -265,7 +271,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         try:
             p = self.read_json()
             run, model, backend, stars = p["run"], p["model"], p["backend"], p.get("stars")
-            d = RESULTS / "giraffe" / run
+            kind = p.get("test") or "giraffe"  # ältere Seiten schicken keinen Test mit
+            if kind not in szene.SZENEN:
+                raise ValueError("Unbekannter Test")
+            d = RESULTS / kind / run
             if not RUN_RE.match(run) or not (d / "results.json").exists():
                 raise ValueError("Unbekannter Lauf")
             row = next((r for r in rt.load_rows(d) if r["model"] == model and r["backend"] == backend), None)

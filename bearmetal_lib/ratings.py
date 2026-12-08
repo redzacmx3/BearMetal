@@ -1,20 +1,21 @@
-"""BearMetal rate: Sterne (0–5) für Giraffen (und künftige Qualitätsaufgaben) vergeben.
+"""BearMetal rate: Sterne (0–5) für Szenen von Hand vergeben (Lachsfang, im Archiv auch Giraffen).
 
-Skala:
-  0  Abbruch oder Token-Limit ohne Ergebnis (wird automatisch vergeben, wenn keine Giraffe entstand)
+Skala Lachsfang:
+  0  Abbruch oder Token-Limit ohne Ergebnis (wird automatisch vergeben, wenn keine Seite entstand)
   1  läuft nicht oder zeigt nichts
-  2  etwas erkennbar, aber keine Giraffe oder sie läuft nicht
-  3  erkennbare Giraffe, die sich bewegt
-  4  gute Proportionen, flüssiger Gang
-  5  überzeugend: Muster, Hals- und Beinbewegung stimmen
+  2  etwas erkennbar, aber kein Bär oder nichts bewegt sich
+  3  erkennbarer Bär und Fische, die Szene bewegt sich
+  4  Sprung und Fang sind zu sehen, das Wasser fließt
+  5  überzeugend: Bär, Lachssprung, Fang und Wasserfall wirken stimmig
 
-Die Bewertung landet als ratings.json im jeweiligen Ergebnisordner. Ohne --run wird der jüngste
-Giraffen-Lauf genommen, der die Kombination aus Modell und Backend enthält.
+Die Bewertung landet als ratings.json im jeweiligen Ergebnisordner. Ohne --run wird der jüngste Lauf des Tests
+(--test, Standard lachsfang) genommen, der die Kombination aus Modell und Backend enthält.
 Bequemer geht es im Browser: bearmetal.py serve
 
 Beispiele:
   python3 bearmetal.py rate "Qwen4|vulkan=5" "Qwen4|rocm=1"
-  python3 bearmetal.py rate --run results/giraffe/20261204-2309 "Qwen4 - Fast|vulkan=3"
+  python3 bearmetal.py rate --run results/lachsfang/20261209-2000 "Qwen4 - Fast|vulkan=3"
+  python3 bearmetal.py rate --test giraffe "Qwen4|vulkan=4"
 """
 import argparse
 import json
@@ -23,9 +24,13 @@ import sys
 
 from .common import RESULTS
 
-GIRAFFE_DIR = RESULTS / "giraffe"
-SCALE = {0: "Abbruch/Token-Limit", 1: "läuft nicht", 2: "keine Giraffe / läuft nicht",
-         3: "erkennbar, bewegt sich", 4: "gute Proportionen, flüssig", 5: "überzeugend"}
+SKALEN = {
+    "lachsfang": {0: "Abbruch/Token-Limit", 1: "läuft nicht", 2: "kein Bär / nichts bewegt sich",
+                  3: "Bär und Fische, bewegt sich", 4: "Sprung und Fang zu sehen", 5: "überzeugend"},
+    "giraffe": {0: "Abbruch/Token-Limit", 1: "läuft nicht", 2: "keine Giraffe / läuft nicht",
+                3: "erkennbar, bewegt sich", 4: "gute Proportionen, flüssig", 5: "überzeugend"},
+}
+SCALE = SKALEN["lachsfang"]
 
 
 def key(model: str, backend: str) -> str:
@@ -56,7 +61,7 @@ def effective(row: dict, ratings: dict):
     k = key(row["model"], row["backend"])
     if k in ratings:
         return ratings[k], "manuell"
-    # html nur prüfen, wo die Aufgabe eine Datei erzeugt (Giraffe); andere Aufgaben haben das Feld nicht
+    # html nur prüfen, wo die Aufgabe eine Datei erzeugt (Szenen); andere Aufgaben haben das Feld nicht
     if row.get("error") or row.get("finish") == "length":
         return 0, "auto"
     if "stars_auto" in row:  # automatisch geprüfte Aufgaben (bearmetal.py aufgaben)
@@ -67,7 +72,7 @@ def effective(row: dict, ratings: dict):
 
 
 def runs(base: pathlib.Path = None) -> list:
-    base = base or GIRAFFE_DIR
+    base = base or RESULTS / "lachsfang"
     return sorted((d for d in base.glob("*") if (d / "results.json").exists()), reverse=True)
 
 
@@ -75,7 +80,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="bearmetal rate", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("ratings", nargs="+", help='"Modell|backend=Sterne", z. B. "Qwen4|vulkan=5"; Sterne "-" löscht')
-    ap.add_argument("--run", help="Ergebnisordner eines Giraffen-Laufs (Standard: jüngster passender)")
+    ap.add_argument("--test", choices=list(SKALEN), default="lachsfang", help="welcher Test (Standard lachsfang)")
+    ap.add_argument("--run", help="Ergebnisordner eines Laufs (Standard: jüngster passender des Tests)")
     args = ap.parse_args(argv)
 
     for item in args.ratings:
@@ -87,12 +93,12 @@ def main(argv=None):
                 raise ValueError
         except ValueError:
             sys.exit(f"Ungültig: {item!r} (Format: \"Modell|backend=0..5\")")
-        candidates = [pathlib.Path(args.run)] if args.run else runs()
+        candidates = [pathlib.Path(args.run)] if args.run else runs(RESULTS / args.test)
         target = next((d for d in candidates
                        if any(r["model"] == model and r["backend"] == backend for r in load_rows(d))), None)
         if not target:
-            print(f"  {model}|{backend}: kein Giraffen-Lauf gefunden")
+            print(f"  {model}|{backend}: kein Lauf ({args.test}) gefunden")
             continue
         save(target, model, backend, stars)
-        label = "gelöscht" if stars is None else f"{'★' * stars}{'☆' * (5 - stars)} {stars} – {SCALE[stars]}"
+        label = "gelöscht" if stars is None else f"{'★' * stars}{'☆' * (5 - stars)} {stars} – {SKALEN[args.test][stars]}"
         print(f"  {model}|{backend}: {label}  ({target.name})")

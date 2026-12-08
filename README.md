@@ -36,17 +36,17 @@ nano .env && sudo docker compose up -d      # danach http://<server>:8090
 
 | Befehl | Was er macht |
 |---|---|
-| `giraffe` | Ein Prompt („laufende Giraffe in Three.js“, angelehnt an giraffebench.net) pro Modell und Backend. Ergebnis: HTML-Galerie zum Ansehen, dazu Tempo, VRAM, Energie. |
+| `lachsfang` | Ein Prompt (ein Bär fängt am Wasserfall springende Lachse, als Three.js-Szene) pro Modell und Backend. Ergebnis: HTML-Galerie zum Ansehen, dazu Tempo, VRAM, Energie. Ersetzt seit 0.2.0 den Giraffen-Test; dessen Läufe bleiben unter `/giraffe/` als Archiv ansehbar, zählen aber nicht mehr. |
 | `parcours` | Performance-Parcours im Stil von 3DMark: Chat, Prompt-Tempo (4k/16k/64k), Agenten-Schleife mit Cache, lange Generierung (MTP), Vision. Median aus mehreren Läufen, Punktwert relativ zu einer Referenz. |
 | `aufgaben` | Automatisch geprüfte Qualitätsaufgaben, Teil B: **Code** (Funktionen schreiben und Fehler beheben, versteckte Unit-Tests in einem Wegwerf-Container ohne Netz), **Extraktion** (Rechnung, Terminmail, Lieferavis, Adressänderung → JSON, mit kleinen Rechenschritten; ab v3 zur Hälfte unordentlich mit Mailverlauf, Fußzeilen und Umbrüchen, und je ein Feld, das oft fehlt: dann ist null richtig, Erfundenes falsch), **Kontext-Leiter** (8k–120k: neuesten Stand finden, Korrekturketten, Fakten verknüpfen, zusammenrechnen; ab v3 eine unbeantwortbare Frage, bei der eine erfundene Zahl einen Punkt kostet), **Werkstatt** (ein Projekt mit elf Modulen und Tests und eine Meldung aus Nutzersicht; ab v2 zwei leichte und vier schwere Fälle: Ursache in einem Helfer, Fehler an zwei Stellen, Falle bei der naheliegenden Korrektur, kleines Feature; das Modell sucht und behebt den Fehler mit `shell` und `datei_schreiben` in der Sandbox ohne Netz; bestanden nur, wenn die versteckten Tests zur Meldung (fail-to-pass) und alle vorhandenen Tests (pass-to-pass) grün sind; wer eine vorhandene Testdatei ändert, bekommt 0; bis 40 Schritte), **Anweisungen** (Kundenmail, Ankündigung, Protokoll, Produkttext, Terminbestätigung mit 3–6 prüfbaren Vorgaben: Aufzählung, Absätze oder Tabelle, Wortzahl, Satzlänge, Pflicht- und verbotene Wörter, Anrede/Gruß, Betreff, Datumsformat; Punkte = Anteil eingehaltener Vorgaben, ohne Pflichtinhalt 0), **Agent** (mehrstufige Szenarien mit Werkzeug-Aufrufen gegen eine Testumgebung: Nachbestellung, Kundenrecherche, Lieferantenausfall, Terminsuche; geprüft wird der Endzustand, braucht `--jinja`; ab v3 auch Kundendienst nach einer Richtlinie: Kulanz-Tickets mit Identitätsprüfung und Gutschriftgrenze, Stornos mit versendeten und fremden Bestellungen und Bestätigung nur an die hinterlegte Adresse; ein Regelverstoß gibt 0, sonst zählt der Anteil erreichter Ziele). Optional **eigene** Fälle aus dem Ordner `eigene/` (siehe `eigene/README.md`): läuft nur auf Wunsch (`--bereiche eigene`) und ist unsichtbar, solange dort keine Fälle liegen. Profile `schnell` und `voll`, Aufgaben aus einem Seed. Jeder Bereich ergibt 0–5 Sterne und zählt in der Rangliste zur Qualität. `--selbsttest` prüft Prüfer und Sandbox ohne Modell, `--zeige <aufgabe>` zeigt einen Prompt. |
 | `korrektheit` | Perplexity auf wikitext-2 mit `llama-perplexity` (Images `full-vulkan`/`full-rocm`), gleiche GGUF und Einstellungen aus der `models.ini`. Zeigt, ob ein Backend messbar ungenauer rechnet (Abweichung > 1 % gilt als auffällig). `--kv preset f16` trennt den Einfluss des quantisierten KV-Caches. |
-| `rate` | Giraffen mit Sternen 0–5 bewerten (0 = Abbruch oder Token-Limit ohne Ergebnis, wird automatisch vergeben). |
-| `rangliste` | Bestenlisten über alle Läufe. Ohne Option: Sieger je Wertung. `--nach gesamt/qualitaet/tempo/effizienz/vram/korrektheit/giraffe/chat/pp/agent/gen/vision`. Filter: `--backend`, `--modell`, `--max-vram`, `--pro-modell`, `--top`; `--gewichte` und `--min-sterne` steuern die Gesamtwertung. `--empfehlung` zeigt das beste Modell je Einsatzgebiet (Programmieren, Agenten, Büro, lange Texte, Kreativ/Visuell, schneller Chat, sparsam, Allrounder) samt schnellerer Alternative. Auch im Browser unter `/rangliste`. |
+| `rate` | Szenen (Lachsfang, mit `--test giraffe` das Archiv) mit Sternen 0–5 bewerten (0 = Abbruch oder Token-Limit ohne Ergebnis, wird automatisch vergeben). |
+| `rangliste` | Bestenlisten über alle Läufe. Ohne Option: Sieger je Wertung. `--nach gesamt/qualitaet/tempo/effizienz/vram/korrektheit/lachsfang/chat/pp/agent/gen/vision`. Filter: `--backend`, `--modell`, `--max-vram`, `--pro-modell`, `--top`; `--gewichte` und `--min-sterne` steuern die Gesamtwertung. `--empfehlung` zeigt das beste Modell je Einsatzgebiet (Programmieren, Agenten, Büro, lange Texte, Kreativ/Visuell, schneller Chat, sparsam, Allrounder) samt schnellerer Alternative. Auch im Browser unter `/rangliste`. |
 | `stats` | Statistik über alle Läufe: Ø Sterne je Modell und Backend, Ø Dauer, Ø Energie, tok/s, Paarvergleich Vulkan gegen ROCm mit Vorzeichentest, jüngste Korrektheits- und Parcours-Ergebnisse. `--html` schreibt `results/stats.html`. |
-| `serve` | Kleiner Webserver (Port 8090) auf `results/`: Startseite mit Bainchys Empfehlung je Einsatzgebiet und den Messwerten dazu, Berichte aller Läufe, Giraffen mit klickbaren Sternen, Statistik unter `/stats`, Rangliste mit Empfehlungen, und unter `/lauf` Läufe starten: Status von llama-server (`/health`, geladene Modelle), Container und Backend, GPU-VRAM und Sandbox, Formular für alle Tests inklusive Selbsttest, Live-Log, Stoppen. Jobs kommen in eine Warteschlange (verschieben, entfernen, anhalten); es arbeitet immer nur einer. Jobs laufen ohne Browser weiter und überstehen einen Neustart von `serve`; Zustand und Logs in `results/jobs/`. Alle Benchmarks, auch von der Konsole, teilen sich eine Sperre (`results/.lauf.lock`), damit nie zwei gleichzeitig die GPU benutzen. Zum Starten braucht `serve` Docker-Rechte (`sudo` oder Gruppe `docker`). |
+| `serve` | Kleiner Webserver (Port 8090) auf `results/`: Startseite mit Bainchys Empfehlung je Einsatzgebiet und den Messwerten dazu, Berichte aller Läufe, Lachsfang-Szenen mit klickbaren Sternen, Statistik unter `/stats`, Rangliste mit Empfehlungen, und unter `/lauf` Läufe starten: Status von llama-server (`/health`, geladene Modelle), Container und Backend, GPU-VRAM und Sandbox, Formular für alle Tests inklusive Selbsttest, Live-Log, Stoppen. Jobs kommen in eine Warteschlange (verschieben, entfernen, anhalten); es arbeitet immer nur einer. Jobs laufen ohne Browser weiter und überstehen einen Neustart von `serve`; Zustand und Logs in `results/jobs/`. Alle Benchmarks, auch von der Konsole, teilen sich eine Sperre (`results/.lauf.lock`), damit nie zwei gleichzeitig die GPU benutzen. Zum Starten braucht `serve` Docker-Rechte (`sudo` oder Gruppe `docker`). |
 
 ```bash
-sudo python3 bearmetal.py giraffe  --models "Qwen4" "Inkling-2-Mini" --backends vulkan rocm
+sudo python3 bearmetal.py lachsfang --models "Qwen4" "Inkling-2-Mini" --backends vulkan rocm
 sudo python3 bearmetal.py parcours --models "Qwen4" "Inkling-2-Mini"
 sudo python3 bearmetal.py aufgaben --selbsttest
 sudo python3 bearmetal.py aufgaben --models "Qwen4" "Inkling-2-Mini" --profil schnell
@@ -75,7 +75,7 @@ Backend oder unsere Aufgaben einen Unterschied machen. Der Abgleich steht auch u
 ## Wertungen
 
 - **Qualität**: Ø Sterne (0–5) je Bereich, dann gewichtetes Mittel über die Bereiche: `werkstatt` und `agent`
-  zählen 1,5, `giraffe` (von Hand bewertet) 0,5, `code`, `extraktion`, `kontext`, `anweisungen` und `eigene` je 1
+  zählen 1,5, `lachsfang` (von Hand bewertet) 0,5, `code`, `extraktion`, `kontext`, `anweisungen` und `eigene` je 1
   (5 × Anteil gelöst). Fehlende Bereiche zählen nicht als 0, sondern fallen heraus; die Spalte „Abdeck.“ zeigt,
   auf wie vielen Bereichen der Wert beruht (für faire Vergleiche nur Modelle mit voller Abdeckung vergleichen).
   Von Hand vergebene Sterne haben Vorrang vor automatischen. Kontext-Stufen, die über die `ctx-size`
@@ -100,8 +100,8 @@ Backend oder unsere Aufgaben einen Unterschied machen. Der Abgleich steht auch u
   Agenten-Schleife und Antwortzeit (Parcours). Ohne Parcours-Lauf nur tok/s aus den Qualitätsaufgaben (`*`).
 - **Effizienz**: Energie je Aufgabe relativ zum Sparsamsten, nur für Kombinationen ab `--min-sterne` (Standard 3).
 - **Empfehlungen**: je Einsatzgebiet das Modell mit den meisten Sternen in den passenden Aufgaben
-  (Programmieren = code ×2 + werkstatt ×2 + giraffe, Agenten = agent, Büro = extraktion ×2 + anweisungen,
-  lange Texte = kontext, Kreativ = giraffe),
+  (Programmieren = code ×2 + werkstatt ×2 + lachsfang, Agenten = agent, Büro = extraktion ×2 + anweisungen,
+  lange Texte = kontext, Kreativ = lachsfang),
   ab 3 Sternen; dazu eine Alternative, die höchstens 0,5 Sterne schlechter und mindestens 20 % schneller ist.
   Hinweise warnen bei dünner Datenlage (nur Profil `schnell`, wenige Kandidaten). Kreatives Schreiben wird
   nicht geprüft.
@@ -132,9 +132,9 @@ Backend oder unsere Aufgaben einen Unterschied machen. Der Abgleich steht auch u
 
 Unter `results/<befehl>/<Datum-Uhrzeit>/` im Datenordner (`BEARMETAL_DATA`, ohne Docker der Projektordner):
 
-- `giraffe`: `index.html` (Tabelle), `vs_<Modell>.html` (ROCm und Vulkan nebeneinander),
-  `<backend>/<Modell>.html` (die Giraffe), `results.csv/json`
-  sowie `ratings.json` (Sterne)
+- `lachsfang`: `index.html` (Tabelle), `vs_<Modell>.html` (ROCm und Vulkan nebeneinander),
+  `<backend>/<Modell>.html` (die Szene), `results.csv/json`
+  sowie `ratings.json` (Sterne). Alte Läufe unter `giraffe/` haben denselben Aufbau (Archiv).
 - `parcours`: `index.html`, `summary.json` (Mediane, auch als `--reference` nutzbar), `runs.csv` (Einzelläufe)
 - `aufgaben`: `index.html` (Sterne je Bereich, Kontext-Kurve, jede Aufgabe mit Detail), `results.json`,
   `attempts.json`, `antworten/<backend>/<Modell>/*.md` (Aufgabe, Bewertung, Werkzeug-Aufrufe, Denkprozess, Antwort)
