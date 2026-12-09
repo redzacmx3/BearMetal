@@ -5,6 +5,7 @@ Startet einen kleinen Webserver auf dem Ergebnisordner:
   /berichte     alle Läufe und ihre Berichte
   /lachsfang/<lauf>/  Szenen eines Laufs mit klickbaren Sternen (0–5), wird sofort gespeichert
   /giraffe/<lauf>/    archivierte Giraffen-Läufe (ansehen und bewerten, zählen nicht mehr)
+  /schreiben/<lauf>/  Texte blind bewerten: ohne Modellnamen, zufällige Reihenfolge, Aufdecken per Knopf
   /stats        Statistik (wie bearmetal.py stats)
   /rangliste    Bestenlisten mit Filtern und Empfehlungen je Einsatzgebiet
   /lauf         Läufe in eine Warteschlange stellen (Aufgaben, Lachsfang, Parcours, Korrektheit, Selbsttest),
@@ -32,7 +33,7 @@ from urllib.parse import quote
 
 from . import jobs, rangliste, start, ui
 from . import ratings as rt
-from . import stats, szene
+from . import schreiben, stats, szene
 from .common import slug
 from .lauf_page import PAGE as LAUF_PAGE
 
@@ -61,9 +62,9 @@ def _run_label(name):
 
 SCRIPT = """<script>
 async function rate(el, stars){
-  const td = el.closest('td'); const d = td.dataset;
+  const td = el.closest('.st'); const d = td.dataset;
   const r = await fetch('/api/rate', {method:'POST', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({test:d.test, run:d.run, model:d.model, backend:d.backend, stars})});
+    body: JSON.stringify({test:d.test, run:d.run, model:d.model, backend:d.backend, fall:d.fall||null, stars})});
   const j = await r.json(); if(!r.ok){alert(j.error); return;}
   paint(td, j.stars, j.source);
 }
@@ -72,21 +73,23 @@ function paint(td, stars, source){
     const v = +b.dataset.v;
     b.classList.toggle('on', stars!==null && (v===0 ? stars===0 : v<=stars));
   });
-  td.querySelector('.src').textContent = source==='auto' ? 'auto' : (stars===null ? 'unbewertet' : '');
+  td.querySelector('.src').textContent = source==='auto' ? 'auto' : source==='gedeckelt' ? 'gedeckelt (Vorgabe verfehlt)'
+    : (stars===null ? 'unbewertet' : '');
 }
-document.querySelectorAll('td.st').forEach(td=>paint(td, td.dataset.stars==='' ? null : +td.dataset.stars, td.dataset.source));
+document.querySelectorAll('.st').forEach(td=>paint(td, td.dataset.stars==='' ? null : +td.dataset.stars, td.dataset.source));
 </script>"""
 
 
-def stars_widget(kind, run, row, stars, source):
+def stars_widget(kind, run, row, stars, source, tag="td"):
     skala = rt.SKALEN[kind]
     btns = '<button class="zero" data-v="0" title="0 – Abbruch/Token-Limit" onclick="rate(this,0)">0</button>'
     btns += "".join(f'<button data-v="{i}" title="{i} – {html.escape(skala[i])}" onclick="rate(this,{i})">★</button>'
                     for i in range(1, 6))
     btns += '<button title="Bewertung löschen" onclick="rate(this,null)" style="font-size:.85rem;color:var(--muted)">×</button>'
-    return (f'<td class="st" data-test="{kind}" data-run="{html.escape(run)}" data-model="{html.escape(row["model"])}" '
-            f'data-backend="{html.escape(row["backend"])}" data-stars="{"" if stars is None else stars}" '
-            f'data-source="{source or ""}">{btns}<span class="src"></span></td>')
+    fall = f' data-fall="{html.escape(row["fall"])}"' if row.get("fall") else ""
+    return (f'<{tag} class="st" data-test="{kind}" data-run="{html.escape(run)}" data-model="{html.escape(row["model"])}" '
+            f'data-backend="{html.escape(row["backend"])}"{fall} data-stars="{"" if stars is None else stars}" '
+            f'data-source="{source or ""}">{btns}<span class="src"></span></{tag}>')
 
 
 def szene_page(kind: str, run: str) -> str:
@@ -117,6 +120,61 @@ def szene_page(kind: str, run: str) -> str:
                    "berichte", SERVE_CSS)
 
 
+SCHREIBEN_CSS = (".txt{white-space:pre-wrap;font-family:Georgia,'Times New Roman',serif;font-size:1.02rem;line-height:1.55;"
+                 "background:var(--card2);border:1px solid var(--border);border-radius:10px;padding:.9rem 1rem;"
+                 "max-height:32rem;overflow:auto}.texte{display:grid;grid-template-columns:repeat(auto-fill,minmax(24rem,1fr));gap:1rem}"
+                 ".texte .card{margin:0;display:flex;flex-direction:column;gap:.5rem}.vg{font-size:.85rem;margin:0;padding-left:1.1rem}"
+                 ".vg li.no{color:var(--bad)}.vg li.ja{color:var(--muted)}.wer{font-size:.85rem}"
+                 "body:not(.auf) .wer{display:none}.fallkopf{display:flex;gap:1rem;align-items:baseline;flex-wrap:wrap}"
+                 "@media (max-width:820px){.texte{grid-template-columns:1fr}}")
+
+
+def schreiben_page(run: str) -> str:
+    """Blind bewerten: je Auftrag alle Texte ohne Namen, Reihenfolge je Lauf und Auftrag fest gemischt."""
+    import random
+    d = RESULTS / "schreiben" / run
+    rows, rat = rt.load_rows(d), rt.load(d)
+    offen = 0
+    teile = []
+    for fall in schreiben.FAELLE:
+        fr = [r for r in rows if r.get("fall") == fall["id"]]
+        if not fr:
+            continue
+        random.Random(f"{run}/{fall['id']}").shuffle(fr)
+        karten = []
+        for i, r in enumerate(fr):
+            stars, src = rt.effective(r, rat)
+            offen += stars is None
+            try:
+                text = (d / r["datei"]).read_text(encoding="utf-8") if r.get("datei") else ""
+            except OSError:
+                text = ""
+            if not text:
+                grund = r.get("error") or ("Token-Limit" if r.get("finish") == "length" else "keine Antwort")
+                text_html = f"<p class=muted>Kein Text ({html.escape(grund)}).</p>"
+            else:
+                text_html = f"<div class=txt>{html.escape(text)}</div>"
+            vg = "".join(f"<li class={'ja' if v['ok'] else 'no'}>{'✓' if v['ok'] else '✗'} {html.escape(v['text'])}</li>"
+                         for v in r.get("vorgaben", []))
+            dauer = (r["wall_s"] - r["load_s"]) / 60 if r.get("load_s") is not None else None
+            wer = (f"<span class=wer>{html.escape(r['model'])} {ui.be(r['backend'])} · {r.get('woerter', '–')} Wörter"
+                   f" · {stats.f(dauer)} min · {r.get('tg_tok_s', '–')} tok/s</span>")
+            karten.append(f"<div class=card><div class=fallkopf><b>Text {chr(65 + i)}</b>{wer}</div>{text_html}"
+                          + (f"<ul class=vg>{vg}</ul>" if vg else "")
+                          + stars_widget("schreiben", run, r, stars, src, "div") + "</div>")
+        teile.append(f"<h2>{html.escape(fall['titel'])}</h2><details><summary class=muted>Auftrag</summary>"
+                     f"<div class=txt style='font-family:inherit'>{html.escape(fall['prompt'])}</div></details>"
+                     f"<div class=texte>{''.join(karten)}</div>")
+    legend = " · ".join(f"{k} = {v}" for k, v in rt.SKALEN["schreiben"].items())
+    kopf = (f"<h1>Schreiben {_run_label(run)}</h1>"
+            "<p class=card>Blind bewerten: Die Texte stehen ohne Modellnamen in zufälliger Reihenfolge. Erst lesen und "
+            "Sterne vergeben, dann aufdecken. <button onclick=\"document.body.classList.toggle('auf')\">Aufdecken / verbergen</button>"
+            + (f" · <b class=warn>{offen} unbewertet</b>" if offen else " · alles bewertet") + "</p>"
+            f"<p class=muted style='font-size:.9rem'>Sterne: {html.escape(legend)}. Die Formvorgaben deckeln: eine "
+            "verfehlt höchstens 3, mehrere höchstens 1. Antippen speichert sofort.</p>")
+    return ui.page(f"Schreiben {run}", kopf + "".join(teile) + SCRIPT, "berichte", SERVE_CSS + SCHREIBEN_CSS)
+
+
 def berichte() -> str:
     q = jobs.queue_view()
     run = next((j for j in q["jobs"] if j["status"] == "läuft"), None)
@@ -131,7 +189,8 @@ def berichte() -> str:
              "<div class=quick><a class='btn primary' href='/lauf'>Lauf einreihen</a>"
              "<a class=btn href='/rangliste'>Rangliste und Empfehlungen</a><a class=btn href='/stats'>Statistik</a></div>"
              "<div class=runs>"]
-    for kind, title in (("aufgaben", "Aufgaben"), ("lachsfang", "Lachsfang"), ("parcours", "Parcours"),
+    for kind, title in (("aufgaben", "Aufgaben"), ("lachsfang", "Lachsfang"), ("schreiben", "Schreiben"),
+                        ("parcours", "Parcours"),
                         ("korrektheit", "Korrektheit"), ("giraffe", "Giraffen (Archiv)")):
         runs = sorted((p for p in (RESULTS / kind).glob("*") if p.is_dir()), reverse=True)
         if not runs:
@@ -141,7 +200,7 @@ def berichte() -> str:
             rows = rt.load_rows(p)
             models = list(dict.fromkeys(r["model"] for r in rows))
             info = f"{len(models)} Modell{'e' if len(models) != 1 else ''}"
-            if kind in szene.SZENEN:
+            if kind in szene.SZENEN or kind == "schreiben":
                 rat = rt.load(p)
                 open_ = sum(rt.effective(r, rat)[0] is None for r in rows)
                 href = f"/{kind}/{p.name}/"
@@ -241,6 +300,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.send_json(200, jobs.job_view((q.get("id") or [None])[0]))
         if path.rstrip("/") == "/rangliste":
             return self.send_text(200, ranking_page(urllib.parse.urlparse(self.path).query))
+        m = re.fullmatch(r"/schreiben/([^/]+)/(index\.html)?", path)
+        if m and RUN_RE.match(m.group(1)) and (RESULTS / "schreiben" / m.group(1) / "results.json").exists():
+            return self.send_text(200, schreiben_page(m.group(1)))
         m = re.fullmatch(r"/(lachsfang|giraffe)/([^/]+)/(index\.html)?", path)
         if m and RUN_RE.match(m.group(2)) and (RESULTS / m.group(1) / m.group(2) / "results.json").exists():
             return self.send_text(200, szene_page(m.group(1), m.group(2)))
@@ -272,17 +334,19 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             p = self.read_json()
             run, model, backend, stars = p["run"], p["model"], p["backend"], p.get("stars")
             kind = p.get("test") or "giraffe"  # ältere Seiten schicken keinen Test mit
-            if kind not in szene.SZENEN:
+            if kind not in szene.SZENEN and kind != "schreiben":
                 raise ValueError("Unbekannter Test")
             d = RESULTS / kind / run
             if not RUN_RE.match(run) or not (d / "results.json").exists():
                 raise ValueError("Unbekannter Lauf")
-            row = next((r for r in rt.load_rows(d) if r["model"] == model and r["backend"] == backend), None)
+            fall = p.get("fall") or None
+            row = next((r for r in rt.load_rows(d)
+                        if r["model"] == model and r["backend"] == backend and r.get("fall") == fall), None)
             if row is None:
                 raise ValueError("Unbekannte Kombination")
             if stars is not None and (not isinstance(stars, int) or not 0 <= stars <= 5):
                 raise ValueError("Sterne müssen 0–5 sein")
-            rt.save(d, model, backend, stars)
+            rt.save(d, model, backend, stars, fall)
             jobs._owner_fix(d / "ratings.json")
             eff, src = rt.effective(row, rt.load(d))
             return self.send_text(200, json.dumps({"stars": eff, "source": src}), "application/json")

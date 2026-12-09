@@ -9,8 +9,9 @@ passen auf diesen Server für diese Arbeit?** Darum gilt:
 
 - Gemessen wird der echte Betrieb (Router-Modus, `models.ini`, Quantisierung, Kontextgröße).
 - Aufgaben sind **deutsch und alltagsnah**: Büro-Dokumente, Kundendienst, kleine Projekte.
-- Alles wird **automatisch per Code geprüft**. Kein Sprachmodell bewertet ein anderes. Ausnahme ist der
-  Lachsfang, der von Hand Sterne bekommt und deshalb nur halb zählt.
+- Alles wird **automatisch per Code geprüft**. Kein Sprachmodell bewertet ein anderes. Ausnahmen sind der
+  Lachsfang und das Schreiben, die von Hand Sterne bekommen und deshalb nur halb zählen. Texte werden blind
+  bewertet (ohne Modellnamen, zufällige Reihenfolge), damit der Name das Urteil nicht färbt.
 - Aufgaben entstehen aus einem **Seed** neu. Kein Modell kann sie aus dem Training kennen.
 
 ## Bereiche (Satz v3)
@@ -25,6 +26,7 @@ passen auf diesen Server für diese Arbeit?** Darum gilt:
 | `werkstatt` | 2 | Python-Projekt mit elf Modulen und einer Meldung aus Nutzersicht; das Modell arbeitet mit `shell` und `datei_schreiben`. Zwei leichte Fälle und vier schwere: Ursache in einem Helfer statt im gemeldeten Modul, derselbe Fehler an zwei Stellen, eine naheliegende Korrektur, die einen vorhandenen Test bricht, ein kleines Feature nach Vorgabe | nur bestanden, wenn fail-to-pass **und** pass-to-pass grün sind; veränderte Tests geben 0; bis 40 Schritte |
 | `eigene` | Prüfsumme | eigene Fälle aus `eigene/` | je nach Prüfart (enthält, exakt, Zahl, Regex, JSON, Python) |
 | `lachsfang` | – | Three.js-Szene aus einem Prompt: Bär fängt springende Lachse am Wasserfall | Sterne von Hand, Gewicht 0,5 |
+| `schreiben` | – | Kurzgeschichte, Akrostichon-Gedicht, Werbetext, persönlicher Brief, je mit 4–5 prüfbaren Vorgaben | Sterne von Hand, blind; verfehlte Vorgaben deckeln (eine: höchstens 3, mehrere: höchstens 1); Gewicht 0,5 |
 
 Der frühere Giraffen-Test (angelehnt an giraffebench.net) passt nicht mehr zum Bären und ist seit 0.2.0
 archiviert: Die Läufe bleiben ansehbar und bewertbar, zählen aber nicht mehr in Qualität und Empfehlungen.
@@ -51,7 +53,7 @@ Profil. Belastbare Aussagen (Schwankung, Konstanz) gibt es nur mit `voll`.
 
 - **Sterne je Bereich:** 5 × Anteil der Punkte.
 - **Qualität:** gewichtetes Mittel der Bereiche. `werkstatt` und `agent` zählen 1,5, weil sie dem echten
-  Einsatz am nächsten kommen und schwer zu „erraten“ sind; `lachsfang` 0,5; alle anderen 1. Fehlende Bereiche
+  Einsatz am nächsten kommen und schwer zu „erraten“ sind; `lachsfang` und `schreiben` je 0,5; alle anderen 1. Fehlende Bereiche
   zählen nicht als 0, sie fallen heraus. Die Spalte **Abdeck.** zeigt, auf wie vielen Bereichen der Wert beruht.
   Einträge mit weniger als der Hälfte (markiert mit `!`) stehen in Qualität, Gesamt, Effizienz und den
   Empfehlungen „Schneller Chat“, „Sparsam“ und „Allrounder“ hinter gut abgedeckten. Reine Tempo-Wertungen
@@ -61,7 +63,7 @@ Profil. Belastbare Aussagen (Schwankung, Konstanz) gibt es nur mit `voll`.
 - **Effizienz:** Energie je Aufgabe relativ zum Sparsamsten, erst ab 3 Sternen.
 - **Gesamt:** Qualität 50 %, Tempo 30 %, Effizienz 20 %.
 - **Empfehlungen:** je Einsatzgebiet eine gewichtete Auswahl der Bereiche, z. B. Programmieren =
-  code ×2 + werkstatt ×2 + lachsfang ×1, Büro = extraktion ×2 + anweisungen ×1. Dazu eine schnellere
+  code ×2 + werkstatt ×2 + lachsfang ×1, Büro = extraktion ×2 + anweisungen ×1, Kreativ = schreiben ×1 + lachsfang ×1. Dazu eine schnellere
   Alternative (höchstens 0,5 Sterne schlechter, mindestens 20 % schneller).
 
 ## Statistik
@@ -103,6 +105,7 @@ ein grober Hinweis.
 - Wenige Aufgaben je Bereich. Kleine Unterschiede (unter dem ±-Wert) sind nicht belastbar.
 - Starke Modelle stoßen in manchen Bereichen an die Decke (5,0). Dann muss der Bereich schwerer werden
   (neue Version).
-- Kreatives Schreiben und Vision werden nicht automatisch geprüft.
+- Vision wird nicht geprüft. Kreatives Schreiben wird von Hand bewertet und misst damit deinen Geschmack, nicht
+  einen allgemeinen Maßstab; die Formvorgaben sind der objektive Teil.
 - Thinking-Modelle können sich in langen Denkphasen verlieren; das zählt als Fehler, weil es im Alltag
   genauso stört.

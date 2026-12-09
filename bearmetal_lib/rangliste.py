@@ -11,7 +11,7 @@ Wertungen (--nach):
               Wer liefert brauchbare Ergebnisse mit dem wenigsten Strom?
   vram        geringster VRAM-Bedarf (Spitze bei vollem Kontext)
   korrektheit kleinste Perplexity-Abweichung zu Vulkan (KV wie in der models.ini)
-  <aufgabe>   eine Qualitätsaufgabe, z. B. werkstatt oder lachsfang (Sterne, dann Dauer)
+  <aufgabe>   eine Qualitätsaufgabe, z. B. werkstatt, schreiben oder lachsfang (Sterne, dann Dauer)
   chat, pp, agent, gen, vision   eine Parcours-Disziplin
 
 Mit --empfehlung: Empfehlung je Einsatzgebiet (Programmieren, Agenten, Büro, lange Texte, Kreativ/Visuell,
@@ -46,7 +46,7 @@ VERSIONEN_GEWERTET = {}
 # Bereiche zählen nicht als 0, sie fallen heraus; die Spalte „Abdeck.“ zeigt, auf wie vielen Bereichen der Wert
 # beruht. Unbekannte Bereiche (z. B. alte Aufgaben) zählen 1.
 GEWICHTE = {"werkstatt": 1.5, "agent": 1.5, "code": 1.0, "extraktion": 1.0, "kontext": 1.0, "anweisungen": 1.0,
-            "eigene": 1.0, "lachsfang": 0.5}
+            "eigene": 1.0, "lachsfang": 0.5, "schreiben": 0.5}
 FEHLT_AKTUELL = set()  # (Modell, Backend, Bereich): nur ältere Versionen vorhanden, daher nicht gewertet
 PERF_KINDS = {"parcours", "korrektheit"}
 ARCHIV_KINDS = {"giraffe"}  # bleiben gespeichert und ansehbar, zählen aber nicht mehr (ersetzt durch lachsfang)
@@ -400,8 +400,10 @@ EINSATZ = [
      "(Formvorgaben einhalten)"),
     ("lange_texte", "Lange Texte & Recherche", "in langen Dokumenten Fakten finden und verknüpfen",
      {"kontext": 1}, "kontext", "Kontext-Leiter bis 120k Tokens"),
-    ("kreativ", "Kreativ & Visuell", "Szenen als Code, Gestaltung", {"lachsfang": 1}, "lachsfang",
-     "nur der Lachsfang (Three.js-Szene, Sterne von Hand); kreatives Schreiben wird nicht geprüft"),
+    ("kreativ", "Kreativ & Visuell", "Texte schreiben, Szenen als Code", {"schreiben": 1, "lachsfang": 1},
+     ("schreiben", "lachsfang"),
+     "Schreiben (Geschichte, Gedicht, Werbetext, Brief; blind von Hand bewertet, Formvorgaben deckeln) und "
+     "Lachsfang (Three.js-Szene, Sterne von Hand)"),
 ]
 _DUENN = "Qualität beruht auf weniger als der Hälfte der Bereiche, noch unsicher"
 ABSTAND = 0.5   # Sterne, um die eine schnellere Alternative schlechter sein darf
@@ -431,17 +433,28 @@ def empfehlungen(entries, per_model=False) -> list:
                 keep.append(e)
         return keep
 
-    for key, titel, frage, gew, kern, basis in EINSATZ:
-        cands = [(e, _score(e, gew)) for e in entries if e["aufgaben"].get(kern) is not None]
+    for key, titel, frage, gew, kerne, basis in EINSATZ:
+        # mehrere Kernaufgaben (Kreativ): Kandidat ist, wer eine davon hat; Zeiten werden summiert
+        kerne = kerne if isinstance(kerne, tuple) else (kerne,)
+        kern = kerne[0]
+
+        def da(e):
+            return tuple(k for k in kerne if e["aufgaben"].get(k) is not None)
+
+        def dauer(e):
+            ts = [e["dauer"].get(k) for k in da(e)]
+            return sum(ts) if ts and None not in ts else None
+
+        cands = [(e, _score(e, gew)) for e in entries if da(e)]
         cands = [(e, sc) for e, sc in cands if sc is not None]
         rec = {"key": key, "titel": titel, "frage": frage, "basis": basis, "best": None, "alt": None, "hinweis": ""}
         if not cands:
-            rec["hinweis"] = f"Noch keine Ergebnisse für {kern}" + (
+            rec["hinweis"] = f"Noch keine Ergebnisse für {' oder '.join(kerne)}" + (
                 " – mit bearmetal.py aufgaben --bereiche agent messen." if kern == "agent" else
-                " – auf Lauf den Lachsfang einreihen." if kern == "lachsfang" else ".")
+                " – auf Lauf Schreiben oder den Lachsfang einreihen." if key == "kreativ" else ".")
             out.append(rec)
             continue
-        cands.sort(key=lambda c: (-c[1], c[0]["dauer"].get(kern, 1e9)))
+        cands.sort(key=lambda c: (-c[1], dauer(c[0]) or 1e9))
         order = one_per_model([e for e, _ in cands])
         sc = dict((id(e), s) for e, s in cands)
         best = order[0]
@@ -451,12 +464,13 @@ def empfehlungen(entries, per_model=False) -> list:
             out.append(rec)
             continue
         rec.update(best=best, wert=f"{sc[id(best)]:.1f} ★")
-        t_best = best["dauer"].get(kern)
+        t_best = dauer(best)
         alts = [e for e in order[1:] if e["model"] != best["model"] and sc[id(e)] >= max(MIN_EMPF, sc[id(best)] - ABSTAND)
-                and e["dauer"].get(kern) is not None and t_best and e["dauer"][kern] < 0.8 * t_best]
+                and da(e) == da(best) and dauer(e) is not None and t_best and dauer(e) < 0.8 * t_best]
         if alts:
-            a = min(alts, key=lambda e: e["dauer"][kern])
-            rec.update(alt=a, alt_label="schneller", alt_grund=f"{sc[id(a)]:.1f} ★ in {a['dauer'][kern]:.1f} statt {t_best:.1f} min")
+            a = min(alts, key=dauer)
+            rec.update(alt=a, alt_label="schneller", alt_grund=f"{sc[id(a)]:.1f} ★ in {dauer(a):.1f} statt {t_best:.1f} min")
+        kern = da(best)[0]
         n = best["n_aufgaben"].get(kern, 0)
         fehlend = [t for t in gew if best["aufgaben"].get(t) is None]
         notes = []

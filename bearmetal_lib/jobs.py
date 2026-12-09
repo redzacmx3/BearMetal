@@ -20,7 +20,7 @@ from .aufgaben.sandbox import IMAGE
 from .common import DEFAULT_MODELS, RESULTS, ROOT, lock_holder, owner_ids, read_mib
 
 JOBS = RESULTS / "jobs"
-BEFEHLE = ["aufgaben", "lachsfang", "parcours", "korrektheit"]
+BEFEHLE = ["aufgaben", "lachsfang", "schreiben", "parcours", "korrektheit"]
 MODEL_RE = re.compile(r"^[\w .:+/()-]{1,80}$")
 SAETZE = ["aktuell", "v2"]
 MAX_TOKENS = [8192, 16384, 32768, 65536]
@@ -269,7 +269,7 @@ def _ergebnis(j):
     for ln in reversed(lines):
         m = re.search(r"results[/\\](\w+)[/\\](\d{8}-[\d-]+)", ln)
         if m:
-            return f"/{m.group(1)}/{m.group(2)}/" + ("" if m.group(1) in ("lachsfang", "giraffe") else "index.html")
+            return f"/{m.group(1)}/{m.group(2)}/" + ("" if m.group(1) in ("lachsfang", "giraffe", "schreiben") else "index.html")
     return None
 
 

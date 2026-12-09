@@ -34,6 +34,7 @@ BODY = r"""<h1>Lauf starten</h1>
 <fieldset><legend>Test</legend>
 <label><input type=radio name=befehl value=aufgaben checked> Aufgaben <small>(Code, Extraktion, Kontext, Agent, Anweisungen, Werkstatt)</small></label>
 <label><input type=radio name=befehl value=lachsfang> Lachsfang <small>(Szene als Code)</small></label>
+<label><input type=radio name=befehl value=schreiben> Schreiben <small>(Geschichte, Gedicht, Werbetext, Brief; blind von Hand bewerten, ein Backend reicht)</small></label>
 <label><input type=radio name=befehl value=parcours> Parcours <small>(Tempo)</small></label>
 <label><input type=radio name=befehl value=korrektheit> Korrektheit <small>(Perplexity)</small></label>
 </fieldset>
@@ -107,7 +108,8 @@ async function loadStatus(){
   }
 }
 function showOpts(){ const b = document.querySelector('input[name=befehl]:checked').value;
-  $('#opt_aufgaben').classList.toggle('hide', b !== 'aufgaben'); $('#opt_parcours').classList.toggle('hide', b !== 'parcours'); }
+  $('#opt_aufgaben').classList.toggle('hide', b !== 'aufgaben'); $('#opt_parcours').classList.toggle('hide', b !== 'parcours');
+  if (b === 'schreiben') document.querySelector('input[name=b][value=rocm]').checked = false; }
 document.querySelectorAll('input[name=befehl]').forEach(r => r.onchange = showOpts);
 const vals = n => [...document.querySelectorAll(`input[name=${n}]:checked`)].map(c => c.value);
 async function api(path, body){

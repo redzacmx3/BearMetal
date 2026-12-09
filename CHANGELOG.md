@@ -1,5 +1,15 @@
 # Änderungen
 
+## 0.3.0 · 09.12.2026: Schreiben
+
+- **Neuer Test `schreiben`:** kreatives Schreiben auf Deutsch mit vier Aufträgen (Kurzgeschichte, Akrostichon-
+  Gedicht, Werbetext, persönlicher Brief). Formvorgaben prüft der Code; die Qualität wird **blind** von Hand
+  bewertet (`/schreiben/<lauf>/`: ohne Modellnamen, zufällige Reihenfolge, Aufdecken per Knopf). Verfehlte
+  Vorgaben deckeln die Sterne. Gewicht 0,5, Standard nur Vulkan, mit `--selbsttest` und `--zeige`.
+- **Kreativ & Visuell** beruht jetzt auf Schreiben und Lachsfang; eine Empfehlung gibt es, sobald eins von beiden
+  gemessen ist.
+- `rate --test schreiben "Modell|backend|auftrag=4"` bewertet Texte auf der Kommandozeile.
+
 ## 0.2.0 · 08.12.2026: BearMetal
 
 - **Neuer Name:** aus `baenchie` wird **BearMetal** (`bearmetal.py`, Paket `bearmetal_lib`). Maskottchen ist

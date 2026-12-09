@@ -3,10 +3,11 @@
 
 Befehle:
   lachsfang    Szene als Code: Bär fängt Lachse (Three.js), Ergebnis als HTML-Galerie
+  schreiben    Kreatives Schreiben: vier Texte, Vorgaben automatisch geprüft, Qualität blind von Hand
   parcours     Performance-Parcours: Chat, Prompt-Tempo, Agenten-Schleife, Generierung, Vision
   aufgaben     Automatisch geprüfte Aufgaben: Code, Werkstatt, Extraktion, Kontext, Agent, Anweisungen (0–5 Sterne)
   korrektheit  Perplexity-Vergleich: rechnen Vulkan und ROCm gleich genau?
-  rate         Szenen mit Sternen (0–5) bewerten
+  rate         Szenen und Texte mit Sternen (0–5) bewerten
   rangliste    Bestenlisten und Empfehlungen je Einsatzgebiet, mit Filtern
   stats        Statistik: Ø Sterne, Dauer, Energie, Backend-Vergleich, Korrektheit, Parcours
   abgleich     eigene Rangliste gegen öffentliche Ranglisten (abgleich.json)
@@ -14,6 +15,7 @@ Befehle:
 
 Beispiele (Benchmarks brauchen sudo wegen Docker, rate/rangliste/stats/serve nicht):
   sudo python3 bearmetal.py lachsfang --models "Qwen4" --backends vulkan rocm
+  sudo python3 bearmetal.py schreiben --models "Qwen4" "Inkling-2-Mini"
   sudo python3 bearmetal.py parcours --models "Qwen4" "Inkling-2-Mini"
   sudo python3 bearmetal.py aufgaben --models "Qwen4" --profil schnell
   sudo python3 bearmetal.py korrektheit --models "Qwen4" "Inkling-2-Mini"
@@ -28,9 +30,9 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
-from bearmetal_lib import __version__, abgleich, aufgabenlauf, korrektheit, parcours, rangliste, ratings, serve, stats, szene  # noqa: E402
+from bearmetal_lib import __version__, abgleich, aufgabenlauf, korrektheit, parcours, rangliste, ratings, schreiben, serve, stats, szene  # noqa: E402
 
-COMMANDS = {"lachsfang": szene.main, "parcours": parcours.main, "aufgaben": aufgabenlauf.main, "korrektheit": korrektheit.main,
+COMMANDS = {"lachsfang": szene.main, "schreiben": schreiben.main, "parcours": parcours.main, "aufgaben": aufgabenlauf.main, "korrektheit": korrektheit.main,
             "rate": ratings.main, "rangliste": rangliste.main, "stats": stats.main, "serve": serve.main,
             "abgleich": abgleich.main}
 
