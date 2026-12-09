@@ -155,3 +155,14 @@ Ansehen: `python3 bearmetal.py serve`, dann `http://<server>:8090`. Ohne Anmeldu
   erzeugten Bildern.
 - Grenzen: Schwierigkeits-Leiter, Agenten-Ausdauer (30–50 Schritte), Denk-Budget.
 - Szenario: ein Arbeitsablauf, der alle Fähigkeiten zusammen braucht.
+- **NVIDIA-Karten (CUDA) auf einem zweiten Rechner**, zuerst eine RTX 5080 in einem Windows-PC. BearMetal bleibt
+  auf dem Server und spricht den PC übers Heimnetz an; Prüfung, Sandbox und Oberfläche laufen weiter auf dem Server.
+  1. Geräte einführen: Jedes Ergebnis bekommt ein Gerät (alte Läufe: R9700), dazu eine einstellbare Adresse des
+     llama-servers, das Backend `cuda` und ein Gerätefilter in der Rangliste.
+  2. Helfer für Windows: startet und stoppt `llama-server.exe` (CUDA oder Vulkan), misst VRAM und Leistung über
+     `nvidia-smi`; mit Token geschützt und nur im Heimnetz erreichbar.
+  3. Oberfläche: Geräteauswahl auf `/lauf`, eine Warteschlange je Gerät, Vergleich der Karten.
+
+  **Regel für den Vergleich:** Karten werden nur anhand gleicher Modelle verglichen, also dieselbe GGUF-Datei
+  (gleiche Quantisierung) mit gleicher Kontextgröße und gleichem KV-Cache-Typ. Modelle, die nur auf einer Karte
+  gemessen sind, fließen nicht in den Kartenvergleich ein. Die Auswahl begrenzt die kleinere Karte (RTX 5080: 16 GB).
