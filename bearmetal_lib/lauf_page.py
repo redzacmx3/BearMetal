@@ -1,4 +1,4 @@
-"""Seite /lauf: Serverstatus, Läufe starten und verfolgen."""
+"""Seite /lauf: Läufe starten und verfolgen."""
 
 from . import ui
 
@@ -7,19 +7,22 @@ fieldset{border:1px solid var(--border);border-radius:8px;margin:.5rem 0;padding
 label{margin-right:.9rem;white-space:nowrap;display:inline-block;padding:.12rem 0}
 #models{display:grid;grid-template-columns:repeat(auto-fill,minmax(15rem,1fr));gap:.1rem .6rem}
 #models label{white-space:normal;margin:0}
-#status{margin:.4rem 0 0;padding-left:1.1rem}
-.qi{display:grid;grid-template-columns:7rem 1fr 8rem 5rem auto;gap:.5rem;align-items:center;padding:.45rem .5rem;
-border-top:1px solid var(--border);font-size:.88rem}
+.qi{display:grid;grid-template-columns:6rem 6rem minmax(0,1fr) 7rem 4.5rem 15rem;gap:.6rem;align-items:center;padding:.22rem .5rem;
+border-top:1px solid var(--border);font-size:.86rem}
 .qi:first-child{border-top:0}.qi.sel{background:var(--row);border-radius:8px}
-.qi .cmd{color:var(--muted);font-size:.78rem;word-break:break-word}
-.qi button{font-size:.78rem;padding:.2rem .5rem;margin:.1rem .15rem .1rem 0}
+.qi .e,.qi .d{color:var(--muted);white-space:nowrap}.qi .d{text-align:right}
+.qi .c{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.qi .b{text-align:right;white-space:nowrap}
+.qi.akt{padding:.4rem .5rem}
+.qi button{font-size:.76rem;padding:.1rem .5rem;margin:0 0 0 .2rem}
+#mehr{font-size:.8rem;padding:.2rem .6rem;margin-top:.5rem}
 pre{max-height:32rem;font-size:.8rem;white-space:pre-wrap}
 .hide{display:none}
 .row{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem}
 @media (max-width:820px){
-.qi{grid-template-columns:1fr auto;grid-template-areas:"t s" "c c" "d b";}
-.qi .t{grid-area:t}.qi .s{grid-area:s;text-align:right}.qi .c{grid-area:c}.qi .d{grid-area:d}.qi .b{grid-area:b;text-align:right}
-.qi .e{display:none}
+.qi,.qi.akt{grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"t c s" "e d b";gap:.15rem .6rem;padding:.4rem .3rem}
+.qi .t{grid-area:t}.qi .s{grid-area:s;text-align:right}.qi .c{grid-area:c}.qi .e{grid-area:e}.qi .d{grid-area:d;text-align:left}
+.qi .b{grid-area:b;white-space:normal}.qi button{padding:.3rem .6rem}
 #formbox button{width:100%;margin:.2rem 0}
 label{white-space:normal}
 }
@@ -27,8 +30,7 @@ label{white-space:normal}
 
 BODY = r"""<h1>Lauf starten</h1>
 
-<div class=box><b>Status</b> <button onclick="loadStatus()" style="font-size:.8rem">neu prüfen</button>
-<ul id=status><li>prüfe …</li></ul></div>
+<div class="box hide" id=problem></div>
 
 <div class=box id=formbox>
 <fieldset><legend>Test</legend>
@@ -79,21 +81,15 @@ und auch nach einem Neustart von serve. Von der Konsole gestartete Läufe halten
 <script>
 const $ = s => document.querySelector(s);
 function all_(n, v){ document.querySelectorAll(`input[name=${n}]`).forEach(c => c.checked = v); }
-function li(ok, label, text){ const c = ok===true?'ok':ok===false?'bad':'warn';
-  return `<li><b>${label}:</b> <span class=${c}>${ok===true?'✔':ok===false?'✘':'?'} ${esc(text)}</span></li>`; }
 function esc(s){ return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 function dauer(s){ return s == null ? '' : `${Math.floor(s/3600) ? Math.floor(s/3600)+' h ' : ''}${Math.floor(s/60)%60} min`; }
 let filled = false, shown = null, follow = true, paused = false;
+// Auswahlfelder füllen; die Einzelheiten stehen unter /status, hier nur ein Hinweis, wenn etwas fehlt
 async function loadStatus(){
-  $('#status').innerHTML = '<li>prüfe …</li>';
   const s = await (await fetch('/api/status')).json();
-  const l = s.llama;
-  let h = li(l.ok, 'llama-server', `${l.url} ${l.text}` + (l.geladen && l.geladen.length ? ` · geladen: ${l.geladen.join(', ')}` : '')
-              + (l.ok ? ` · ${s.models.length} Modelle` : ''));
-  h += li(s.docker.ok, 'Docker', s.docker.text + (s.docker.backend ? ` · Backend ${s.docker.backend} (${s.docker.image})` : ''));
-  h += li(s.gpu.ok, 'GPU', s.gpu.text);
-  h += li(s.sandbox.ok ? true : null, 'Code-Sandbox', s.sandbox.text);
-  $('#status').innerHTML = h;
+  const kaputt = [['llama-server', s.llama], ['Docker', s.docker], ['GPU', s.gpu]].filter(([, x]) => !x.ok).map(([n]) => n);
+  $('#problem').classList.toggle('hide', !kaputt.length);
+  $('#problem').innerHTML = `<span class=bad>✘ Nicht bereit: ${kaputt.join(', ')}.</span> <a href="/status">Status ansehen</a>`;
   if (!filled) {
     filled = true;
     const live = new Set(s.models);
@@ -134,7 +130,24 @@ async function moveJob(id, richtung){ if (await api('/api/job/move', {id, richtu
 async function pauseQ(){ if (await api('/api/queue/pause', {an: !paused})) refresh(); }
 function showLog(id){ shown = id; follow = false; refresh(); }
 function cls(st){ return st==='läuft'||st==='wartet'?'warn':st==='fertig'?'ok':'bad'; }
-let timer = null;
+// Laufende und wartende Jobs stehen immer da, beendete einzeilig; ältere erst auf Knopfdruck
+const KURZ = 4;
+let alle = false, timer = null;
+function mehr(){ alle = !alle; refresh(); }
+function zeile(j){
+  const aktiv = j.status === 'läuft' || j.status === 'wartet';
+  let b = '';
+  if (j.ergebnis) b += `<a href="${esc(j.ergebnis)}">Ergebnis</a> `;
+  if (j.status === 'wartet') b += `<button title="nach vorn" onclick="moveJob('${j.id}','hoch')">▲</button><button title="nach hinten" onclick="moveJob('${j.id}','runter')">▼</button>`
+                               + `<button onclick="stopJob('${j.id}',false,false)">entfernen</button>`;
+  if (j.status === 'läuft') b += `<button onclick="stopJob('${j.id}',true,false)">Stoppen</button><button onclick="stopJob('${j.id}',true,true)">Hart beenden</button>`;
+  if (j.status !== 'wartet') b += `<button onclick="showLog('${j.id}')">Log</button>`;
+  const was = [j.modelle.length > 2 ? `${j.modelle.length} Modelle` : j.modelle.join(', '), j.backends.join(' + '), j.profil].filter(Boolean).join(' · ');
+  return `<div class="qi${aktiv ? ' akt' : ''}${j.id===shown ? ' sel' : ''}"><div class=e>${esc(j.erstellt)}</div><div class=t><b>${esc(j.name)}</b></div>`
+    + `<div class=c title="${esc(j.befehl)}">${esc(was)}</div>`
+    + `<div class=s><span class="pill ${cls(j.status)}">${esc(j.status)}</span>${j.blockiert ? `<br><small>${esc(j.blockiert)}</small>` : ''}</div>`
+    + `<div class=d>${dauer(j.dauer_s)}</div><div class=b>${b}</div></div>`;
+}
 async function refresh(){
   clearTimeout(timer);
   const q = await (await fetch('/api/jobs')).json();
@@ -144,17 +157,13 @@ async function refresh(){
   const run = q.jobs.find(j => j.status === 'läuft');
   const lief = q.jobs.find(j => j.dauer_s != null);
   if (follow) shown = run ? run.id : (lief ? lief.id : null);
-  $('#queue').innerHTML = q.jobs.length ? q.jobs.map(j => {
-    let b = `<button onclick="showLog('${j.id}')">Log</button>`;
-    if (j.status === 'wartet') b += `<button onclick="moveJob('${j.id}','hoch')">▲</button><button onclick="moveJob('${j.id}','runter')">▼</button>`
-                                 + `<button onclick="stopJob('${j.id}',false,false)">entfernen</button>`;
-    if (j.status === 'läuft') b += `<button onclick="stopJob('${j.id}',true,false)">Stoppen</button><button onclick="stopJob('${j.id}',true,true)">Hart beenden</button>`;
-    if (j.ergebnis) b += ` <a href="${esc(j.ergebnis)}">Ergebnis</a>`;
-    return `<div class="qi${j.id===shown?' sel':''}"><div class=e>${esc(j.erstellt)}</div>`
-      + `<div class=t><b>${esc(j.name)}</b> <small class=muted>${esc(j.erstellt)}</small></div>`
-      + `<div class=s><span class="pill ${cls(j.status)}">${esc(j.status)}</span>${j.blockiert ? `<br><small>${esc(j.blockiert)}</small>` : ''}</div>`
-      + `<div class=d>${dauer(j.dauer_s)}</div><div class=b>${b}</div><div class="c cmd">${esc(j.befehl)}</div></div>`;
-  }).join('') : '<p class=muted>Noch keine Jobs.</p>';
+  // oben der laufende Job, darunter die wartenden in der Reihenfolge, in der sie drankommen
+  const wartend = q.jobs.filter(j => j.status === 'wartet').reverse();
+  const fertig = q.jobs.filter(j => j.status !== 'wartet' && j.status !== 'läuft');
+  $('#queue').innerHTML = q.jobs.length
+    ? [...(run ? [run] : []), ...wartend, ...(alle ? fertig : fertig.slice(0, KURZ))].map(zeile).join('')
+      + (fertig.length > KURZ ? `<button id=mehr onclick="mehr()">${alle ? 'weniger anzeigen' : `${fertig.length - KURZ} ältere anzeigen`}</button>` : '')
+    : '<p class=muted>Noch keine Jobs.</p>';
   if (shown) {
     const j = await (await fetch('/api/job?id=' + encodeURIComponent(shown))).json();
     $('#jobstate').innerHTML = `<span class=${cls(j.status)}>${esc(j.status)}</span>` + (j.dauer_s != null ? ` · ${dauer(j.dauer_s)}` : '');

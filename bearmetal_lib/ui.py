@@ -14,7 +14,7 @@ ASSETS = pathlib.Path(__file__).resolve().parent / "assets"
 ICON_URI = "data:image/png;base64," + base64.b64encode((ASSETS / "logo-64.png").read_bytes()).decode()
 
 TABS = [("empfehlung", "Empfehlung", "/"), ("rangliste", "Rangliste", "/rangliste"), ("lauf", "Lauf", "/lauf"),
-        ("berichte", "Berichte", "/berichte"), ("stats", "Statistik", "/stats")]
+        ("berichte", "Berichte", "/berichte"), ("stats", "Statistik", "/stats"), ("status", "Status", "/status")]
 
 # Farben: dunkel (Standard) und hell. Die alten Namen (--accent, --row, --head, --star …) bleiben, damit das
 # Seiten-CSS und ältere Berichte weiter passen.
@@ -108,7 +108,8 @@ function bxRun(){var a=document.getElementById('bx-run');if(!a||!/^https?:/.test
 fetch('/api/jobs').then(function(r){return r.json()}).then(function(d){var j=(d.jobs||[]).filter(function(x){return x.status==='läuft'})[0],
 w=(d.jobs||[]).filter(function(x){return x.status==='wartet'}).length;a.classList.toggle('on',!!j);
 if(j)a.querySelector('span').textContent='Lauf: '+j.name+(w?' · +'+w+' wartend':'');}).catch(function(){});}
-document.addEventListener('DOMContentLoaded',function(){bxLabel();bxRun();setInterval(bxRun,15000);});</script>"""
+document.addEventListener('DOMContentLoaded',function(){var t=document.querySelector('.bx-tabs a.on');
+if(t)t.parentNode.scrollLeft=t.offsetLeft-t.parentNode.offsetLeft-20;bxLabel();bxRun();setInterval(bxRun,15000);});</script>"""
 
 MARKER = "<!--bearmetal-ui-->"
 OLD_MARKER = "<!--baenchie-ui-->"
@@ -145,8 +146,8 @@ def page(title: str, body: str, active: str = None, extra_css: str = "") -> str:
 def inject(doc: str, active: str = None) -> str:
     """Ältere Berichte beim Ausliefern einkleiden: neue Kopfzeile und Farben. Deren eigenes CSS bleibt, wird aber
     durch das danach eingefügte (oder spezifischere) CSS übersteuert."""
-    if MARKER in doc:
-        return doc
+    if MARKER in doc:  # aktueller Stil: nur die Kopfzeile erneuern, damit neue Tabs auch in alten Berichten stehen
+        return re.sub(r"<header class=bx-head>.*?</header>", lambda _: header(active), doc, count=1, flags=re.S)
     if OLD_MARKER in doc:  # Bericht im Stil vor BearMetal: alte Kopfzeile tauschen, neues CSS hinten anhängen
         doc = re.sub(r"<header class=bx-head>.*?</header>", header(active), doc, count=1, flags=re.S)
         doc = re.sub(r"<script>\(function\(\)\{var t=localStorage.*?</script>", THEME_JS, doc, count=1, flags=re.S)

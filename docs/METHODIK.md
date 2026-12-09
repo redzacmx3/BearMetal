@@ -83,6 +83,8 @@ Profil. Belastbare Aussagen (Schwankung, Konstanz) gibt es nur mit `voll`.
   Thinking brauchen mehr Platz; mit einer festen Grenze für alle würden sie bestraft. Antworten, die an der
   Grenze abbrechen, zählen als falsch und stehen im Bericht als „Token-Limit“.
 - **Kontext:** Stufen über der `ctx-size` des Modells zählen nicht und stehen als „zu lang“ im Bericht.
+- **Neuer Lauf ersetzt alten:** Bei den von Hand bewerteten Tests (`lachsfang`, `schreiben`) zählt je Modell und
+  Backend nur der neueste bewertete Lauf, auch wenn er mit 0 endete. Ältere Läufe bleiben ansehbar.
 - **Versionen werden nie gemischt:** Je Bereich zählt nur die neueste Version. Wer einen Bereich ändert,
   erhöht dessen Version und misst nur ihn neu.
 

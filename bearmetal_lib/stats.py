@@ -1,7 +1,7 @@
 """BearMetal stats: Statistik über alle bisherigen Läufe.
 
-  * Szenen (Lachsfang, im Archiv die Giraffen): Ø Sterne je Modell (alle Läufe, beide Backends), Ø Dauer,
-    Ø Energie, Tempo
+  * Szenen (Lachsfang, im Archiv die Giraffen): Ø Sterne je Modell über beide Backends (je Backend zählt der
+    neueste bewertete Lauf), Ø Dauer, Ø Energie, Tempo
   * Backend-Vergleich: Ø Sterne und Tempo je Backend, Paarvergleich Vulkan gegen ROCm mit Vorzeichentest
   * Aufgaben Vulkan gegen ROCm: gepaarte Differenz je Modell mit 95-%-Bereich (gleicher Lauf, gleiche Aufgabe)
   * Korrektheit: jüngster Perplexity-Vergleich, auffällige Abweichungen
@@ -41,16 +41,17 @@ def sign_test(wins: int, losses: int) -> float:
 
 
 def collect_szene(kind: str):
-    recs = []
+    recs, zeilen = [], []
     for run in rt.runs(RESULTS / kind):
         rat = rt.load(run)
-        for r in rt.load_rows(run):
-            stars, src = rt.effective(r, rat)
-            gen_s = r["wall_s"] - r["load_s"] if r.get("wall_s") is not None and r.get("load_s") is not None else None
-            recs.append({"run": run.name, "model": r["model"], "backend": r["backend"], "stars": stars,
-                         "source": src, "gen_min": gen_s / 60 if gen_s else None,
-                         "energy_wh": r.get("energy_wh"), "tg_tok_s": r.get("tg_tok_s"),
-                         "gen_tok": r.get("gen_tok"), "finish": r.get("finish")})
+        zeilen += [(rat, {**r, "_lauf": run.name}) for r in rt.load_rows(run)]
+    for rat, r in rt.nur_neueste(zeilen):
+        stars, src = rt.effective(r, rat)
+        gen_s = r["wall_s"] - r["load_s"] if r.get("wall_s") is not None and r.get("load_s") is not None else None
+        recs.append({"run": r["_lauf"], "model": r["model"], "backend": r["backend"], "stars": stars,
+                     "source": src, "gen_min": gen_s / 60 if gen_s else None,
+                     "energy_wh": r.get("energy_wh"), "tg_tok_s": r.get("tg_tok_s"),
+                     "gen_tok": r.get("gen_tok"), "finish": r.get("finish")})
     return recs
 
 
@@ -142,7 +143,7 @@ def tempo(b) -> str:
 def render_text(d) -> str:
     out = []
     for sz in d["szenen"]:
-        out += [f"{sz['titel']} ({sz['n_records']} Läufe)", ""]
+        out += [f"{sz['titel']} ({sz['n_records']} gewertete Ergebnisse)", ""]
         out.append(f"{'Modell':24s} {'Ø Sterne':12s} {'Vulkan':>6s} {'ROCm':>6s} {'Ø min':>6s} {'Ø Wh':>6s} "
                    f"{'tok/s V':>8s} {'tok/s R':>8s}")
         for m in sz["models"]:
@@ -189,7 +190,7 @@ def render_html(d) -> str:
                             f(m["gen_min"]), f(m["energy_wh"]), f(m["tg_vulkan"]), f(m["tg_rocm"]),
                             m["unrated"] or ""]) for m in sz["models"])
         parts.append(
-            f"<h2>{html.escape(sz['titel'])} ({sz['n_records']} Läufe)</h2><table><tr><th>Modell</th><th>Ø Sterne</th>"
+            f"<h2>{html.escape(sz['titel'])} ({sz['n_records']} gewertete Ergebnisse)</h2><table><tr><th>Modell</th><th>Ø Sterne</th>"
             "<th>Vulkan</th><th>ROCm</th><th>Ø Dauer min</th><th>Ø Energie Wh</th><th>tok/s Vulkan</th>"
             f"<th>tok/s ROCm</th><th>unbewertet</th></tr>{body}</table>")
     parts += [

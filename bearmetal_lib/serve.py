@@ -9,7 +9,8 @@ Startet einen kleinen Webserver auf dem Ergebnisordner:
   /stats        Statistik (wie bearmetal.py stats)
   /rangliste    Bestenlisten mit Filtern und Empfehlungen je Einsatzgebiet
   /lauf         Läufe in eine Warteschlange stellen (Aufgaben, Lachsfang, Parcours, Korrektheit, Selbsttest),
-                Serverstatus, Live-Log. Es arbeitet immer nur ein Job; Jobs laufen ohne Browser weiter.
+                Live-Log. Es arbeitet immer nur ein Job; Jobs laufen ohne Browser weiter.
+  /status       BearMetal-Version, llama-server, Docker, GPU und Code-Sandbox prüfen
 
 Ohne Anmeldung, daher nur im Heimnetz betreiben. Zum Ansehen und Bewerten reicht ein normaler Benutzer.
 Zum Starten von Läufen braucht serve Docker-Rechte: mit sudo starten (Dateien bekommen trotzdem deinen
@@ -36,6 +37,7 @@ from . import ratings as rt
 from . import schreiben, stats, szene
 from .common import slug
 from .lauf_page import PAGE as LAUF_PAGE
+from .status_page import PAGE as STATUS_PAGE
 
 RESULTS = stats.RESULTS
 RUN_RE = re.compile(r"^[0-9]{8}-[0-9]{4}$")
@@ -48,7 +50,6 @@ SERVE_CSS = (".st{white-space:nowrap}.st button{border:0;background:none;font-si
              ".runs .card{margin:0}.runs h2{margin:.1rem 0 .5rem;font-size:1.05rem}.runs ul{list-style:none;margin:0;padding:0}"
              ".runs li{padding:.35rem 0;border-top:1px solid var(--border)}.runs li:first-child{border-top:0}"
              ".runs li a{font-weight:600}.runs li small{display:block}"
-             ".quick{display:flex;flex-wrap:wrap;gap:.6rem;margin-bottom:1rem}.quick a{text-decoration:none}"
              "")
 
 
@@ -186,8 +187,6 @@ def berichte() -> str:
         job = "Kein Job aktiv" + (f" · {wait} wartend" if wait else "") + (" · Warteschlange angehalten" if q["angehalten"] else "")
     parts = ["<h1>Berichte</h1>"
              f"<div class=card><a href='/lauf'><b>Lauf und Warteschlange</b></a> · {job}</div>"
-             "<div class=quick><a class='btn primary' href='/lauf'>Lauf einreihen</a>"
-             "<a class=btn href='/rangliste'>Rangliste und Empfehlungen</a><a class=btn href='/stats'>Statistik</a></div>"
              "<div class=runs>"]
     for kind, title in (("aufgaben", "Aufgaben"), ("lachsfang", "Lachsfang"), ("schreiben", "Schreiben"),
                         ("parcours", "Parcours"),
@@ -289,6 +288,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.send_text(200, stats.render_html(stats.compute()))
         if path.rstrip("/") == "/lauf":
             return self.send_text(200, LAUF_PAGE)
+        if path.rstrip("/") == "/status":
+            return self.send_text(200, STATUS_PAGE)
         if path == "/api/status":
             return self.send_json(200, jobs.status())
         if path == "/api/luecken":

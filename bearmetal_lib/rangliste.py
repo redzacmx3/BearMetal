@@ -150,6 +150,7 @@ def collect(results=None, satz=None) -> list:
     # Qualitätsaufgaben: jeder Ergebnisordner außer parcours/korrektheit, in dem results.json liegt
     items = []
     for kind in sorted(p for p in results.glob("*") if p.is_dir() and p.name not in PERF_KINDS | ARCHIV_KINDS):
+        neu = []
         for run in rt.runs(kind):
             rat = rt.load(run)
             rows = rt.load_rows(run)
@@ -161,7 +162,8 @@ def collect(results=None, satz=None) -> list:
                         r.update(kz.get((r["model"], r["backend"], r.get("aufgabe")), {}))
                 except (OSError, ValueError, KeyError):
                     pass
-            items += [(kind, rat, r) for r in rows]
+            neu += [(rat, r) for r in rows]
+        items += [(kind, rat, r) for rat, r in (rt.nur_neueste(neu) if kind.name in rt.SKALEN else neu)]
     items = filter_suite(items, satz)
     VERSIONEN_GEWERTET.clear()
     VERSIONEN_GEWERTET.update(versionen(items))

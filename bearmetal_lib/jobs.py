@@ -5,6 +5,7 @@ landet in results/jobs/<id>-<befehl>.log. Jobs laufen unabhängig vom Browser we
 Neustart von serve. Alle Eingaben werden gegen feste Listen geprüft, es wird nie eine Shell benutzt.
 """
 import datetime
+import itertools
 import json
 import os
 import re
@@ -15,6 +16,7 @@ import threading
 import time
 import urllib.request
 
+from . import __version__
 from . import aufgaben as A
 from .aufgaben.sandbox import IMAGE
 from .common import DEFAULT_MODELS, RESULTS, ROOT, lock_holder, owner_ids, read_mib
@@ -60,7 +62,7 @@ def _docker(*args):
 
 def status() -> dict:
     base = f"http://127.0.0.1:{CONFIG['llama_port']}"
-    s = {"llama": {"url": base}, "docker": {}, "gpu": {}, "sandbox": {}, "models": []}
+    s = {"version": __version__, "llama": {"url": base}, "docker": {}, "gpu": {}, "sandbox": {}, "models": []}
     try:
         code, _ = _get(base + "/health")
         s["llama"].update(ok=code == 200, text="erreichbar" if code == 200 else f"HTTP {code}")
@@ -384,10 +386,20 @@ def pause(an: bool):
         _save()
 
 
+def _liste(argv, opt) -> list:
+    """Werte einer Option mit mehreren Argumenten, z. B. --models A B C."""
+    if opt not in argv:
+        return []
+    i = argv.index(opt) + 1
+    return list(itertools.takewhile(lambda a: not a.startswith("--"), argv[i:]))
+
+
 def _view(j, tail=0):
     end = j.get("ende") or time.time()
     v = {k: j.get(k) for k in ("id", "name", "status", "rc", "log", "ergebnis", "blockiert")}
     v["befehl"] = " ".join(j["argv"])
+    v["modelle"], v["backends"] = _liste(j["argv"], "--models"), _liste(j["argv"], "--backends")
+    v["profil"] = " ".join(_liste(j["argv"], "--profil"))
     v["dauer_s"] = round(end - j["start"]) if j.get("start") else None
     v["erstellt"] = datetime.datetime.fromtimestamp(j["erstellt"]).strftime("%d.%m. %H:%M")
     if tail:

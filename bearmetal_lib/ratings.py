@@ -81,6 +81,27 @@ def effective(row: dict, ratings: dict):
     return None, None
 
 
+def nur_neueste(items: list) -> list:
+    """Von Hand bewertete Tests: Ein neuer Lauf ersetzt den alten, statt mit ihm gemittelt zu werden (sonst ziehen
+    abgebrochene Läufe mit automatisch 0 Sternen die Bewertung herunter).
+
+    items: (bewertungen, zeile), neuester Lauf zuerst. Je Modell, Backend und Auftrag bleibt die neueste Zeile mit
+    Sternen. Ist ein neuerer Lauf noch unbewertet, bleibt er zusätzlich drin, damit er als offen gezählt wird."""
+    out, fertig, offen = [], set(), set()
+    for rat, row in items:
+        k = (row["model"], row["backend"], row.get("fall"))
+        if k in fertig:
+            continue
+        if effective(row, rat)[0] is not None:
+            fertig.add(k)
+        elif k in offen:
+            continue
+        else:
+            offen.add(k)
+        out.append((rat, row))
+    return out
+
+
 def runs(base: pathlib.Path = None) -> list:
     base = base or RESULTS / "lachsfang"
     return sorted((d for d in base.glob("*") if (d / "results.json").exists()), reverse=True)

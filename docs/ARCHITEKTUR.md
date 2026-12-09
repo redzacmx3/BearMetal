@@ -36,7 +36,8 @@ bearmetal_lib/
 
   serve.py                  Befehl serve: Webserver auf results/ (Port 8090)
   start.py                  Startseite: Bainchys Empfehlung je Einsatzgebiet, Messwerte, Warnungen
-  lauf_page.py              Seite /lauf: Formular, Status, Warteschlange, Lücken
+  lauf_page.py              Seite /lauf: Formular, Warteschlange, Lücken, Log
+  status_page.py            Seite /status: BearMetal-Version, llama-server, Docker, GPU, Code-Sandbox
   jobs.py                   Warteschlange: ein Job zur Zeit, übersteht Neustarts, Logs in results/jobs/
 abgleich.json               öffentliche Vergleichswerte (Vorlage: abgleich.beispiel.json)
 Dockerfile                  Image: Python plus Docker-CLI mit Compose-Plugin
@@ -121,7 +122,7 @@ Ergebnisordner sind die Wahrheit, alles andere wird bei Bedarf neu berechnet.
 ## Weboberfläche
 
 `serve.py` ist ein `http.server` ohne Anmeldung, gedacht nur fürs Heimnetz. Seiten: Startseite mit
-Bainchys Empfehlung (`start.py`), `/berichte` (alle Läufe), Lachsfang mit Sternen (`/lachsfang/<lauf>/`, Archiv unter `/giraffe/`), Texte blind bewerten (`/schreiben/<lauf>/`), `/rangliste`, `/stats`, `/lauf`
+Bainchys Empfehlung (`start.py`), `/berichte` (alle Läufe), Lachsfang mit Sternen (`/lachsfang/<lauf>/`, Archiv unter `/giraffe/`), Texte blind bewerten (`/schreiben/<lauf>/`), `/rangliste`, `/stats`, `/lauf`, `/status`
 sowie die Ergebnisordner selbst. Die Startseite rechnet mit denselben Funktionen wie die Rangliste
 (`rangliste.empfehlungen`) und fügt nur die Sätze von Bainchy und die Warnungen hinzu („lohnt sich nicht“: ein
 anderes Modell ist mindestens so gut und braucht höchstens 40 % des Stroms; empfohlene Modelle sind

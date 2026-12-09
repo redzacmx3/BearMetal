@@ -1,5 +1,16 @@
 # Änderungen
 
+## 0.3.2 · 09.12.2026: Sterne, Warteschlange, Status
+
+- **Neuer Tab Status** mit BearMetal-Version, llama-server, Docker, GPU und Code-Sandbox. Auf der Lauf-Seite steht
+  nur noch ein Hinweis, wenn etwas nicht bereit ist.
+- **Warteschlange kompakter:** eine Zeile je Job, laufende und wartende oben, die letzten vier beendeten darunter,
+  ältere auf Knopfdruck. Der ganze Befehl steht im Tooltip und beim Log.
+- **Berichte:** doppelte Knöpfe entfernt. Ältere Berichte zeigen jetzt immer die aktuelle Kopfzeile.
+- **Falsche Sterne in Rangliste und Statistik behoben:** Bei Lachsfang und Schreiben zählt je Modell und Backend
+  nur noch der neueste bewertete Lauf. Bisher wurden alle Läufe gemittelt, und frühere Abbrüche zogen als
+  automatische 0 die vergebenen Sterne herunter. Auch Dauer und Energie beruhen jetzt nur auf diesem Lauf.
+
 ## 0.3.1 · 09.12.2026: Token-Grenze
 
 - **Lachsfang und Schreiben** nutzen jetzt wie die Aufgaben `n-predict` aus der `models.ini` als Token-Grenze
