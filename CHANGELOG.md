@@ -1,5 +1,11 @@
 # Änderungen
 
+## 0.3.1 · 09.12.2026: Token-Grenze
+
+- **Lachsfang und Schreiben** nutzen jetzt wie die Aufgaben `n-predict` aus der `models.ini` als Token-Grenze
+  (ohne Eintrag 32768). Bisher galten fest 16384, Thinking-Modelle wurden dadurch mitten im Code abgeschnitten.
+  Der Lachsfang-Bericht nennt die Grenze und sagt, wenn eine Szene daran gescheitert ist.
+
 ## 0.3.0 · 09.12.2026: Schreiben
 
 - **Neuer Test `schreiben`:** kreatives Schreiben auf Deutsch mit vier Aufträgen (Kurzgeschichte, Akrostichon-

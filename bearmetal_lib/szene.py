@@ -25,8 +25,8 @@ import time
 import urllib.request
 
 from . import ui
-from .common import (bench_lock, Sampler, add_common_args, find_amd_device, find_power_file, finish, read_mib,
-                     resolve_compose, restart_backend, slug)
+from .common import (bench_lock, Sampler, add_common_args, find_amd_device, find_power_file, finish, limit,
+                     read_mib, resolve_compose, restart_backend, slug, token_limits)
 
 _LAUFEN = ("It must run by opening index.html directly, with no server or build step (load Three.js from a CDN via "
            "an import map). Reply with the complete, self-contained index.html in a single ```html code block.")
@@ -75,8 +75,8 @@ def extract_html(text: str):
 
 def run_one(args, dev, backend: str, model: str, outdir: pathlib.Path) -> dict:
     base = f"http://127.0.0.1:{args.port}"
-    row = {"backend": backend, "model": model}
-    print(f"\n=== {backend} | {model} ===", flush=True)
+    row = {"backend": backend, "model": model, "max_tokens": limit(args, model)}
+    print(f"\n=== {backend} | {model} · Token-Grenze {limit(args, model)} ===", flush=True)
 
     restart_backend(args, backend)
     row["vram_idle_mib"] = round(read_mib(dev / "mem_info_vram_used"))
@@ -85,7 +85,7 @@ def run_one(args, dev, backend: str, model: str, outdir: pathlib.Path) -> dict:
     sampler.start()
     t0 = time.monotonic()
     try:
-        resp = chat(base, model, SZENEN[args.szene]["prompt"], args.max_tokens, args.timeout)
+        resp = chat(base, model, SZENEN[args.szene]["prompt"], limit(args, model), args.timeout)
         row["error"] = ""
     except Exception as e:  # weiterlaufen, Fehler protokollieren
         resp = None
@@ -133,7 +133,7 @@ def run_one(args, dev, backend: str, model: str, outdir: pathlib.Path) -> dict:
 # ---------- Bericht ----------
 
 COLS = ["model", "backend", "vram_idle_mib", "vram_peak_mib", "gtt_peak_mib", "load_s",
-        "prompt_tok", "pp_tok_s", "gen_tok", "tg_tok_s", "draft_accept", "finish",
+        "prompt_tok", "pp_tok_s", "gen_tok", "max_tokens", "tg_tok_s", "draft_accept", "finish",
         "power_peak_w", "energy_wh", "wall_s", "html", "error"]
 
 
@@ -163,7 +163,7 @@ def write_report(rows, outdir: pathlib.Path, name: str = AKTUELL):
     for r in sorted(rows, key=lambda r: (models.index(r["model"]), r["backend"])):
         cells = "".join(f"<td>{html.escape(str(r.get(c, '')))}</td>" for c in COLS[:-2])
         link = (f'<a href="{r["html"]}">öffnen</a> · <a href="vs_{slug(r["model"])}.html">vs</a>'
-                if r.get("html") else "–")
+                if r.get("html") else "abgebrochen: Token-Grenze" if r.get("finish") == "length" else "–")
         body += f"<tr>{cells}<td>{link}</td><td>{html.escape(r.get('error', ''))}</td></tr>"
     (outdir / "index.html").write_text(ui.page(
         f"BearMetal · {s['titel']}",
@@ -176,11 +176,16 @@ def write_report(rows, outdir: pathlib.Path, name: str = AKTUELL):
 def main(argv=None, name: str = AKTUELL):
     ap = argparse.ArgumentParser(prog=f"bearmetal {name}", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     add_common_args(ap, name)
-    ap.add_argument("--max-tokens", type=int, default=16384)
+    ap.add_argument("--max-tokens", type=int,
+                    help="Grenze je Antwort für alle Modelle. Ohne: n-predict des Presets aus der "
+                         "models.ini, sonst 32768")
     args = ap.parse_args(argv)
     args.szene = name
     bench_lock()
     resolve_compose(args)
+    fest = args.max_tokens is not None
+    args.max_tokens = args.max_tokens or 32768
+    args.limits = {} if fest else token_limits(args)
 
     dev = find_amd_device()
     outdir = pathlib.Path(args.out) / datetime.datetime.now().strftime("%Y%m%d-%H%M")

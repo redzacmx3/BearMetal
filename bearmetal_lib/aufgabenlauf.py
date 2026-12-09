@@ -37,8 +37,7 @@ from . import aufgaben as A
 from . import streuung, ui
 from .aufgaben.sandbox import Sandbox
 from .common import (Sampler, bench_lock, add_common_args, find_amd_device, find_power_file, finish, give_back,
-                     resolve_compose,
-                     restart_backend, slug)
+                     limit, resolve_compose, restart_backend, slug, token_limits)
 from .parcours import post
 
 
@@ -125,30 +124,6 @@ def all_tasks(args, bereich):
 
 
 # ---------- Ein Modell auf einem Backend ----------
-
-def token_limits(args) -> dict:
-    """Token-Grenze je Modell: n-predict aus der models.ini, wenn dort gesetzt (Thinking-Modelle brauchen mehr
-    als schnelle). Ohne lesbare models.ini gilt für alle der Standard."""
-    try:
-        from .korrektheit import ContainerInfo, load_presets
-        presets = load_presets(ContainerInfo(args.container).preset_file())
-    except Exception as e:  # kein Docker, anderer Container, Datei nicht lesbar
-        print(f"Token-Grenze: models.ini nicht lesbar ({str(e)[:80]}), überall {args.max_tokens}")
-        return {}
-    out = {}
-    for m, p in presets.items():
-        try:
-            n = int(p.get("n-predict", p.get("n_predict", 0)))
-        except ValueError:
-            continue
-        if n > 0:
-            out[m] = n
-    return out
-
-
-def limit(args, model) -> int:
-    return getattr(args, "limits", {}).get(model, args.max_tokens)
-
 
 def _grenzen(args) -> str:
     werte = {limit(args, m) for m in args.models}

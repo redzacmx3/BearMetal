@@ -25,8 +25,8 @@ import sys
 import time
 
 from . import szene
-from .common import (bench_lock, Sampler, add_common_args, find_amd_device, find_power_file, finish, read_mib,
-                     resolve_compose, restart_backend, slug)
+from .common import (bench_lock, Sampler, add_common_args, find_amd_device, find_power_file, finish, limit,
+                     read_mib, resolve_compose, restart_backend, slug, token_limits)
 
 NAME = "schreiben"
 TOLERANZ = 0.05
@@ -214,19 +214,20 @@ def selbsttest() -> bool:
 
 def run_one(args, dev, backend: str, model: str, outdir: pathlib.Path) -> list:
     base = f"http://127.0.0.1:{args.port}"
-    print(f"\n=== {backend} | {model} ===", flush=True)
+    print(f"\n=== {backend} | {model} · Token-Grenze {limit(args, model)} ===", flush=True)
     restart_backend(args, backend)
     vram_idle = round(read_mib(dev / "mem_info_vram_used"))
     d = outdir / "texte" / backend / slug(model)
     d.mkdir(parents=True, exist_ok=True)
     rows = []
     for fall in FAELLE:
-        row = {"model": model, "backend": backend, "aufgabe": NAME, "fall": fall["id"], "vram_idle_mib": vram_idle}
+        row = {"model": model, "backend": backend, "aufgabe": NAME, "fall": fall["id"], "vram_idle_mib": vram_idle,
+               "max_tokens": limit(args, model)}
         sampler = Sampler(dev)
         sampler.start()
         t0 = time.monotonic()
         try:
-            resp = szene.chat(base, model, fall["prompt"], args.max_tokens, args.timeout)
+            resp = szene.chat(base, model, fall["prompt"], limit(args, model), args.timeout)
             row["error"] = ""
         except Exception as e:  # weiterlaufen, Fehler protokollieren
             resp = None
@@ -261,7 +262,9 @@ def main(argv=None):
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     add_common_args(ap, NAME)
     ap.set_defaults(backends=["vulkan"])
-    ap.add_argument("--max-tokens", type=int, default=16384)
+    ap.add_argument("--max-tokens", type=int,
+                    help="Grenze je Antwort für alle Modelle. Ohne: n-predict des Presets aus der "
+                         "models.ini, sonst 32768")
     ap.add_argument("--zeige", choices=list(FALL), help="Prompt und Vorgaben eines Auftrags zeigen, ohne Modell")
     ap.add_argument("--selbsttest", action="store_true", help="Prüfer mit Referenztexten testen, ohne Modell")
     args = ap.parse_args(argv)
@@ -273,6 +276,9 @@ def main(argv=None):
         sys.exit(0 if selbsttest() else 1)
     bench_lock()
     resolve_compose(args)
+    fest = args.max_tokens is not None
+    args.max_tokens = args.max_tokens or 32768
+    args.limits = {} if fest else token_limits(args)
     dev = find_amd_device()
     outdir = pathlib.Path(args.out) / datetime.datetime.now().strftime("%Y%m%d-%H%M")
     outdir.mkdir(parents=True, exist_ok=True)

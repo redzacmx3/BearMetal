@@ -237,5 +237,29 @@ def add_common_args(ap, results_name: str):
                     help=f"Ergebnisordner (Standard: results/{results_name} im Projekt)")
 
 
+def token_limits(args) -> dict:
+    """Token-Grenze je Modell: n-predict aus der models.ini, wenn dort gesetzt (Thinking-Modelle brauchen mehr
+    als schnelle). Ohne lesbare models.ini gilt für alle der Standard."""
+    try:
+        from .korrektheit import ContainerInfo, load_presets
+        presets = load_presets(ContainerInfo(args.container).preset_file())
+    except Exception as e:  # kein Docker, anderer Container, Datei nicht lesbar
+        print(f"Token-Grenze: models.ini nicht lesbar ({str(e)[:80]}), überall {args.max_tokens}")
+        return {}
+    out = {}
+    for m, p in presets.items():
+        try:
+            n = int(p.get("n-predict", p.get("n_predict", 0)))
+        except ValueError:
+            continue
+        if n > 0:
+            out[m] = n
+    return out
+
+
+def limit(args, model) -> int:
+    return getattr(args, "limits", {}).get(model, args.max_tokens)
+
+
 def slug(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "_", name).strip("_")
