@@ -126,8 +126,10 @@ Bainchys Empfehlung (`start.py`), `/berichte` (alle Läufe), Lachsfang mit Stern
 sowie die Ergebnisordner selbst. Die Startseite rechnet mit denselben Funktionen wie die Rangliste
 (`rangliste.empfehlungen`) und fügt nur die Sätze von Bainchy und die Warnungen hinzu („lohnt sich nicht“: ein
 anderes Modell ist mindestens so gut und braucht höchstens 40 % des Stroms; empfohlene Modelle sind
-ausgenommen). Ältere Berichte bekommen beim Ausliefern die aktuelle Optik (`ui.inject`). `/api/luecken` liefert, welche
-Bereiche je Modell in der aktuellen Version fehlen.
+ausgenommen). Ältere Berichte bekommen beim Ausliefern die aktuelle Optik (`ui.inject`). Der Assistent
+(`assistent.py`, `/api/assistent`) sammelt, was den Ranglisten fehlt (Aufgaben je Profil, Lachsfang, Schreiben,
+Parcours, offene Bewertungen), zieht ab, was wartende oder laufende Jobs schon abdecken, und reiht den Rest als
+wenige Jobs ein. Die Lauf-Seite zeigt ihn oben, nur wenn etwas fehlt; Start- und Ranglistenseite verlinken ihn.
 
 Läufe aus dem Browser gehen in eine Warteschlange (`jobs.py`). Ein Wächter-Prozess startet immer nur einen
 Job, schreibt Zustand und Log nach `results/jobs/` und arbeitet auch weiter, wenn `serve` neu startet.

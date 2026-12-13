@@ -32,7 +32,7 @@ import re
 import urllib.parse
 from urllib.parse import quote
 
-from . import jobs, rangliste, start, ui
+from . import assistent, jobs, rangliste, start, ui
 from . import ratings as rt
 from . import schreiben, stats, szene
 from .common import slug
@@ -219,7 +219,7 @@ def berichte() -> str:
 def ranking_page(query: str) -> str:
     q = urllib.parse.parse_qs(query)
     argv = []
-    for k in ("nach", "backend", "max_vram", "min_sterne", "satz"):
+    for k in ("nach", "backend", "max_vram", "min_sterne", "satz", "profil"):
         v = (q.get(k) or [""])[0].strip()
         if v:
             argv += [f"--{k.replace('_', '-')}", v]
@@ -292,8 +292,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.send_text(200, STATUS_PAGE)
         if path == "/api/status":
             return self.send_json(200, jobs.status())
-        if path == "/api/luecken":
-            return self.send_json(200, jobs.luecken())
+        if path == "/api/assistent":
+            return self.send_json(200, assistent.plan())
         if path == "/api/jobs":
             return self.send_json(200, jobs.queue_view())
         if path == "/api/job":
@@ -327,6 +327,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 else:
                     jobs.pause(bool(p.get("an")))
                 return self.send_json(200, jobs.queue_view())
+            except (ValueError, json.JSONDecodeError) as e:
+                return self.send_json(400, {"error": str(e)})
+        if self.path == "/api/assistent":
+            try:
+                p = self.read_json()
+                auswahl = [k for k in p.get("kategorien") or [] if isinstance(k, str)]
+                return self.send_json(200, assistent.einreihen(auswahl))
             except (ValueError, json.JSONDecodeError) as e:
                 return self.send_json(400, {"error": str(e)})
         if self.path != "/api/rate":

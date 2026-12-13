@@ -35,7 +35,7 @@ _be = ui.be
 
 def _daten():
     with contextlib.redirect_stderr(io.StringIO()):
-        args = R.parser().parse_args([])
+        args = R.parser().parse_args(["--profil", "auto"])
     entries = R.build(args)
     return args, entries, R.empfehlungen(entries)
 
@@ -139,6 +139,7 @@ def page() -> str:
     modelle = {e["model"] for e in entries}
     backends = sorted({e["backend"] for e in entries})
     chips = [f"{len(modelle)} Modelle", " und ".join(backends) or "kein Backend"]
+    chips.append(f"Profil {R.PROFIL_AKTIV[0]}")
     if _stand():
         chips.append(f"Stand {_stand()}")
     if titel is None:
@@ -158,11 +159,12 @@ def page() -> str:
 
     warn = "".join(f"<div class=warnung><img src='/assets/bainchy-stopp.webp' alt=''><p>{w}</p></div>"
                    for w in _warnungen(entries, emp))
-    if R.FEHLT_AKTUELL:
-        n = len({(m, b) for m, b, _ in R.FEHLT_AKTUELL})
-        warn += (f"<div class=warnung><img src='/assets/bainchy-stopp.webp' alt=''><p>Für <b>{n} Kombinationen</b> aus "
-                 "Modell und Backend fehlen Messungen mit dem aktuellen Aufgabensatz; sie zählen deshalb nur zum Teil. "
-                 "Auf <a href='/lauf'>Lauf</a> lassen sich die Lücken einreihen.</p></div>")
+    from . import assistent
+    fehlt = assistent.kurz()
+    if fehlt:
+        warn += (f"<div class=warnung><img src='/assets/bainchy-stopp.webp' alt=''><p>Meinen Ranglisten fehlt noch etwas: "
+                 f"{html.escape(fehlt)}. Der <a href='/lauf#assistent'>Assistent</a> zeigt, was genau, und reiht es "
+                 "mit einem Klick ein.</p></div>")
 
     label, fmt, have, _ = R.rank(entries, "gesamt")
     fn = R.criteria(entries)["gesamt"][1]
@@ -173,7 +175,7 @@ def page() -> str:
         f"<td>{R._f(e.get('qualitaet_ci'), '{:.2f}')}</td><td>{R._f(e['perf'].get('gen_tg'))}</td><td>{R._f(e['wh_avg'])}</td>"
         f"<td>{R._f(e['vram_gb'])}</td></tr>" for i, e in enumerate(have[:6], 1))
     tabelle = (f"<div class=layer><h2>Bestenliste</h2><span class=tag>BearMetal · Messwerte</span>"
-               "<a href='/rangliste' class=more>ganze Rangliste →</a></div>"
+               f"<a href='/rangliste?profil={R.PROFIL_AKTIV[0]}' class=more>ganze Rangliste →</a></div>"
                "<table class=top><tr><th>#</th><th>Modell</th><th>Backend</th><th>Gesamt</th><th>Ø Sterne</th><th>±</th>"
                f"<th>tok/s</th><th>Ø Wh</th><th>VRAM GB</th></tr>{zeilen}</table>"
                f"<p class=legend>{html.escape(R.explain(args).split(' Tempo und Effizienz')[0])} Graue Zeilen beruhen "

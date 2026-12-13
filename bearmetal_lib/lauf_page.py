@@ -18,6 +18,13 @@ border-top:1px solid var(--border);font-size:.86rem}
 #mehr{font-size:.8rem;padding:.2rem .6rem;margin-top:.5rem}
 pre{max-height:32rem;font-size:.8rem;white-space:pre-wrap}
 .hide{display:none}
+#assistent{border-color:var(--cyan)}#assistent h2{margin:.1rem 0 .4rem;font-size:1.1rem}
+.wsteps{display:flex;gap:.4rem;font-size:.78rem;color:var(--muted);margin-bottom:.6rem}.wsteps b{color:var(--cyan)}
+.wkat{display:grid;grid-template-columns:auto minmax(0,1fr);gap:.1rem .6rem;padding:.5rem 0;border-top:1px solid var(--border)}
+.wkat:first-of-type{border-top:0}.wkat input{margin-top:.25rem}.wkat small{color:var(--muted)}
+.wkat details{grid-column:2;font-size:.82rem;color:var(--muted)}.wkat details ul{margin:.2rem 0 .2rem 1rem;padding:0}
+.wjob{font-size:.86rem;padding:.25rem 0;border-top:1px solid var(--border)}.wjob:first-child{border-top:0}
+.wtag{font-size:.72rem;padding:0 .35rem;border:1px solid var(--border);border-radius:4px;margin-left:.3rem;color:var(--muted)}
 .row{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem}
 @media (max-width:820px){
 .qi,.qi.akt{grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"t c s" "e d b";gap:.15rem .6rem;padding:.4rem .3rem}
@@ -31,6 +38,8 @@ label{white-space:normal}
 BODY = r"""<h1>Lauf starten</h1>
 
 <div class="box hide" id=problem></div>
+
+<div class="box hide" id=assistent></div>
 
 <div class=box id=formbox>
 <fieldset><legend>Test</legend>
@@ -62,11 +71,6 @@ Wiederholungen <input id=runs type=number value=3 min=1 max=10 style="width:4rem
 <p><small>Jobs kommen in die Warteschlange und starten nacheinander. Benchmarks starten den llama-Container neu (Backend-Wechsel) und brauchen Docker-Rechte.
 Ein Lauf über alle Modelle und beide Backends dauert Stunden; das Fenster darf geschlossen werden.</small></p>
 </div>
-
-<div class=box><b>Lücken im aktuellen Satz</b> <small id=vers class=muted></small>
-<div id=luecken><p class=muted>lade …</p></div>
-<p class=row><button class=primary onclick="lueckenEinreihen()">Lücken einreihen</button>
-<small class=muted>nur Modelle, die schon einmal Aufgaben gelaufen sind. Reiht je Gruppe von Modellen mit gleichen fehlenden Bereichen einen Aufgaben-Job ein (Profil, Seed und Backends aus dem Formular oben)</small></p></div>
 
 <div class=box><b>Warteschlange</b> <span id=qstate></span>
 <button id=pausebtn onclick="pauseQ()" style="font-size:.8rem"></button>
@@ -174,34 +178,87 @@ async function refresh(){
   }
   timer = setTimeout(refresh, (run || q.jobs.some(j => j.status === 'wartet')) ? 2000 : 10000);
 }
-let gaps = [];
-async function loadLuecken(){
-  const d = await (await fetch('/api/luecken')).json();
-  $('#vers').textContent = '(' + Object.entries(d.versionen).map(([b, v]) => `${b} v${v}`).join(', ') + ')';
-  const bs = vals('b');
-  gaps = d.modelle.map(m => ({model: m.model, fehlt: d.bereiche.filter(x => bs.some(b => (m.fehlt[b] || []).includes(x))), schnell: m.nur_schnell}))
-                  .filter(m => m.fehlt.length);
-  $('#luecken').innerHTML = gaps.length ? '<table><tr><th>Modell</th><th>fehlt</th></tr>' + gaps.map(m =>
-    `<tr><td>${esc(m.model)}</td><td>${esc(m.fehlt.join(', '))}</td></tr>`).join('') + '</table>'
-    : '<p class=ok>Für die gewählten Backends ist alles in der aktuellen Version gemessen.</p>';
+// Assistent: erscheint nur, wenn den Ranglisten etwas fehlt. Schritt 1 wählen, Schritt 2 prüfen, Schritt 3 fertig.
+let wplan = null, wschritt = 1, woffen = false, wanzahl = 0;
+const NAMEN = {aufgaben: 'Aufgaben', lachsfang: 'Lachsfang', schreiben: 'Schreiben', parcours: 'Parcours'};
+async function loadAssistent(){
+  wplan = await (await fetch('/api/assistent')).json();
+  if (wschritt !== 3) wschritt = 1;
+  zeigeAssistent();
 }
-async function lueckenEinreihen(){
-  await loadLuecken();
-  if (!gaps.length) return;
-  const gruppen = {};
-  gaps.forEach(m => { const k = m.fehlt.join(' '); (gruppen[k] = gruppen[k] || []).push(m.model); });
-  const n = Object.keys(gruppen).length;
-  if (!confirm(`${n} Aufgaben-Job(s) für ${gaps.length} Modell(e) einreihen (Profil ${$('#profil').value}, Satz aktuell)?`)) return;
-  for (const [ber, models] of Object.entries(gruppen)) {
-    const j = await api('/api/job', {befehl: 'aufgaben', models, backends: vals('b'), profil: $('#profil').value,
-      bereiche: ber.split(' '), seed: +$('#seed').value, greedy: $('#greedy').checked, satz: 'aktuell',
-      max_tokens: $('#maxtok').value ? +$('#maxtok').value : null});
-    if (!j) return;
+const eintr = n => n === 1 ? '1 Eintrag' : `${n} Einträge`;
+function wahl(){ return [...document.querySelectorAll('input[name=wk]:checked')].map(c => c.value); }
+function schritte(){
+  return '<div class=wsteps>' + ['Was fehlt', 'Plan prüfen', 'Eingereiht'].map((s, i) =>
+    i + 1 === wschritt ? `<b>${i + 1}. ${s}</b>` : `<span>${i + 1}. ${s}</span>`).join(' › ') + '</div>';
+}
+function jobText(j){
+  const ms = j.models.length > 3 ? `${j.models.length} Modelle` : j.models.join(', ');
+  return `<b>${NAMEN[j.befehl]}</b>${j.profil ? `<span class=wtag>${esc(j.profil)}</span>` : ''} · ${esc(ms)} · `
+    + esc(j.backends.join(' + ')) + (j.bereiche ? ` · <small>${esc(j.bereiche.join(', '))}</small>` : '');
+}
+function zeigeAssistent(){
+  const box = $('#assistent'), p = wplan;
+  const empf = p.kategorien.filter(k => k.empfohlen);
+  if (wschritt === 3) {
+    box.className = 'box'; box.id = 'assistent';
+    box.innerHTML = '<h2>Assistent: Ranglisten vervollständigen</h2>' + schritte()
+      + `<p class=ok>${wanzahl} Job(s) eingereiht. Sie laufen nacheinander, du siehst sie unten in der Warteschlange.</p>`
+      + '<p class=row><button onclick="wschritt=1;woffen=false;loadAssistent()">Fertig</button></p>';
+    return;
   }
-  $('#msg').innerHTML = `<span class=ok>${n} Job(s) eingereiht</span>`; follow = true; shown = null; refresh();
+  if (!p.noetig) { box.className = 'box hide'; return; }
+  box.className = 'box';
+  if (!empf.length && !p.bewertung.length && !woffen) {
+    // nur noch Optionales (Deep Dive): eine Zeile statt Assistent
+    const v = p.kategorien[0];
+    box.innerHTML = `<p class=row><span class=ok>Die Standard-Rangliste ist vollständig.</span> <small class=muted>Optional: `
+      + `${esc(v.titel)} für ${eintr(v.eintraege.length)}.</small> <button onclick="woffen=true;zeigeAssistent()">Assistent öffnen</button></p>`;
+    return;
+  }
+  if (wschritt === 1) {
+    let h = '<h2>Assistent: Ranglisten vervollständigen</h2>' + schritte()
+      + '<p><small>Damit die Ranglisten fair vergleichen, brauchen alle Modelle dieselben Tests. Wähle, was ergänzt werden soll; '
+      + 'bereits eingereihte Jobs sind schon abgezogen.</small></p>';
+    h += p.kategorien.map(k => `<div class=wkat><input type=checkbox name=wk value="${k.key}" id="wk_${k.key}"${k.empfohlen ? ' checked' : ''}>`
+      + `<label for="wk_${k.key}"><b>${esc(k.titel)}</b> · ${eintr(k.eintraege.length)}${k.empfohlen ? ' <span class=wtag>empfohlen</span>' : ' <span class=wtag>optional</span>'}`
+      + `<br><small>${esc(k.text)}</small></label>`
+      + `<details><summary>was genau fehlt</summary><ul>${k.eintraege.map(e => `<li>${esc(e)}</li>`).join('')}</ul></details></div>`).join('');
+    if (p.bewertung.length)
+      h += '<div class=wkat><span>★</span><div><b>Offene Bewertungen</b><br><small>Diese Ergebnisse brauchen noch deine Sterne, '
+        + 'erst dann zählen sie: ' + p.bewertung.map(b => `<a href="${esc(b.link)}">${esc(b.test)} (${b.anzahl})</a>`).join(', ')
+        + '</small></div></div>';
+    if (p.kategorien.length)
+      h += '<p class=row><button class=primary onclick="weiter()">Weiter</button><span id=wmsg></span></p>';
+    if (p.wartend) h += `<p><small class=muted>${p.wartend} Job(s) warten oder laufen bereits.</small></p>`;
+    box.innerHTML = h;
+    return;
+  }
+  // Schritt 2: Plan
+  const gewaehlt = p.kategorien.filter(k => wauswahl.includes(k.key));
+  const js = gewaehlt.flatMap(k => k.jobs);
+  box.innerHTML = '<h2>Assistent: Ranglisten vervollständigen</h2>' + schritte()
+    + `<p><small>Diese ${js.length} Job(s) kommen in die Warteschlange. Jeder startet den llama-Container für sein Backend neu; `
+    + 'die Seite darf danach geschlossen werden.</small></p>'
+    + '<div>' + js.map(j => `<div class=wjob>${jobText(j)}</div>`).join('') + '</div>'
+    + (gewaehlt.some(k => k.key === 'voll') ? '<p class=warn><small>Deep Dive dauert lange: je Modell und Backend mehrere Stunden.</small></p>' : '')
+    + `<p class=row><button onclick="wschritt=1;zeigeAssistent()">Zurück</button>`
+    + `<button class=primary onclick="wEinreihen()">${js.length} Job(s) einreihen</button></p>`;
 }
-document.querySelectorAll('input[name=b]').forEach(c => c.addEventListener('change', loadLuecken));
-loadStatus(); refresh(); showOpts(); loadLuecken();
+let wauswahl = [];
+function weiter(){
+  wauswahl = wahl();
+  if (!wauswahl.length) { $('#wmsg').innerHTML = '<span class=warn>Bitte mindestens einen Punkt wählen.</span>'; return; }
+  wschritt = 2; zeigeAssistent();
+}
+async function wEinreihen(){
+  const r = await api('/api/assistent', {kategorien: wauswahl});
+  if (!r) return;
+  wanzahl = r.eingereiht; wschritt = 3; follow = true; shown = null;
+  await loadAssistent(); refresh();
+}
+if (location.hash === '#assistent') woffen = true;
+loadStatus(); refresh(); showOpts(); loadAssistent();
 </script>"""
 
 PAGE = ui.page("BearMetal · Lauf", BODY, "lauf", CSS)

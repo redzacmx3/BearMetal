@@ -50,6 +50,12 @@ VERSIONEN_GEWERTET = {}
 GEWICHTE = {"werkstatt": 1.5, "agent": 1.5, "code": 1.0, "extraktion": 1.0, "kontext": 1.0, "anweisungen": 1.0,
             "eigene": 1.0, "lachsfang": 0.5, "schreiben": 0.5}
 FEHLT_AKTUELL = set()  # (Modell, Backend, Bereich): nur ältere Versionen vorhanden, daher nicht gewertet
+# Profile: „schnell“ (alle Modelle, kurz) und „voll“ (schwerer, drei Durchgänge). Eine Rangliste wertet je
+# Bereich nur ein Profil, sonst wirken Einträge mit den leichteren Aufgaben besser.
+PROFILE = {"schnell": "Schnell", "voll": "Voll · Deep Dive"}
+PROFIL_AKTIV = ["schnell"]
+PROFIL_BEREICHE = {}  # Bereich -> gewertetes Profil (weicht ab, wenn das gewählte dort fehlt)
+UNVOLLSTAENDIG = []  # (Modell, Backend, fehlende Bereiche): im gewählten Profil nicht vollständig
 PERF_KINDS = {"parcours", "korrektheit"}
 # Bereiche, deren Sterne nur vom Modell abhängen: läuft nur auf einem Backend, gilt für beide
 BACKEND_UNABHAENGIG = {"schreiben"}
@@ -93,10 +99,12 @@ def _ver(v) -> int:
         return 0
 
 
-def filter_suite(items: list, satz: str = None) -> list:
-    """Automatisch geprüfte Aufgaben: je Bereich zählt nur die neueste Version (jeder Bereich hat seine eigene),
-    und je Modell, Backend und Bereich nur das größte vorhandene Profil (voll vor schnell). Ältere Läufe bleiben
-    gespeichert, fließen aber nicht mehr ein, damit leichtere oder anders bewertete Aufgaben nichts verfälschen.
+def filter_suite(items: list, satz: str = None, profil: str = None) -> list:
+    """Automatisch geprüfte Aufgaben: je Bereich zählt nur die neueste Version (jeder Bereich hat seine eigene).
+    Mit profil zählt je Bereich nur dieses Profil; gibt es im Bereich gar keinen Lauf damit, das andere (für
+    alle gleich, damit innerhalb eines Bereichs nie gemischt wird). Ohne profil je Modell, Backend und Bereich
+    das größte vorhandene. Ältere Läufe bleiben gespeichert, fließen aber nicht mehr ein, damit leichtere oder
+    anders bewertete Aufgaben nichts verfälschen.
     satz="v2" wertet stattdessen den eingefrorenen Satz v2 (alle Bereiche in Version 2)."""
     # eigene Fälle: nur Ergebnisse zur aktuellen Fallsammlung (Prüfsumme), ohne Fälle oder bei v2 gar nicht
     from . import aufgaben as A
@@ -112,21 +120,33 @@ def filter_suite(items: list, satz: str = None) -> list:
     if not newest:
         return items
     rank = {"schnell": 1, "voll": 2}
-    best = {}
-    for _, _, r in items:
-        if "suite" in r and _gleich(r, newest):
-            k = (r["model"], r["backend"], r.get("aufgabe"))
-            best[k] = max(best.get(k, 0), rank.get(r.get("profil"), 0))
+    aktuell = [r for _, _, r in items if "suite" in r and _gleich(r, newest)]
+    vorhanden = {(r["model"], r["backend"], r.get("aufgabe")) for r in aktuell}
     FEHLT_AKTUELL.clear()
     for _, _, r in items:
-        if "suite" in r and (r["model"], r["backend"], r.get("aufgabe")) not in best:
+        if "suite" in r and (r["model"], r["backend"], r.get("aufgabe")) not in vorhanden:
             FEHLT_AKTUELL.add((r["model"], r["backend"], r.get("aufgabe")))
+    PROFIL_BEREICHE.clear()
+    if profil:
+        da = defaultdict(set)
+        for r in aktuell:
+            da[r.get("aufgabe")].add(r.get("profil"))
+        for b, ps in da.items():
+            PROFIL_BEREICHE[b] = profil if profil in ps else max(ps, key=lambda p: rank.get(p, 0))
+
+    def passt(r):
+        return not profil or r.get("profil") == PROFIL_BEREICHE.get(r.get("aufgabe"))
+    best = {}
+    for r in aktuell:
+        if passt(r):
+            k = (r["model"], r["backend"], r.get("aufgabe"))
+            best[k] = max(best.get(k, 0), rank.get(r.get("profil"), 0))
     out = []
     for it in items:
         r = it[2]
         if "suite" not in r:
             out.append(it)
-        elif (_gleich(r, newest)
+        elif (_gleich(r, newest) and passt(r)
               and rank.get(r.get("profil"), 0) == best[(r["model"], r["backend"], r.get("aufgabe"))]):
             out.append(it)
     return out
@@ -146,7 +166,18 @@ def versionen(items) -> dict:
     return v
 
 
-def collect(results=None, satz=None) -> list:
+def standard_profil(results=None, satz=None) -> str:
+    """„voll“, sobald jeder Eintrag einen vollständigen voll-Lauf hat, sonst „schnell“."""
+    voll = collect(results, satz, "voll")
+    return "voll" if voll and not UNVOLLSTAENDIG else "schnell"
+
+
+def collect(results=None, satz=None, profil="auto") -> list:
+    """Einträge je Modell und Backend. profil: „schnell“, „voll“, „auto“ (siehe standard_profil) oder None
+    (altes Verhalten: je Bereich das größte vorhandene Profil, gemischt)."""
+    if profil == "auto":
+        profil = standard_profil(results, satz)
+    PROFIL_AKTIV[0] = profil
     results = results or RESULTS
     E = {}
 
@@ -173,7 +204,7 @@ def collect(results=None, satz=None) -> list:
                     pass
             neu += [(rat, r) for r in rows]
         items += [(kind, rat, r) for rat, r in (rt.nur_neueste(neu) if kind.name in rt.SKALEN else neu)]
-    items = filter_suite(items, satz)
+    items = filter_suite(items, satz, profil)
     VERSIONEN_GEWERTET.clear()
     VERSIONEN_GEWERTET.update(versionen(items))
     for kind, rat, r in items:
@@ -273,6 +304,19 @@ def collect(results=None, satz=None) -> list:
         e["qualitaet_ci"] = (math.sqrt(sum((GEWICHTE.get(t, 1.0) * v) ** 2 for t, v in ci.items())) / wsum
                              if ci and wsum else None)
         e["konstant_avg"] = _mean(e["konstant"].values())
+    UNVOLLSTAENDIG.clear()
+    if profil:
+        # Wer im gewählten Profil Bereiche nicht hat, wird nicht gewertet: fehlende Bereiche fielen sonst heraus
+        # und schonten oder drückten den Schnitt. Eigene Fälle sind freiwillig und zählen hier nicht.
+        noetig = {b for b, p in PROFIL_BEREICHE.items() if p == profil and b != "eigene"}
+        keep = []
+        for e in out:
+            fehlt = sorted(noetig - set(e["aufgaben"]))
+            if fehlt:
+                UNVOLLSTAENDIG.append((e["model"], e["backend"], fehlt))
+            else:
+                keep.append(e)
+        out = keep
     return out
 
 
@@ -392,7 +436,11 @@ def rank(entries, crit, per_model=False):
         # Qualität, Gesamt und Effizienz (zählt erst ab Mindest-Sternen): wer weniger als die Hälfte der Bereiche
         # hat, steht hinter den gut abgedeckten
         duenn = crit in DUENN_HINTEN and wenig_daten(e)
-        return (duenn, -v if higher else v, tie if tie is not None else 1e9, -(e["gesamt"] or 0))
+        # Ganzzahlig angezeigte Punkte: bei gleicher Anzeige entscheiden die Sterne, nicht Nachkommastellen
+        shown = round(v) if fmt == "{:.0f}" else v
+        sterne = -(e["qualitaet"] or 0) if fmt == "{:.0f}" else 0
+        return (duenn, -shown if higher else shown, sterne, -v if higher else v,
+                tie if tie is not None else 1e9, -(e["gesamt"] or 0))
     have.sort(key=key)
     if per_model:
         seen, keep = set(), []
@@ -406,8 +454,10 @@ def rank(entries, crit, per_model=False):
 
 
 def build(args_ns) -> tuple:
-    entries = collect(satz=getattr(args_ns, "satz", None))
+    entries = collect(satz=getattr(args_ns, "satz", None), profil=getattr(args_ns, "profil", "schnell"))
     entries = apply_filters(entries, args_ns.backend, args_ns.modell, args_ns.max_vram)
+    UNVOLLSTAENDIG[:] = [u for u in UNVOLLSTAENDIG if (not args_ns.backend or u[1] == args_ns.backend)
+                         and (not args_ns.modell or any(m.lower() in u[0].lower() for m in args_ns.modell))]
     add_indices(entries, tuple(args_ns.gewichte), args_ns.min_sterne)
     return entries
 
@@ -513,9 +563,7 @@ def empfehlungen(entries, per_model=False) -> list:
         n = best["n_aufgaben"].get(kern, 0)
         fehlend = [t for t in gew if best["aufgaben"].get(t) is None]
         notes = []
-        if best["profil"].get(kern) == "schnell":
-            notes.append("nur Profil schnell, für eine sichere Empfehlung voll laufen lassen")
-        elif kern not in best["profil"] and n < 2:
+        if kern not in best["profil"] and n < 2:
             notes.append("nur ein Lauf, noch unsicher")
         if fehlend:
             notes.append(f"ohne {', '.join(fehlend)}")
@@ -629,6 +677,28 @@ COLS = [("Ø Sterne", lambda e: _f(e["qualitaet"], "{:.2f}")),
         ("PPL Δ%", lambda e: "Ref" if e["ppl_ref"] else ("–" if e["ppl_delta"] is None else f"{e['ppl_delta']:+.2f}"))]
 
 
+def profil_text() -> str:
+    """Worauf die Rangliste beruht: Profil, abweichende Bereiche, nicht gewertete Einträge."""
+    p = PROFIL_AKTIV[0]
+    if not p:
+        return ""
+    t = (f"Profil {p}: " + ("alle Modelle, kurze Aufgaben, ein Durchgang. Gut zur Orientierung, kleine Abstände "
+                             "sind nicht belastbar." if p == "schnell" else
+                             "schwerere und mehr Aufgaben (Kontext bis 120k, zusätzliche Agenten-Szenarien), drei "
+                             "Durchgänge. Belastbarer, aber nur für Modelle mit vollständigem voll-Lauf."))
+    anders = sorted(b for b, q in PROFIL_BEREICHE.items() if q != p)
+    if anders:
+        t += f" {', '.join(anders)}: kein {p}-Lauf im aktuellen Aufgabensatz, gewertet wird dort für alle das andere Profil."
+    return t
+
+
+def unvollstaendig_text() -> str:
+    if not UNVOLLSTAENDIG:
+        return ""
+    return (f"Nicht gewertet, weil im Profil {PROFIL_AKTIV[0]} Bereiche fehlen: "
+            + "; ".join(f"{m} | {b} (fehlt {', '.join(f)})" for m, b, f in UNVOLLSTAENDIG) + ".")
+
+
 def render_ranking_text(entries, crit, per_model, top=None) -> str:
     label, fmt, have, missing = rank(entries, crit, per_model)
     fn = criteria(entries)[crit][1]
@@ -642,6 +712,7 @@ def render_ranking_text(entries, crit, per_model, top=None) -> str:
                    + (f"  ({e['unbewertet']} unbewertet)" if e["unbewertet"] else ""))
     if missing:
         out += ["", "Ohne Wert: " + ", ".join(f"{e['model']}|{e['backend']}" for e in missing)]
+    out += [x for t in (profil_text(), unvollstaendig_text()) if t for x in ("", t)]
     return "\n".join(out)
 
 
@@ -706,11 +777,42 @@ def render_html(args_ns, entries) -> str:
             + "</p>") if missing else ""
     return ui.page("BearMetal · Rangliste",
         "<h1>Rangliste</h1>"
-        f"{form}{render_empfehlungen_html(entries, args_ns.pro_modell)}<h2>Sieger je Wertung</h2><table><tr><th>Wertung</th><th>Modell</th><th>Backend</th><th>Wert</th></tr>{win}</table>"
+        f"{_profil_schalter(args_ns)}{form}{render_empfehlungen_html(entries, args_ns.pro_modell)}<h2>Sieger je Wertung</h2><table><tr><th>Wertung</th><th>Modell</th><th>Backend</th><th>Wert</th></tr>{win}</table>"
         f"<h2>Rangliste nach {html.escape(label)}</h2><table><tr><th>#</th><th>Modell</th><th>Backend</th>"
         f"<th>{html.escape(label)}</th>" + "".join(f"<th>{c}</th>" for c, _ in cols)
-        + f"<th>unbewertet</th></tr>{rows}</table>{miss}"
+        + f"<th>unbewertet</th></tr>{rows}</table>{miss}{_unvollstaendig_html()}"
         f"<p class=muted style='font-size:.9rem'>{html.escape(explain(args_ns))}</p>{_versionen_html()}", "rangliste", RANG_CSS)
+
+
+def _query(args_ns, **over) -> str:
+    """Abfrage für einen Link, der die aktuellen Filter behält."""
+    import urllib.parse
+    q = {"nach": args_ns.nach, "backend": args_ns.backend, "max_vram": args_ns.max_vram,
+         "modell": " ".join(args_ns.modell or []) or None, "profil": args_ns.profil,
+         "pro_modell": "1" if args_ns.pro_modell else None}
+    if list(args_ns.gewichte) != [50, 30, 20]:
+        q["gewichte"] = " ".join(f"{w:g}" for w in args_ns.gewichte)
+    if args_ns.min_sterne != 3.5:
+        q["min_sterne"] = f"{args_ns.min_sterne:g}"
+    if args_ns.satz != "aktuell":
+        q["satz"] = args_ns.satz
+    q.update(over)
+    return "?" + urllib.parse.urlencode({k: v for k, v in q.items() if v not in (None, "")})
+
+
+def _profil_schalter(args_ns) -> str:
+    aktiv = PROFIL_AKTIV[0]
+    knoepfe = "".join(
+        f"<a class='pbtn{' on' if p == aktiv else ''}' href='{html.escape(_query(args_ns, profil=p))}'>{html.escape(lbl)}</a>"
+        for p, lbl in PROFILE.items())
+    return (f"<div class=pwahl><span>Profil</span>{knoepfe}</div>"
+            f"<p class=muted style='font-size:.85rem;margin-top:.3rem'>{html.escape(profil_text())}</p>")
+
+
+def _unvollstaendig_html() -> str:
+    t = unvollstaendig_text()
+    return (f"<p class=warn style='font-size:.9rem'>{html.escape(t)} Der <a href='/lauf#assistent'>Assistent</a> "
+            "reiht die fehlenden Läufe ein.</p>") if t else ""
 
 
 def _versionen_html() -> str:
@@ -724,7 +826,7 @@ def _versionen_html() -> str:
             by[f"{m} | {be}"].append(b)
         out += (" Nicht gewertet, weil nur ältere Versionen vorliegen: "
                 + html.escape("; ".join(f"{m} ({', '.join(bs)})" for m, bs in by.items()))
-                + " – auf <a href='/lauf'>Lauf</a> die Lücken einreihen.")
+                + " – der <a href='/lauf#assistent'>Assistent</a> reiht sie ein.")
     return out + "</p>"
 
 
@@ -732,6 +834,10 @@ RANG_CSS = (
     "td{text-align:right;font-family:var(--f-mono);white-space:nowrap}td:nth-child(-n+3){text-align:left}"
     "th{text-align:right}th:nth-child(-n+3){text-align:left}td:nth-child(2){font-family:var(--f-body);font-weight:600}"
     "tr.thin td{color:var(--dim)}tr.thin td:nth-child(2){font-weight:400}"
+    ".pwahl{display:flex;flex-wrap:wrap;gap:.4rem;align-items:center;margin:.2rem 0 0}.pwahl span{color:var(--dim);"
+    "font-size:.85rem;margin-right:.3rem}.pbtn{padding:.3rem .8rem;border:1px solid var(--line);border-radius:6px;"
+    "text-decoration:none;color:var(--fg)}.pbtn.on{background:var(--accent);border-color:var(--accent);color:var(--bg);"
+    "font-weight:600}"
     ".flt{display:flex;flex-wrap:wrap;gap:.5rem 1rem;align-items:center;margin-top:.6rem}.flt label{white-space:nowrap}"
     "summary{cursor:pointer}"
     ".ems{display:grid;grid-template-columns:repeat(auto-fill,minmax(15rem,1fr));gap:.7rem;margin-bottom:1.5rem}"
@@ -759,6 +865,9 @@ def parser():
     ap.add_argument("--pro-modell", action="store_true", help="je Modell nur das bessere Backend")
     ap.add_argument("--satz", choices=["aktuell", "v2"], default="aktuell",
                     help="aktuell: je Bereich die neueste Version (Standard); v2: der eingefrorene Satz v2")
+    ap.add_argument("--profil", choices=["schnell", "voll", "auto"], default="schnell",
+                    help="schnell: alle Modelle, kurze Aufgaben (Standard); voll: schwerere Aufgaben, drei Durchgänge, "
+                         "nur Modelle mit vollständigem voll-Lauf; auto: voll, sobald alle ihn haben")
     ap.add_argument("--top", type=int, help="nur die ersten N")
     ap.add_argument("--empfehlung", action="store_true", help="Empfehlung je Einsatzgebiet zeigen")
     ap.add_argument("--json", action="store_true", help="Rohdaten als JSON ausgeben")
@@ -769,7 +878,7 @@ def main(argv=None):
     args = parser().parse_args(argv)
     entries = build(args)
     if not entries:
-        print("Keine Ergebnisse gefunden (results/ ist leer).")
+        print(unvollstaendig_text() or "Keine Ergebnisse gefunden (results/ ist leer).")
         return
     if args.json:
         print(json.dumps(entries, indent=2, ensure_ascii=False, default=dict))

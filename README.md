@@ -82,11 +82,14 @@ Backend oder unsere Aufgaben einen Unterschied machen. Der Abgleich steht auch u
   auf wie vielen Bereichen der Wert beruht (für faire Vergleiche nur Modelle mit voller Abdeckung vergleichen).
   Von Hand vergebene Sterne haben Vorrang vor automatischen. Kontext-Stufen, die über die `ctx-size`
   des Modells hinausgehen, zählen nicht mit und stehen im Bericht als „zu lang“.
-  Jeder Bereich hat eine eigene Version. Aus `aufgaben` zählt je Bereich nur die neueste Version und je Modell,
-  Backend und Bereich nur das größte vorhandene Profil (`voll` vor `schnell`). Ändert sich ein Bereich, muss
+  Jeder Bereich hat eine eigene Version. Aus `aufgaben` zählt je Bereich nur die neueste Version. Die Rangliste
+  wertet immer ein Profil, nie gemischt: `--profil schnell` (Standard, alle Modelle), `voll` (Deep Dive, nur
+  Modelle mit vollständigem voll-Lauf) oder `auto` (voll, sobald alle ihn haben; so arbeitet die Startseite).
+  Auf der Seite wählt ein Schalter oben das Profil. Ändert sich ein Bereich, muss
   nur er neu laufen; die anderen bleiben gültig. Ältere Läufe bleiben gespeichert, verfälschen die Wertung aber
-  nicht. Unter der Rangliste steht, welche Modelle in einem Bereich nur ältere Versionen haben; `/lauf` zeigt
-  diese Lücken und reiht sie mit einem Knopf ein. Für faire Vergleiche alle Modelle mit demselben Profil und
+  nicht. Unter der Rangliste steht, welche Modelle in einem Bereich nur ältere Versionen haben; oben auf `/lauf`
+  erscheint dann ein Assistent, der alle Lücken der Ranglisten (Aufgaben je Profil, Lachsfang, Schreiben,
+  Parcours, offene Bewertungen) zeigt und mit einem Klick einreiht. Für faire Vergleiche alle Modelle mit demselben Profil und
   Seed laufen lassen.
 - **Aufgabensatz v2**: eingefroren (Stand 06.12.2026, `bearmetal_lib/aufgaben_v2`). `aufgaben --satz v2` misst
   genau wie damals (Token-Grenze 16384), `rangliste --satz v2` bzw. das Feld „Aufgabensatz“ wertet nur v2.
@@ -107,7 +110,7 @@ Backend oder unsere Aufgaben einen Unterschied machen. Der Abgleich steht auch u
   (Programmieren = code ×2 + werkstatt ×2 + lachsfang, Agenten = agent, Büro = extraktion ×2 + anweisungen,
   lange Texte = kontext, Kreativ = schreiben + lachsfang),
   ab 3 Sternen; dazu eine Alternative, die höchstens 0,5 Sterne schlechter und mindestens 20 % schneller ist.
-  Hinweise warnen bei dünner Datenlage (nur Profil `schnell`, wenige Kandidaten).
+  Hinweise warnen bei dünner Datenlage (wenige Kandidaten, Gleichstand innerhalb der Schwankung).
 - **Gesamt**: Qualität 50 %, Tempo 30 %, Effizienz 20 % (`--gewichte`). Unter 3,5 Sternen zählt die
   Effizienz als 0, damit ein schnelles Modell mit schlechten Ergebnissen nicht nach oben rutscht.
 

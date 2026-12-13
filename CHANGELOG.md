@@ -1,5 +1,20 @@
 # Änderungen
 
+## 0.3.4 · 13.12.2026: Profile getrennt, Assistent
+
+- **Gleichstand:** Bei gleicher angezeigter Punktzahl entscheiden die Ø Sterne, nicht unsichtbare
+  Nachkommastellen.
+- **Rangliste getrennt nach Profil:** Ein Schalter wählt „Schnell“ (Standard, alle Modelle) oder „Voll · Deep
+  Dive“ (schwerere Aufgaben, drei Durchgänge). Bisher wurden beide Profile gemischt; Einträge mit den leichteren
+  Aufgaben wirkten dadurch besser, im Mittelfeld um bis zu fünf Plätze. In „Voll“ stehen nur Modelle mit
+  vollständigem voll-Lauf, die übrigen werden darunter genannt. Die Startseite nimmt „Voll“, sobald alle Modelle
+  ihn haben, sonst „Schnell“, und zeigt das Profil an. CLI: `rangliste --profil schnell|voll|auto`.
+- **Assistent für Lücken:** Ersetzt den Kasten „Lücken im aktuellen Satz“. Er erscheint oben auf der Lauf-Seite
+  nur, wenn den Ranglisten etwas fehlt, und führt in drei Schritten durch: was fehlt (Rangliste Schnell,
+  Lachsfang, Schreiben, Parcours empfohlen, Deep Dive optional, offene Bewertungen mit Link), Plan prüfen,
+  einreihen. Bereits wartende oder laufende Jobs werden abgezogen, der Rest wird zu wenigen Jobs
+  zusammengefasst. Start- und Ranglistenseite verweisen darauf.
+
 ## 0.3.3 · 13.12.2026: faire Gesamtwertung
 
 - **Gesamtwertung korrigiert:** Die Effizienz hatte eine harte Kante bei 3 Sternen und eine lineare Skala, die

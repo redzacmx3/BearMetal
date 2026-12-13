@@ -46,8 +46,12 @@ die Strafe fürs Erfinden folgt der Wissensbewertung von Artificial Analysis.
 | anweisungen | 5 | 10 |
 | werkstatt | 2 (1 leicht, 1 schwer) | 6 (2 leicht, 4 schwer) |
 
-`schnell` dient zum Ausprobieren. Für die Rangliste zählt je Modell, Backend und Bereich das größte vorhandene
-Profil. Belastbare Aussagen (Schwankung, Konstanz) gibt es nur mit `voll`.
+Die Rangliste wertet immer nur ein Profil, nie gemischt: `schnell` (Standard) enthält alle Modelle und dient der
+Orientierung, `voll` (Deep Dive) ist schwerer und belastbarer (Schwankung, Konstanz), enthält aber nur Modelle mit
+vollständigem voll-Lauf; die übrigen werden unter der Tabelle genannt. Gibt es in einem Bereich im aktuellen
+Aufgabensatz gar keinen Lauf mit dem gewählten Profil, gilt dort für alle das andere (die Seite nennt den
+Bereich). Die Startseite nimmt `voll`, sobald alle Modelle ihn haben. Bereiche ohne Profil (Lachsfang, Schreiben,
+Parcours) gelten in beiden Ranglisten gleich.
 
 ## Wertung
 
@@ -68,6 +72,7 @@ Profil. Belastbare Aussagen (Schwankung, Konstanz) gibt es nur mit `voll`.
   multipliziert, der ab 3,5 Sternen von 0 auf 1 bei 4,5 Sternen steigt (`--min-sterne`). So bringt schnelles
   Scheitern keine Punkte, und es gibt keine Kante, an der ein Zehntel Stern über alles oder nichts entscheidet.
 - **Gesamt:** Qualität 50 %, Tempo 30 %, Effizienz 20 %.
+  Bei gleicher angezeigter Punktzahl (Gesamt, Tempo, Effizienz) entscheiden die Ø Sterne über die Reihenfolge.
 - **Empfehlungen:** je Einsatzgebiet eine gewichtete Auswahl der Bereiche, z. B. Programmieren =
   code ×2 + werkstatt ×2 + lachsfang ×1, Büro = extraktion ×2 + anweisungen ×1, Kreativ = schreiben ×1 + lachsfang ×1. Dazu eine schnellere
   Alternative (höchstens 0,5 Sterne schlechter, mindestens 20 % schneller).

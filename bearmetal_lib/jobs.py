@@ -112,35 +112,6 @@ def status() -> dict:
     return s
 
 
-def luecken(models=None) -> dict:
-    """Welche Bereiche fehlen je Modell und Backend in der aktuellen Version (A.VERSIONEN)?
-    Ergebnis: {"versionen": {...}, "modelle": [{"model", "fehlt": {backend: [bereiche]}, "profil": {...}}]}"""
-    alle = A.bereiche_alle()  # setzt auch die Version von eigene
-    have = {}  # (model, backend, bereich) -> bestes Profil in aktueller Version
-    getestet = set()  # Modelle mit irgendeinem Aufgabenlauf
-    rank = {"schnell": 1, "voll": 2}
-    for f in (RESULTS / "aufgaben").glob("*/results.json"):
-        try:
-            rows = json.loads(f.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        for r in rows:
-            getestet.add(r.get("model"))
-            b = r.get("aufgabe")
-            if b in A.VERSIONEN and str(r.get("suite")) == A.VERSIONEN[b]:
-                k = (r["model"], r["backend"], b)
-                if rank.get(r.get("profil"), 0) >= rank.get(have.get(k), 0):
-                    have[k] = r.get("profil")
-    if models is None:
-        models = sorted(m for m in getestet if m)
-    out = []
-    for m in models:
-        fehlt = {be: [b for b in alle if (m, be, b) not in have] for be in ("vulkan", "rocm")}
-        nur_schnell = sorted({b for (mm, _, b), pr in have.items() if mm == m and pr == "schnell"})
-        out.append({"model": m, "fehlt": fehlt, "nur_schnell": nur_schnell})
-    return {"versionen": A.VERSIONEN, "bereiche": alle, "modelle": out}
-
-
 # ---------- Job ----------
 
 def _int(v, lo, hi, name):
