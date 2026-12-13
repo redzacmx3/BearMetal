@@ -6,8 +6,10 @@ Wertungen (--nach):
   gesamt      Qualität, Tempo und Effizienz gewichtet (Standard 50/30/20, --gewichte)
   qualitaet   Ø Sterne über alle Qualitätsaufgaben (jede Aufgabe zählt gleich, egal wie oft gelaufen)
   tempo       Tempo-Index 0–100: Generierung, Prompt-Verarbeitung, Agenten-Schleife, Antwortzeit,
-              jeweils relativ zum Besten der Auswahl (ohne Parcours: tok/s aus den Qualitätsaufgaben)
-  effizienz   Energie je Aufgabe relativ zum Sparsamsten, nur Modelle ab --min-sterne (Standard 3):
+              jeweils relativ zum Besten der Auswahl (ohne Parcours: tok/s aus den Qualitätsaufgaben);
+              Antwortzeiten unter 0,5 s gelten als gleich schnell
+  effizienz   Energie je Aufgabe, logarithmisch gegen den Sparsamsten (10-mal mehr Strom = halbe Punkte),
+              mal einem Qualitätsfaktor: ab --min-sterne (Standard 3,5) steigend, eine Stufe höher voll.
               Wer liefert brauchbare Ergebnisse mit dem wenigsten Strom?
   vram        geringster VRAM-Bedarf (Spitze bei vollem Kontext)
   korrektheit kleinste Perplexity-Abweichung zu Vulkan (KV wie in der models.ini)
@@ -49,6 +51,8 @@ GEWICHTE = {"werkstatt": 1.5, "agent": 1.5, "code": 1.0, "extraktion": 1.0, "kon
             "eigene": 1.0, "lachsfang": 0.5, "schreiben": 0.5}
 FEHLT_AKTUELL = set()  # (Modell, Backend, Bereich): nur ältere Versionen vorhanden, daher nicht gewertet
 PERF_KINDS = {"parcours", "korrektheit"}
+# Bereiche, deren Sterne nur vom Modell abhängen: läuft nur auf einem Backend, gilt für beide
+BACKEND_UNABHAENGIG = {"schreiben"}
 ARCHIV_KINDS = {"giraffe"}  # bleiben gespeichert und ansehbar, zählen aber nicht mehr (ersetzt durch lachsfang)
 
 # Parcours-Kennzahlen: (Schlüssel, Bezeichnung, Einheit, höher_ist_besser)
@@ -57,6 +61,11 @@ PERF = [("gen_tg", "Generierung", "tok/s", True), ("pp", "Prompt", "tok/s", True
         ("vision_ttft", "Vision", "s", False)]
 DISCIPLINES = {"chat": "chat_ttft", "pp": "pp", "agent": "agent_s", "gen": "gen_tg", "vision": "vision_ttft"}
 TEMPO_KEYS = ["gen_tg", "pp", "agent_s", "chat_ttft"]
+# darunter merkt man keinen Unterschied; sonst zählt 0,1 gegen 0,2 s wie doppeltes Tempo
+TEMPO_BODEN = {"chat_ttft": 0.5}
+# Effizienz: Faktor 10 mehr Energie kostet die Hälfte der Punkte, Faktor 100 alle
+EFF_DEKADEN = 2.0
+EFF_RAMPE = 1.0  # Sterne von „Effizienz beginnt zu zählen“ bis „zählt voll“
 LOWER_BETTER = {k for k, _, _, hi in PERF if not hi}
 
 
@@ -223,6 +232,16 @@ def collect(results=None, satz=None) -> list:
                 else:
                     x["ppl_ref"] = True  # Vulkan ist die Referenz, keine eigene Abweichung
 
+    # Schreiben läuft nur auf einem Backend; ohne Übertrag hätte das andere eine Lücke und einen anderen Schnitt
+    for (m, b), x in E.items():
+        for task in BACKEND_UNABHAENGIG:
+            if x["stars"].get(task):
+                continue
+            other = [y["stars"][task] for (mm, bb), y in E.items() if mm == m and bb != b and y["stars"].get(task)]
+            if other:
+                x["stars"][task] = list(other[0])
+                x.setdefault("geteilt", []).append(task)
+
     out = []
     for x in E.values():
         per_task = {t: statistics.mean(v) for t, v in x["stars"].items()}
@@ -245,6 +264,7 @@ def collect(results=None, satz=None) -> list:
                                     else {"gen_tg": statistics.mean(x["tg"]), "_tg_aus_aufgaben": True})},
             "vram_gb": max(x["vram"]) if x["vram"] else None,
             "ppl_delta": x["ppl_delta"], "ppl_ref": x.get("ppl_ref", False),
+            "geteilt": x.get("geteilt", []),
         })
     for e in out:
         ci = e["ci"]
@@ -265,14 +285,30 @@ def tasks_of(entries) -> list:
 ABDECKUNG = [0]  # Zahl der Qualitätsbereiche in der Auswahl (für die Spalte Abdeck.)
 
 
-def add_indices(entries, weights=(50, 30, 20), min_stars=3.0):
+def qual_faktor(q, min_stars=3.5) -> float:
+    """0 unter min_stars, linear bis 1 bei min_stars + EFF_RAMPE: keine harte Kante, an der ein Zehntel Stern
+    über volle oder keine Effizienzpunkte entscheidet."""
+    if q is None:
+        return 0.0
+    return min(1.0, max(0.0, (q - min_stars) / EFF_RAMPE))
+
+
+def _perf(e, k):
+    v = e["perf"].get(k)
+    return max(v, TEMPO_BODEN.get(k, 0)) if v else None
+
+
+def add_indices(entries, weights=(50, 30, 20), min_stars=3.5):
     ABDECKUNG[0] = len({t for e in entries for t in e["aufgaben"]})
     best = {}
     for k in TEMPO_KEYS:
-        vals = [e["perf"][k] for e in entries if e["perf"].get(k)]
+        vals = [_perf(e, k) for e in entries if e["perf"].get(k)]
         if vals:
             best[k] = min(vals) if k in LOWER_BETTER else max(vals)
-    qualified = [e for e in entries if e["qualitaet"] is not None and e["qualitaet"] >= min_stars]
+    for e in entries:
+        e["qual_faktor"] = qual_faktor(e["qualitaet"], min_stars)
+    # Maßstab ist der Sparsamste unter den brauchbaren: wer schnell scheitert, braucht wenig Strom
+    qualified = [e for e in entries if e["qual_faktor"] > 0]
     best_wh = {}
     for t in tasks_of(entries):
         vals = [e["wh"][t] for e in qualified if e["wh"].get(t)]
@@ -282,16 +318,17 @@ def add_indices(entries, weights=(50, 30, 20), min_stars=3.0):
     for e in entries:
         ratios = []
         for k, b in best.items():
-            v = e["perf"].get(k)
+            v = _perf(e, k)
             if v:
                 ratios.append(b / v if k in LOWER_BETTER else v / b)
         e["tempo"] = 100 * _geo(ratios) if ratios else None
         e["tempo_basis"] = len(ratios)
-        if e in qualified:
-            r = [best_wh[t] / e["wh"][t] for t in best_wh if e["wh"].get(t)]
-            e["effizienz"] = 100 * _geo(r) if r else None
+        logs = [math.log10(e["wh"][t] / best_wh[t]) for t in best_wh if e["wh"].get(t)]
+        if e in qualified and logs:
+            e["effizienz_roh"] = 100 * max(0.0, 1 - _mean(logs) / EFF_DEKADEN)
+            e["effizienz"] = e["effizienz_roh"] * e["qual_faktor"]
         else:
-            e["effizienz"] = None
+            e["effizienz_roh"] = e["effizienz"] = None
         e["wh_avg"] = _mean(e["wh"].values())
         e["dauer_avg"] = _mean(e["dauer"].values())
 
@@ -619,9 +656,10 @@ def render_winners_text(entries, per_model) -> str:
 
 def explain(args_ns) -> str:
     w = args_ns.gewichte
-    return (f"Gesamt = Qualität {w[0]} %, Tempo {w[1]} %, Effizienz {w[2]} %. Effizienz zählt erst ab "
-            f"Ø {args_ns.min_sterne:g} Sternen, darunter als 0. Tempo und Effizienz sind relativ zum "
-            "Besten der aktuellen Auswahl (100 = Bester). Tempo mit * beruht nur auf tok/s aus den "
+    return (f"Gesamt = Qualität {w[0]} %, Tempo {w[1]} %, Effizienz {w[2]} %. Effizienz beginnt ab "
+            f"Ø {args_ns.min_sterne:g} Sternen zu zählen und zählt ab {args_ns.min_sterne + EFF_RAMPE:g} voll, darunter als 0. "
+            "Tempo und Effizienz sind relativ zum Besten der aktuellen Auswahl (100 = Bester); bei der Effizienz "
+            "kostet zehnmal mehr Energie die Hälfte der Punkte, Antwortzeiten unter 0,5 s gelten als gleich. Tempo mit * beruht nur auf tok/s aus den "
             "Qualitätsaufgaben, weil für diese Kombination noch kein Parcours-Lauf vorliegt. ± ist der "
             "95-%-Bereich der Sterne: Liegen zwei Einträge näher beieinander, ist der Unterschied nicht belastbar. "
             "konst. ist der Anteil der Aufgaben, die in allen Durchgängen gelöst wurden. Ø Sterne ist gewichtet "
@@ -649,7 +687,7 @@ def render_html(args_ns, entries) -> str:
             + opt("rocm", "rocm", args_ns.backend) + "</select></label>"
             f"<label>Modell enthält <input name=modell size=10 value='{html.escape(' '.join(args_ns.modell or []))}'></label>"
             f"<label>max. VRAM GB <input name=max_vram size=4 value='{args_ns.max_vram or ''}'></label>"
-            f"<label>Mindest-Sterne Effizienz <input name=min_sterne size=3 value='{args_ns.min_sterne:g}'></label>"
+            f"<label>Effizienz ab Sternen <input name=min_sterne size=3 value='{args_ns.min_sterne:g}'></label>"
             f"<label>Gewichte Q/T/E <input name=gewichte size=8 value='{' '.join(str(x) for x in args_ns.gewichte)}'></label>"
             "<label>Aufgabensatz <select name=satz onchange='this.form.submit()'>"
             + opt("aktuell", "aktuell (neueste je Bereich)", args_ns.satz) + opt("v2", "v2 (eingefroren)", args_ns.satz)
@@ -714,7 +752,8 @@ def parser():
     ap.add_argument("--backend", choices=["vulkan", "rocm"], help="nur dieses Backend")
     ap.add_argument("--modell", nargs="+", help="nur Modelle, deren Name einen dieser Texte enthält")
     ap.add_argument("--max-vram", type=float, help="nur Modelle bis zu diesem VRAM-Bedarf in GB")
-    ap.add_argument("--min-sterne", type=float, default=3.0, help="Mindestqualität für die Effizienz (Standard 3)")
+    ap.add_argument("--min-sterne", type=float, default=3.5,
+                    help="ab hier zählt die Effizienz, eine Stufe höher voll (Standard 3.5)")
     ap.add_argument("--gewichte", type=float, nargs=3, default=[50, 30, 20], metavar=("Q", "T", "E"),
                     help="Gewichte für Gesamt: Qualität Tempo Effizienz (Standard 50 30 20)")
     ap.add_argument("--pro-modell", action="store_true", help="je Modell nur das bessere Backend")

@@ -1,5 +1,14 @@
 # Änderungen
 
+## 0.3.3 · 13.12.2026: faire Gesamtwertung
+
+- **Gesamtwertung korrigiert:** Die Effizienz hatte eine harte Kante bei 3 Sternen und eine lineare Skala, die
+  schnelles Scheitern belohnte. Jetzt steigt sie weich von 3,5 bis 4,5 Sternen und misst logarithmisch
+  (zehnmal mehr Energie = halbe Punkte). Antwortzeiten unter 0,5 s gelten beim Tempo als gleich schnell.
+  Qwen3.6 auf ROCm fällt dadurch von Platz 1 ins Mittelfeld.
+- **Schreiben zählt für beide Backends:** Der Test läuft nur auf einem Backend; bisher fehlte er beim anderen,
+  das dadurch die oft niedrigeren Schreib-Sterne nicht im Schnitt hatte (meist zugunsten von ROCm).
+
 ## 0.3.2 · 09.12.2026: Sterne, Warteschlange, Status
 
 - **Neuer Tab Status** mit BearMetal-Version, llama-server, Docker, GPU und Code-Sandbox. Auf der Lauf-Seite steht

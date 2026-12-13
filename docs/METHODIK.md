@@ -54,13 +54,19 @@ Profil. Belastbare Aussagen (Schwankung, Konstanz) gibt es nur mit `voll`.
 - **Sterne je Bereich:** 5 × Anteil der Punkte.
 - **Qualität:** gewichtetes Mittel der Bereiche. `werkstatt` und `agent` zählen 1,5, weil sie dem echten
   Einsatz am nächsten kommen und schwer zu „erraten“ sind; `lachsfang` und `schreiben` je 0,5; alle anderen 1. Fehlende Bereiche
-  zählen nicht als 0, sie fallen heraus. Die Spalte **Abdeck.** zeigt, auf wie vielen Bereichen der Wert beruht.
+  zählen nicht als 0, sie fallen heraus. `schreiben` läuft nur auf einem Backend; seine Sterne gelten für beide
+  Backends des Modells, weil die Textqualität nicht vom Backend abhängt. Die Spalte **Abdeck.** zeigt, auf wie vielen Bereichen der Wert beruht.
   Einträge mit weniger als der Hälfte (markiert mit `!`) stehen in Qualität, Gesamt, Effizienz und den
   Empfehlungen „Schneller Chat“, „Sparsam“ und „Allrounder“ hinter gut abgedeckten. Reine Tempo-Wertungen
   bleiben davon unberührt, weil Tempo nicht von der Qualität abhängt.
 - **Tempo:** Index 0–100 relativ zum Besten der Auswahl, geometrisches Mittel aus Generierung,
   Prompt-Tempo, Agenten-Schleife und Antwortzeit (Parcours). Ohne Parcours nur tok/s der Aufgaben (`*`).
-- **Effizienz:** Energie je Aufgabe relativ zum Sparsamsten, erst ab 3 Sternen.
+  Antwortzeiten unter 0,5 s gelten als gleich schnell: 0,1 gegen 0,2 s merkt niemand, zählte aber sonst wie
+  doppeltes Tempo.
+- **Effizienz:** Energie je Aufgabe gegen den Sparsamsten der brauchbaren Modelle, logarithmisch: zehnmal mehr
+  Energie kostet die Hälfte der Punkte, hundertmal mehr alle. Das Ergebnis wird mit einem Qualitätsfaktor
+  multipliziert, der ab 3,5 Sternen von 0 auf 1 bei 4,5 Sternen steigt (`--min-sterne`). So bringt schnelles
+  Scheitern keine Punkte, und es gibt keine Kante, an der ein Zehntel Stern über alles oder nichts entscheidet.
 - **Gesamt:** Qualität 50 %, Tempo 30 %, Effizienz 20 %.
 - **Empfehlungen:** je Einsatzgebiet eine gewichtete Auswahl der Bereiche, z. B. Programmieren =
   code ×2 + werkstatt ×2 + lachsfang ×1, Büro = extraktion ×2 + anweisungen ×1, Kreativ = schreiben ×1 + lachsfang ×1. Dazu eine schnellere

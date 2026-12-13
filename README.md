@@ -100,13 +100,15 @@ Backend oder unsere Aufgaben einen Unterschied machen. Der Abgleich steht auch u
   brauchen mehr), sonst 32768. Die Grenze steht im Bericht und in `results.json`.
 - **Tempo**: Index 0–100 relativ zum Besten der Auswahl, geometrisches Mittel aus Generierung, Prompt-Tempo,
   Agenten-Schleife und Antwortzeit (Parcours). Ohne Parcours-Lauf nur tok/s aus den Qualitätsaufgaben (`*`).
-- **Effizienz**: Energie je Aufgabe relativ zum Sparsamsten, nur für Kombinationen ab `--min-sterne` (Standard 3).
+  Antwortzeiten unter 0,5 s gelten als gleich schnell.
+- **Effizienz**: Energie je Aufgabe logarithmisch gegen den Sparsamsten (zehnmal mehr = halbe Punkte), mal einem
+  Qualitätsfaktor, der ab `--min-sterne` (Standard 3,5) steigt und eine Stufe höher voll zählt.
 - **Empfehlungen**: je Einsatzgebiet das Modell mit den meisten Sternen in den passenden Aufgaben
   (Programmieren = code ×2 + werkstatt ×2 + lachsfang, Agenten = agent, Büro = extraktion ×2 + anweisungen,
   lange Texte = kontext, Kreativ = schreiben + lachsfang),
   ab 3 Sternen; dazu eine Alternative, die höchstens 0,5 Sterne schlechter und mindestens 20 % schneller ist.
   Hinweise warnen bei dünner Datenlage (nur Profil `schnell`, wenige Kandidaten).
-- **Gesamt**: Qualität 50 %, Tempo 30 %, Effizienz 20 % (`--gewichte`). Unter der Mindestqualität zählt die
+- **Gesamt**: Qualität 50 %, Tempo 30 %, Effizienz 20 % (`--gewichte`). Unter 3,5 Sternen zählt die
   Effizienz als 0, damit ein schnelles Modell mit schlechten Ergebnissen nicht nach oben rutscht.
 
 ## Voraussetzungen
