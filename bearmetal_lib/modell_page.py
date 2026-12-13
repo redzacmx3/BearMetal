@@ -1,0 +1,169 @@
+"""Seite /modell?name=…: Teststand, Modell-Info (GGUF-Kopf, Hugging Face) und Vorschläge für die models.ini."""
+import html
+import urllib.parse
+
+from . import assistent, jobs, modellinfo, ui
+
+CSS = (".mi-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(13rem,1fr));gap:.4rem 1.2rem;margin:.4rem 0}"
+       ".mi-grid div{border-top:1px solid var(--border);padding:.3rem 0}.mi-grid small{display:block;color:var(--muted);font-size:.75rem}"
+       ".vs{border-left:3px solid var(--warn);padding:.5rem .8rem;margin:.6rem 0;background:var(--card2);border-radius:6px}"
+       ".vs h3{margin:0 0 .2rem;font-size:.98rem}.vs p{margin:.2rem 0}.vs .q{font-size:.78rem;color:var(--muted)}"
+       ".vs pre{margin:.4rem 0 .2rem;padding:.45rem .6rem;background:var(--bg);border:1px solid var(--border);border-radius:6px;"
+       "white-space:pre-wrap;font-size:.84rem}.vs .kopie{font-size:.78rem;padding:.15rem .55rem}"
+       ".preset{font-size:.84rem;columns:2 16rem;margin:.3rem 0}.preset div{break-inside:avoid}.preset .g{color:var(--muted)}"
+       ".mi-kopf{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center;justify-content:space-between}"
+       ".mi-fehler{font-size:.8rem;color:var(--warn)}")
+
+SCRIPT = """<script>
+async function holen(btn){
+  btn.disabled=true; btn.textContent='hole Infos …';
+  const r=await fetch('/api/modellinfo',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({model:btn.dataset.model})});
+  if(r.ok){location.reload();return}
+  const e=await r.json().catch(()=>({error:r.statusText}));
+  btn.disabled=false; btn.textContent='Erneut versuchen'; alert('Fehler: '+e.error);
+}
+function kopieren(btn){
+  const t=btn.previousElementSibling.textContent;
+  (navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(
+    ()=>{btn.textContent='kopiert';setTimeout(()=>btn.textContent='Kopieren',1500)},
+    ()=>{const r=document.createRange();r.selectNodeContents(btn.previousElementSibling);
+         const s=getSelection();s.removeAllRanges();s.addRange(r);btn.textContent='markiert, Strg+C'});
+}
+</script>"""
+
+
+def bekannte_modelle():
+    return [k["model"] for k in assistent.karten()]
+
+
+def _e(x):
+    return html.escape(str(x))
+
+
+def link(model):
+    return "/modell?name=" + urllib.parse.quote(model, safe="")
+
+
+def anzahl_vorschlaege(model):
+    """Zahl der Vorschläge, nur wenn die Info schon geholt wurde (sonst None); ohne Netz."""
+    info = modellinfo.gespeichert(model)
+    if info is None:
+        return None
+    try:
+        return len(modellinfo.vorschlaege(model, info, jobs.CONFIG["container"]))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _info_html(model, info):
+    knopf = (f"<button data-model='{_e(model)}' onclick='holen(this)'>"
+             f"{'Aktualisieren' if info else 'Infos holen'}</button>")
+    if not info:
+        return (f"<div class=card><div class=mi-kopf><h2>Modell-Info</h2>{knopf}</div>"
+                "<p>Noch keine Infos geholt. BearMetal liest dann den Kopf der Modelldatei und fragt bei "
+                "huggingface.co die Modellkarte, die Dateien des Repos und die empfohlenen Sampling-Werte ab. "
+                "Dabei wird nur der Repo-Name übertragen.</p></div>")
+    g, hf = info.get("gguf") or {}, info.get("hf") or {}
+    felder = []
+
+    def feld(titel, wert, html_wert=None):
+        if wert not in (None, "", [], {}):
+            felder.append(f"<div><small>{_e(titel)}</small>{html_wert or _e(wert)}</div>")
+
+    if g.get("experten"):
+        typ = f"MoE, {g['experten']} Experten, {g.get('experten_aktiv') or '?'} aktiv"
+    elif g:
+        typ = "dicht (alle Parameter rechnen bei jedem Token)"
+    else:
+        typ = None
+    feld("Name im Modell", g.get("name"))
+    feld("Architektur", g.get("architektur"))
+    feld("Bauart", typ)
+    feld("Größe", g.get("groesse"))
+    feld("Quantisierung", g.get("quant"))
+    feld("Datei", f"{g.get('groesse_gb')} GB" if g.get("groesse_gb") else None)
+    kt = g.get("kontext_trainiert")
+    feld("Trainierter Kontext", f"{kt:,}".replace(",", ".") + " Tokens" if isinstance(kt, int) else None)
+    feld("Schichten", g.get("schichten"))
+    if g:
+        feld("Reasoning im Chat-Template", "ja" if g.get("reasoning") else "nein")
+    feld("Lizenz", hf.get("lizenz") or g.get("lizenz"))
+    if hf.get("repo"):
+        feld("GGUF-Repo", hf["repo"], f"<a href='https://huggingface.co/{_e(hf['repo'])}' target=_blank rel=noopener>"
+             f"{_e(hf['repo'])}</a> <small>{_e(info.get('zuordnung', ''))}</small>")
+    else:
+        feld("GGUF-Repo", info.get("zuordnung"))
+    if hf.get("basis"):
+        feld("Basismodell", hf["basis"], f"<a href='https://huggingface.co/{_e(hf['basis'])}' target=_blank "
+             f"rel=noopener>{_e(hf['basis'])}</a>")
+    gc = hf.get("generation_config") or {}
+    if gc:
+        feld("Sampling laut Basismodell", ", ".join(f"{k} {v}" for k, v in gc.items()))
+    extras = [d.rsplit("/", 1)[-1] for d in hf.get("dateien") or []
+              if d.lower().rsplit("/", 1)[-1].startswith(("mtp", "mmproj")) and d.endswith(".gguf")]
+    feld("Zusatzdateien im Repo", ", ".join(extras[:6]))
+    fehler = "".join(f"<div class=mi-fehler>{_e(f)}</div>" for f in info.get("fehler") or [])
+    return (f"<div class=card><div class=mi-kopf><h2>Modell-Info</h2><span><small>Stand {_e(info.get('zeit', '?'))}"
+            f"</small> {knopf}</span></div><div class=mi-grid>{''.join(felder)}</div>{fehler}"
+            "<p><small>Eine falsche Repo-Zuordnung lässt sich in <code>modellinfo/zuordnung.json</code> im Datenordner "
+            "korrigieren: <code>{\"Modellname\": \"org/repo\"}</code>.</small></p></div>")
+
+
+def _preset_html(model):
+    try:
+        preset, eigen = modellinfo.preset_von(model, jobs.CONFIG["container"])
+        _, base, _ = modellinfo.presets(jobs.CONFIG["container"])
+    except Exception as e:  # noqa: BLE001
+        return f"<div class=card><h2>Einstellungen</h2><p class=warn>models.ini nicht lesbar: {_e(e)}</p></div>"
+    if preset is None:
+        return "<div class=card><h2>Einstellungen</h2><p>Kein Eintrag in der models.ini gefunden.</p></div>"
+    zeilen = "".join(f"<div{' class=g' if k in base and base[k] == v else ''}><code>{_e(k)} = {_e(v)}</code></div>"
+                     for k, v in preset.items() if k not in ("host", "port"))
+    kopf = f"[{model}]" if eigen else "kein eigener Eintrag, es gelten die globalen Einstellungen [*]"
+    return (f"<div class=card><h2>Einstellungen in der models.ini</h2><p><small>{_e(kopf)}. "
+            f"Grau: aus [*] übernommen.</small></p><div class=preset>{zeilen}</div></div>")
+
+
+def _vorschlaege_html(model, info):
+    if not info:
+        return ""
+    try:
+        vs = modellinfo.vorschlaege(model, info, jobs.CONFIG["container"])
+    except Exception as e:  # noqa: BLE001
+        return f"<div class=card><h2>Vorschläge</h2><p class=warn>Konnte nicht prüfen: {_e(e)}</p></div>"
+    if not vs:
+        return ("<div class=card><h2>Vorschläge</h2><p class=ok>Keine Auffälligkeiten: Die Einstellungen passen zu "
+                "Modellkarte, Modelldatei und deinen Messungen.</p></div>")
+    teile = "".join(
+        f"<div class=vs><h3>{_e(v['titel'])}</h3><p>{_e(v['text'])}</p>"
+        f"<pre>{_e(chr(10).join(v['zeilen']))}</pre><button class=kopie onclick='kopieren(this)'>Kopieren</button>"
+        f"<div class=q>Quelle: {_e(v['quelle'])}</div></div>" for v in vs)
+    return (f"<div class=card><h2>Vorschläge für die models.ini ({len(vs)})</h2>"
+            "<p><small>BearMetal ändert die models.ini nicht selbst. Übernimmst du einen Vorschlag, prüf ihn danach "
+            "mit einem kurzen Lauf auf der Seite <a href='/lauf'>Lauf</a> (Parcours und Aufgaben „schnell“) und "
+            "vergleiche in der Rangliste. Ein geänderter Eintrag behält seinen Namen, die alten Ergebnisse gelten "
+            "dann für die alten Einstellungen.</small></p>"
+            f"{teile}</div>")
+
+
+def page(model):
+    from .serve import ZEICHEN  # Zeichen der Modellkarten
+    karte = next((k for k in assistent.karten() if k["model"] == model), None)
+    if karte is None:
+        return ui.page("Modell unbekannt", "<h1>Modell unbekannt</h1><p><a href='/berichte'>zurück zu den Berichten</a></p>",
+                       "berichte")
+    kopf = "".join(f"<th>{_e(b)}</th>" for b in karte["backends"])
+    zeilen = "".join(
+        f"<tr><td>{_e(r['titel'])}{'' if r['wichtig'] else ' <small>(optional)</small>'}</td>"
+        + "".join(f"<td><span class='z {z['s']}'>{ZEICHEN[z['s']]}</span> <small>{_e(z['info'])}</small></td>"
+                  for z in r["zellen"]) + "</tr>" for r in karte["zeilen"])
+    stand = (f"<div class=card><h2>Teststand</h2><p><small>{karte['fertig']} von {karte['gesamt']} Pflichttests"
+             + (" · <a href='/lauf#assistent'>Lücken füllen →</a>" if karte["luecken"] else "") + "</small></p>"
+             f"<table class=tst><tr><th></th>{kopf}</tr>{zeilen}</table></div>")
+    info = modellinfo.gespeichert(model)
+    body = (f"<p><a href='/berichte'>← Berichte</a></p><h1>{_e(model)}</h1>"
+            + stand + _info_html(model, info) + _vorschlaege_html(model, info) + _preset_html(model) + SCRIPT)
+    from .serve import SERVE_CSS
+    return ui.page(f"BearMetal · {model}", body, "berichte",
+                   SERVE_CSS + CSS + ".tst{width:100%;font-size:.86rem}.tst td{text-align:left;padding:.2rem .4rem}")

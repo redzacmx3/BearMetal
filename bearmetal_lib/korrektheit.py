@@ -101,6 +101,28 @@ def load_presets(path: pathlib.Path) -> dict:
     return {s: {**base, **dict(cp[s])} for s in cp.sections() if s != "*"}
 
 
+HF_NAME = re.compile(r"^[\w.-]+/[\w.-]+(:[\w.-]+)?$")
+
+
+def load_presets_base(path: pathlib.Path) -> dict:
+    """Nur die globalen Einstellungen [*]."""
+    cp = configparser.ConfigParser(delimiters=("=",), comment_prefixes=("#", ";"), interpolation=None,
+                                   strict=False, default_section="__none__")
+    cp.optionxform = str
+    cp.read(path, encoding="utf-8")
+    return dict(cp["*"]) if cp.has_section("*") else {}
+
+
+def preset_fuer(model: str, presets: dict, base: dict):
+    """Preset eines Modells. llama-server bietet auch Modelle aus dem HF-Cache ohne Eintrag in der models.ini an,
+    unter dem Namen „org/repo:tag“; für sie gelten die globalen Einstellungen [*] und hf=<Name>."""
+    if model in presets:
+        return presets[model]
+    if HF_NAME.match(model):
+        return {**base, "hf": model}
+    return None
+
+
 def resolve_model(preset: dict, info: ContainerInfo) -> str:
     """Pfad der Modelldatei im Container, aus model= oder hf= (HF-Cache im LLAMA_CACHE)."""
     if "model" in preset:
@@ -111,8 +133,12 @@ def resolve_model(preset: dict, info: ContainerInfo) -> str:
     org, name = repo.split("/", 1)
     cache = info.to_host(info.env.get("LLAMA_CACHE", "/root/.cache/llama.cpp"))
     snaps = cache / f"models--{org}--{name}" / "snapshots"
+    # mehrere Snapshots: den nehmen, auf den refs/main zeigt (den lädt auch llama-server)
+    ref = snaps.parent / "refs" / "main"
+    aktuell = snaps / ref.read_text().strip() if ref.is_file() else None
     files = [p for p in snaps.glob("*/**/*.gguf")
-             if "mmproj" not in p.name.lower() and (not tag or tag.lower() in p.name.lower())]
+             if "mmproj" not in p.name.lower() and (not tag or tag.lower() in p.name.lower())
+             and (aktuell is None or not aktuell.is_dir() or aktuell in p.parents)]
     if not files:
         raise FileNotFoundError(f"Keine GGUF für {preset['hf']} in {snaps}")
     first = sorted(files, key=lambda p: ("-00001-of-" not in p.name, len(str(p))))[0]
@@ -200,9 +226,12 @@ def main(argv=None):
 
     info = ContainerInfo(args.container)
     presets = load_presets(info.preset_file())
-    missing = [m for m in args.models if m not in presets]
+    base = load_presets_base(info.preset_file())
+    missing = [m for m in args.models if preset_fuer(m, presets, base) is None]
     if missing:
-        sys.exit(f"Unbekannte Presets: {missing}. Vorhanden: {list(presets)}")
+        sys.exit(f"Unbekannte Modelle: {missing}. Vorhanden: {list(presets)} oder ein Name aus dem HF-Cache "
+                 "(org/repo:tag)")
+    presets = {m: preset_fuer(m, presets, base) for m in args.models}
     text = ensure_wikitext()
 
     outdir = pathlib.Path(args.out) / datetime.datetime.now().strftime("%Y%m%d-%H%M")

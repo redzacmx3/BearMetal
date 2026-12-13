@@ -49,7 +49,20 @@ SERVE_CSS = (".st{white-space:nowrap}.st button{border:0;background:none;font-si
              ".runs{display:grid;grid-template-columns:repeat(auto-fill,minmax(19rem,1fr));gap:.8rem}"
              ".runs .card{margin:0}.runs h2{margin:.1rem 0 .5rem;font-size:1.05rem}.runs ul{list-style:none;margin:0;padding:0}"
              ".runs li{padding:.35rem 0;border-top:1px solid var(--border)}.runs li:first-child{border-top:0}"
-             ".runs li a{font-weight:600}.runs li small{display:block}"
+             ".runs li a{font-weight:600}.runs li small{display:block}.runs li.alt{display:none}.runs .zeige-alle li.alt{display:block}"
+             ".runs details>summary{cursor:pointer;list-style:none;display:flex;justify-content:space-between;align-items:baseline;gap:.5rem}"
+             ".runs details>summary::-webkit-details-marker{display:none}.runs details>summary h2{margin:0}"
+             ".runs details>summary::after{content:'▸';color:var(--muted)}.runs details[open]>summary::after{content:'▾'}"
+             ".runs details[open]>summary{margin-bottom:.5rem}.runs summary small{color:var(--muted);margin-left:auto}"
+             ".mehr{font-size:.8rem;padding:.2rem .6rem;margin-top:.4rem}"
+             ".mk{display:grid;grid-template-columns:repeat(auto-fill,minmax(17rem,1fr));gap:.8rem;margin-bottom:1.2rem}"
+             ".mk .card{margin:0;padding:.7rem .9rem}.mk h3{margin:0 0 .1rem;font-size:.98rem;overflow-wrap:anywhere}"
+             ".mk .fort{font-size:.78rem;color:var(--muted)}.mk table{width:100%;margin:.4rem 0 .2rem;font-size:.84rem;border-collapse:collapse}"
+             ".mk td,.mk th{padding:.12rem .2rem;text-align:center}.mk td:first-child,.mk th:first-child{text-align:left}"
+             ".mk th{font-weight:400;color:var(--muted);font-size:.75rem}.mk tr.neben td:first-child{color:var(--muted)}"
+             ".z{display:inline-block;min-width:1.3rem;font-weight:700;cursor:help}.z.ok,.z.geteilt{color:var(--ok)}.z.geteilt{opacity:.55}"
+             ".z.teil,.z.bewerten{color:var(--warn)}.z.offen{color:var(--bad)}.z.wartet{color:var(--cyan)}tr.neben .z.offen{color:var(--muted)}"
+             ".mk .fuss{font-size:.8rem;margin-top:.2rem}.legende{font-size:.78rem;color:var(--muted);margin:-.6rem 0 .8rem}"
              "")
 
 
@@ -186,8 +199,9 @@ def berichte() -> str:
     else:
         job = "Kein Job aktiv" + (f" · {wait} wartend" if wait else "") + (" · Warteschlange angehalten" if q["angehalten"] else "")
     parts = ["<h1>Berichte</h1>"
-             f"<div class=card><a href='/lauf'><b>Lauf und Warteschlange</b></a> · {job}</div>"
-             "<div class=runs>"]
+             f"<div class=card><a href='/lauf'><b>Lauf und Warteschlange</b></a> · {job}</div>",
+             _modellkarten(),
+             "<h2>Läufe</h2><div class=runs>"]
     for kind, title in (("aufgaben", "Aufgaben"), ("lachsfang", "Lachsfang"), ("schreiben", "Schreiben"),
                         ("parcours", "Parcours"),
                         ("korrektheit", "Korrektheit"), ("giraffe", "Giraffen (Archiv)")):
@@ -195,8 +209,14 @@ def berichte() -> str:
         if not runs:
             continue
         items = []
-        for p in runs[:25]:
+        for i, p in enumerate(runs):
             rows = rt.load_rows(p)
+            if not rows and (p / "summary.json").exists():  # Parcours und Korrektheit
+                try:
+                    rows = [r for r in json.loads((p / "summary.json").read_text(encoding="utf-8"))
+                            if isinstance(r, dict) and "model" in r]
+                except (OSError, ValueError):
+                    rows = []
             models = list(dict.fromkeys(r["model"] for r in rows))
             info = f"{len(models)} Modell{'e' if len(models) != 1 else ''}"
             if kind in szene.SZENEN or kind == "schreiben":
@@ -209,11 +229,51 @@ def berichte() -> str:
                 href = f"/{kind}/{p.name}/index.html"
                 if rows and rows[0].get("profil"):
                     info += f" · Profil {html.escape(str(rows[0]['profil']))} · v{html.escape(str(rows[0].get('suite', '?')))}"
-            items.append(f"<li><a href='{href}'>{_run_label(p.name)}</a><small>{info} · "
+            items.append(f"<li{' class=alt' if i >= KURZ else ''}><a href='{href}'>{_run_label(p.name)}</a><small>{info} · "
                          f"{html.escape(', '.join(models[:6]))}{' …' if len(models) > 6 else ''}</small></li>")
-        parts.append(f"<div class=card><h2>{title}</h2><ul>{''.join(items)}</ul></div>")
+        mehr = (f"<button class=mehr onclick=\"const u=this.previousElementSibling;u.classList.toggle('zeige-alle');"
+                f"this.textContent=u.classList.contains('zeige-alle')?'weniger anzeigen':'{len(runs) - KURZ} ältere anzeigen'\">"
+                f"{len(runs) - KURZ} ältere anzeigen</button>") if len(runs) > KURZ else ""
+        parts.append(f"<details class=card><summary><h2>{title}</h2><small>{len(runs)} Läufe · zuletzt "
+                     f"{_run_label(runs[0].name)}</small></summary><ul>{''.join(items)}</ul>{mehr}</details>")
     parts.append("</div>")
     return ui.page("BearMetal · Berichte", "".join(parts), "berichte", SERVE_CSS)
+
+
+KURZ = 5  # Läufe je Liste, ältere auf Knopfdruck
+ZEICHEN = {"ok": "✓", "geteilt": "✓", "teil": "◐", "offen": "○", "wartet": "⏳", "bewerten": "★"}
+
+
+def _modellkarten() -> str:
+    """Je Modell eine Karte: welche Tests je Backend gelaufen sind und was noch fehlt."""
+    from . import assistent, modell_page
+    karten = assistent.karten()
+    if not karten:
+        return ""
+    out = []
+    for k in karten:
+        kopf = "".join(f"<th>{html.escape(b)}</th>" for b in k["backends"])
+        zeilen = "".join(
+            f"<tr{'' if r['wichtig'] else ' class=neben'}><td>{html.escape(r['titel'])}"
+            f"{'' if r['wichtig'] else ' <small>(optional)</small>'}</td>"
+            + "".join(f"<td><span class='z {z['s']}' title='{html.escape(z['info'], quote=True)}'>{ZEICHEN[z['s']]}</span></td>"
+                      for z in r["zellen"]) + "</tr>" for r in k["zeilen"])
+        if k["luecken"]:
+            fuss = "<a href='/lauf#assistent'>Lücken füllen →</a>"
+        elif k["bewerten"]:
+            fuss = "<span class=warn>Sterne fehlen noch</span>"
+        else:
+            fuss = "<span class=ok>alles für die Rangliste gemessen</span>"
+        n = modell_page.anzahl_vorschlaege(k["model"])
+        fuss += (f"<br><a href='{modell_page.link(k['model'])}'>Info und Einstellungen"
+                 + ("" if n is None else f" · <b class={'warn' if n else 'ok'}>{n} Vorschl{'äge' if n != 1 else 'ag'}</b>")
+                 + " →</a>")
+        out.append(f"<div class=card><h3><a href='{modell_page.link(k['model'])}'>{html.escape(k['model'])}</a></h3>"
+                   f"<div class=fort>{k['fertig']} von {k['gesamt']} Pflichttests</div>"
+                   f"<table><tr><th></th>{kopf}</tr>{zeilen}</table><div class=fuss>{fuss}</div></div>")
+    return ("<h2>Modelle</h2><p class=legende>✓ gemessen · ◐ teilweise · ○ fehlt · ⏳ eingereiht · ★ Sterne fehlen. "
+            "Mit der Maus auf ein Zeichen zeigen, um Einzelheiten zu sehen.</p>"
+            f"<div class=mk>{''.join(out)}</div>")
 
 
 def ranking_page(query: str) -> str:
@@ -284,6 +344,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(data)
             return
+        if path.rstrip("/") == "/modell":
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            from . import modell_page
+            return self.send_text(200, modell_page.page((q.get("name") or [""])[0]))
         if path.rstrip("/") == "/stats":
             return self.send_text(200, stats.render_html(stats.compute()))
         if path.rstrip("/") == "/lauf":
@@ -327,6 +391,16 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 else:
                     jobs.pause(bool(p.get("an")))
                 return self.send_json(200, jobs.queue_view())
+            except (ValueError, json.JSONDecodeError) as e:
+                return self.send_json(400, {"error": str(e)})
+        if self.path == "/api/modellinfo":
+            try:
+                from . import modell_page, modellinfo
+                model = str(self.read_json().get("model", ""))
+                if model not in modell_page.bekannte_modelle():
+                    raise ValueError("Unbekanntes Modell")
+                info = modellinfo.sammeln(model, jobs.CONFIG["container"])
+                return self.send_json(200, {"ok": True, "fehler": info["fehler"]})
             except (ValueError, json.JSONDecodeError) as e:
                 return self.send_json(400, {"error": str(e)})
         if self.path == "/api/assistent":

@@ -1,5 +1,29 @@
 # Änderungen
 
+## 0.3.5 · 14.12.2026
+
+- **Korrektheit für Modelle ohne Preset:** llama-server bietet auch Modelle aus dem HF-Cache an, die keinen
+  Eintrag in der models.ini haben (Name „org/repo:tag“). Alle anderen Tests liefen damit, `korrektheit` brach
+  mit „Unbekannte Presets“ ab. Jetzt gelten für solche Modelle die globalen Einstellungen und `hf=<Name>`.
+- **Richtige Modelldatei bei mehreren Snapshots:** Liegen im HF-Cache mehrere Versionen, nimmt `korrektheit`
+  die, auf die `refs/main` zeigt, also dieselbe wie llama-server. Bisher konnte es die ältere erwischen.
+- **Berichte übersichtlicher:** Oben je Modell eine Karte, welche Tests je Backend gemessen, teilweise, offen,
+  eingereiht oder noch ohne Sterne sind, mit Link zum Assistenten. Die Lauflisten sind zugeklappt, aufgeklappt
+  zeigen sie die letzten fünf Läufe, ältere auf Knopfdruck. Parcours und Korrektheit zeigen ihre Modelle
+  wieder (bisher „0 Modelle“).
+- **Fehlende Bereiche mit dem anderen Profil:** Wertet die Rangliste einen Bereich für alle mit dem anderen Profil
+  (z. B. Code in „Schnell“ nur als voll), braucht ihn jetzt auch jeder Eintrag. Bisher fiel er bei einem neuen
+  Modell einfach heraus (Gemma hatte keinen Code-Lauf und wurde trotzdem gewertet); der Assistent schlägt ihn
+  mit dem passenden Profil vor.
+- **Modell-Info und Vorschläge:** Jede Modellkarte führt zu einer Seite `/modell?name=…` mit Teststand,
+  Einstellungen aus der models.ini und, auf Knopfdruck, Infos zum Modell: aus dem Kopf der Modelldatei
+  (Architektur, dicht oder MoE, trainierter Kontext, Quantisierung) und von huggingface.co (Repo, Basismodell,
+  Lizenz, Zusatzdateien wie MTP oder mmproj, empfohlenes Sampling). Daraus leiten feste Regeln Vorschläge für die
+  models.ini ab, mit Grund, Quelle und Zeilen zum Kopieren: abweichendes Sampling, Kontext über oder unter der
+  trainierten Länge, KV-Cache laut Korrektheitstest, häufige Abbrüche an der Token-Grenze, ungenutzte MTP-Datei,
+  fehlender eigener Eintrag. BearMetal ändert die models.ini nicht selbst. Zwischenspeicher: `modellinfo/` im
+  Datenordner, falsche Repo-Zuordnungen lassen sich in `modellinfo/zuordnung.json` korrigieren.
+
 ## 0.3.4 · 13.12.2026: Profile getrennt, Assistent
 
 - **Gleichstand:** Bei gleicher angezeigter Punktzahl entscheiden die Ø Sterne, nicht unsichtbare

@@ -129,7 +129,16 @@ anderes Modell ist mindestens so gut und braucht höchstens 40 % des Stroms; emp
 ausgenommen). Ältere Berichte bekommen beim Ausliefern die aktuelle Optik (`ui.inject`). Der Assistent
 (`assistent.py`, `/api/assistent`) sammelt, was den Ranglisten fehlt (Aufgaben je Profil, Lachsfang, Schreiben,
 Parcours, offene Bewertungen), zieht ab, was wartende oder laufende Jobs schon abdecken, und reiht den Rest als
-wenige Jobs ein. Die Lauf-Seite zeigt ihn oben, nur wenn etwas fehlt; Start- und Ranglistenseite verlinken ihn.
+wenige Jobs ein. Die Lauf-Seite zeigt ihn oben, nur wenn etwas fehlt; Start- und Ranglistenseite verlinken ihn. Dieselbe
+Auswertung liefert die Modellkarten auf `/berichte` (`assistent.karten`): je Modell und Backend, welche Tests
+gemessen, teilweise, offen, eingereiht oder noch ohne Sterne sind.
+
+**Modell-Info** (`modellinfo.py`, Seite `modell_page.py`): liest den Kopf der GGUF-Datei (eigener kleiner Leser,
+ohne Abhängigkeiten) und fragt huggingface.co nach Repo-Daten, Modellkarte und `generation_config.json` des
+Basismodells. Das Ergebnis liegt in `modellinfo/<Modell>.json` im Datenordner und wird nur auf Knopfdruck neu
+geholt. `vorschlaege()` vergleicht Preset, Info und eigene Messungen (Korrektheit, Token-Abbrüche, VRAM aus dem
+Parcours) nach festen Regeln; die Seite zeigt Grund, Quelle und Zeilen zum Kopieren. Die models.ini wird nur
+gelesen.
 
 Läufe aus dem Browser gehen in eine Warteschlange (`jobs.py`). Ein Wächter-Prozess startet immer nur einen
 Job, schreibt Zustand und Log nach `results/jobs/` und arbeitet auch weiter, wenn `serve` neu startet.

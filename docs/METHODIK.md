@@ -50,7 +50,7 @@ Die Rangliste wertet immer nur ein Profil, nie gemischt: `schnell` (Standard) en
 Orientierung, `voll` (Deep Dive) ist schwerer und belastbarer (Schwankung, Konstanz), enthält aber nur Modelle mit
 vollständigem voll-Lauf; die übrigen werden unter der Tabelle genannt. Gibt es in einem Bereich im aktuellen
 Aufgabensatz gar keinen Lauf mit dem gewählten Profil, gilt dort für alle das andere (die Seite nennt den
-Bereich). Die Startseite nimmt `voll`, sobald alle Modelle ihn haben. Bereiche ohne Profil (Lachsfang, Schreiben,
+Bereich); auch diesen Bereich braucht jeder Eintrag, sonst wird er nicht gewertet. Die Startseite nimmt `voll`, sobald alle Modelle ihn haben. Bereiche ohne Profil (Lachsfang, Schreiben,
 Parcours) gelten in beiden Ranglisten gleich.
 
 ## Wertung

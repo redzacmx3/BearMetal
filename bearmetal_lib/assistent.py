@@ -95,13 +95,14 @@ def _parcours() -> set:
     return out
 
 
-def _jobs_aus(befehl, luecken, profil=None):
-    """luecken: [(model, backend, bereiche|None)] -> wenige Job-Parameter (gleiche Bereiche und Backends)."""
-    je_modell = defaultdict(lambda: defaultdict(set))  # bereiche -> model -> backends
-    for m, b, ber in luecken:
-        je_modell[tuple(ber or ())][m].add(b)
+def _jobs_aus(befehl, luecken):
+    """luecken: [(model, backend, bereiche|None, profil|None)] -> wenige Job-Parameter (gleiche Bereiche, Profil
+    und Backends)."""
+    je_modell = defaultdict(lambda: defaultdict(set))  # (bereiche, profil) -> model -> backends
+    for m, b, ber, prof in luecken:
+        je_modell[(tuple(ber or ()), prof)][m].add(b)
     out = []
-    for ber, mods in je_modell.items():
+    for (ber, profil), mods in je_modell.items():
         gruppen = defaultdict(list)
         for m, bs in mods.items():
             gruppen[tuple(sorted(bs, key=["vulkan", "rocm"].index))].append(m)
@@ -123,34 +124,35 @@ def plan() -> dict:
     modelle = sorted({m for m, _ in combos})
 
     luecken = defaultdict(list)
-    # Schnell: genau das, was der Rangliste fehlt
+    # Schnell: genau das, was der Rangliste fehlt, je Bereich mit dem Profil, das die Rangliste dort wertet
     for m, b, fehlt in unv_s:
-        rest = [x for x in fehlt if ("aufgaben", "schnell", m, b, x) not in gedeckt]
-        if rest:
-            luecken["schnell"].append((m, b, rest))
+        for prof in ("schnell", "voll"):
+            rest = [x for x in fehlt if pb_s.get(x) == prof and ("aufgaben", prof, m, b, x) not in gedeckt]
+            if rest:
+                luecken["schnell"].append((m, b, rest, prof))
     # Voll: alle Standardbereiche ohne voll-Lauf, auch wo noch niemand einen hat
     vorhanden_voll = {(m, b, x) for m, b, x, p in stand if p == "voll"}
     noetig_voll = [x for x in A.BEREICHE if x in pb_s or any(xx == x for _, _, xx, _ in stand)]
     for m, b in combos:
         rest = [x for x in noetig_voll if (m, b, x) not in vorhanden_voll and ("aufgaben", "voll", m, b, x) not in gedeckt]
         if rest:
-            luecken["voll"].append((m, b, rest))
+            luecken["voll"].append((m, b, rest, "voll"))
 
     bewertung = []
     lf, lf_offen, lf_link = _szenen("lachsfang")
     for m, b in combos:
         if (m, b) not in lf and ("lachsfang", m, b) not in gedeckt:
-            luecken["lachsfang"].append((m, b, None))
+            luecken["lachsfang"].append((m, b, None, None))
     sw, sw_offen, sw_link = _szenen("schreiben")
     sw_modelle = {m for m, _ in sw}
     for m in modelle:
         if m not in sw_modelle and ("schreiben", m) not in gedeckt:
             b = "vulkan" if (m, "vulkan") in combos else next(bb for mm, bb in combos if mm == m)
-            luecken["schreiben"].append((m, b, None))
+            luecken["schreiben"].append((m, b, None, None))
     pc = _parcours()
     for m, b in combos:
         if (m, b) not in pc and ("parcours", m, b) not in gedeckt:
-            luecken["parcours"].append((m, b, None))
+            luecken["parcours"].append((m, b, None, None))
     for kind, offen, link in (("Lachsfang", lf_offen, lf_link), ("Schreiben", sw_offen, sw_link)):
         if offen:
             bewertung.append({"test": kind, "anzahl": sum(offen.values()), "link": link,
@@ -164,8 +166,9 @@ def plan() -> dict:
         befehl = "aufgaben" if key in ("schnell", "voll") else key
         kategorien.append({
             "key": key, "titel": titel, "text": text, "empfohlen": empfohlen,
-            "eintraege": [f"{m} | {b}" + (f": {', '.join(ber)}" if ber else "") for m, b, ber in lk],
-            "jobs": _jobs_aus(befehl, lk, key if befehl == "aufgaben" else None),
+            "eintraege": [f"{m} | {b}" + (f": {', '.join(ber)}" if ber else "") + (f" ({prof})" if key == "schnell"
+                          and prof != "schnell" else "") for m, b, ber, prof in lk],
+            "jobs": _jobs_aus(befehl, lk),
         })
     return {"noetig": bool(kategorien or bewertung), "kategorien": kategorien, "bewertung": bewertung,
             "wartend": sum(1 for j in jobs._load()["jobs"] if j.get("status") in AKTIV)}
@@ -191,3 +194,88 @@ def kurz() -> str:
     if offen:
         teile.append("1 offene Bewertung" if offen == 1 else f"{offen} offene Bewertungen")
     return ", ".join(teile)
+
+
+# ---------- Modellkarten (Berichte) ----------
+
+TESTS = [("schnell", "Aufgaben schnell", True), ("voll", "Aufgaben voll", False), ("lachsfang", "Lachsfang", True),
+         ("schreiben", "Schreiben", True), ("parcours", "Parcours", True), ("korrektheit", "Korrektheit", False)]
+
+
+def _korrektheit() -> set:
+    out = set()
+    for f in (RESULTS / "korrektheit").glob("*/summary.json"):
+        try:
+            out.update((r["model"], r["backend"]) for r in json.loads(f.read_text(encoding="utf-8")) if "ppl" in r)
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return out
+
+
+def karten() -> list:
+    """Je Modell: welche Tests je Backend gelaufen, teilweise, offen, eingereiht oder noch zu bewerten sind.
+    Zellen: {"s": ok|teil|offen|wartet|bewerten|geteilt, "info": Text}."""
+    gedeckt = _gedeckt()
+    stand = _aufgaben_stand()
+    R.collect(profil="schnell")
+    pb_s, unv_s = dict(R.PROFIL_BEREICHE), list(R.UNVOLLSTAENDIG)
+    entries = R.collect(profil=None)
+    combos = {(e["model"], e["backend"]) for e in entries} | {(m, b) for m, b, _ in unv_s}
+    # Schnell: alle Bereiche, je mit dem Profil, das die Schnell-Rangliste dort wertet; Voll: alles mit voll
+    noetig = {"schnell": {x: pb_s[x] for x in A.BEREICHE if x in pb_s},
+              "voll": {x: "voll" for x in A.BEREICHE if x in pb_s or any(xx == x for _, _, xx, _ in stand)}}
+    lf, lf_offen, _ = _szenen("lachsfang")
+    sw, sw_offen, _ = _szenen("schreiben")
+    pc, ko = _parcours(), _korrektheit()
+
+    def aufgaben(m, b, profil):
+        soll = noetig[profil]
+        have = [x for x, p in soll.items() if (m, b, x, p) in stand]
+        fehlt = [x for x in soll if x not in have]
+        if not fehlt:
+            return {"s": "ok", "info": f"{len(soll)} von {len(soll)} Bereichen"}
+        if all(("aufgaben", soll[x], m, b, x) in gedeckt for x in fehlt):
+            return {"s": "wartet", "info": "eingereiht: " + ", ".join(fehlt)}
+        return {"s": "teil" if have else "offen", "info": "fehlt: " + ", ".join(fehlt)}
+
+    def einfach(befehl, m, b, vorhanden, offen=None):
+        if (m, b) in vorhanden:
+            if offen and offen.get((m, b)):
+                return {"s": "bewerten", "info": f"{offen[(m, b)]} noch ohne Sterne"}
+            return {"s": "ok", "info": "gemessen"}
+        if (befehl, m, b) in gedeckt:
+            return {"s": "wartet", "info": "eingereiht"}
+        return {"s": "offen", "info": "noch nicht gelaufen"}
+
+    out = []
+    for m in sorted({m for m, _ in combos}, key=str.lower):
+        bs = [b for b in ("vulkan", "rocm") if (m, b) in combos]
+        zeilen = []
+        for key, titel, wichtig in TESTS:
+            zellen = []
+            for b in bs:
+                if key in ("schnell", "voll"):
+                    z = aufgaben(m, b, key)
+                elif key == "schreiben":
+                    if (m, b) in sw:
+                        z = einfach("schreiben", m, b, sw, sw_offen)
+                    elif any(mm == m for mm, _ in sw):
+                        z = {"s": "geteilt", "info": "gilt vom anderen Backend (Textqualität hängt nicht am Backend)"}
+                    elif ("schreiben", m) in gedeckt:
+                        z = {"s": "wartet", "info": "eingereiht"}
+                    else:
+                        z = {"s": "offen", "info": "noch nicht gelaufen (ein Backend reicht)"}
+                elif key == "lachsfang":
+                    z = einfach("lachsfang", m, b, lf, lf_offen)
+                elif key == "parcours":
+                    z = einfach("parcours", m, b, pc)
+                else:
+                    z = einfach("korrektheit", m, b, ko)
+                zellen.append(z)
+            zeilen.append({"test": key, "titel": titel, "wichtig": wichtig, "zellen": zellen})
+        wichtige = [z for r in zeilen if r["wichtig"] for z in r["zellen"]]
+        out.append({"model": m, "backends": bs, "zeilen": zeilen,
+                    "fertig": sum(z["s"] in ("ok", "geteilt") for z in wichtige), "gesamt": len(wichtige),
+                    "luecken": any(z["s"] in ("offen", "teil") for z in wichtige),
+                    "bewerten": any(z["s"] == "bewerten" for r in zeilen for z in r["zellen"])})
+    return out

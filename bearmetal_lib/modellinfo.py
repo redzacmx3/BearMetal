@@ -1,0 +1,450 @@
+"""Modell-Info und Vorschläge für die models.ini.
+
+Stufe 1, Info: aus dem Kopf der GGUF-Datei (ohne Internet) Architektur, Größe, trainierte Kontextlänge,
+Experten und ob das Chat-Template Reasoning kennt; von Hugging Face die Modellkarte, die Dateien des Repos
+(z. B. MTP- oder mmproj-Datei), die Lizenz und die Sampling-Werte aus generation_config.json des Basismodells
+und aus der Modellkarte. Alles wird im Datenordner zwischengespeichert (modellinfo/) und nur auf Wunsch neu
+geholt.
+
+Stufe 2, Vorschläge: feste, nachvollziehbare Regeln, die Preset, Modell-Info und eigene Messungen vergleichen
+(Sampling, Kontextlänge, KV-Cache laut Korrektheit, Token-Grenze, MTP, eigener Eintrag). Jeder Vorschlag nennt
+Grund und Quelle und eine Zeile zum Kopieren. BearMetal ändert die models.ini nie selbst.
+
+Welches Hugging-Face-Repo zu einem Modell gehört: bei hf= und bei Modellen aus dem HF-Cache steht es im Namen,
+bei model= wird es aus dem GGUF-Kopf (Basismodell) und dem Ordnernamen gesucht. Eine falsche Zuordnung lässt sich
+in modellinfo/zuordnung.json korrigieren: {"Modellname": "org/repo"}.
+
+Zum Testen ohne Docker: BEARMETAL_MODELS_INI (Pfad der models.ini), BEARMETAL_MODELS_MAP („/models=/pfad“) und
+BEARMETAL_LLAMA_CACHE (HF-Cache im Container, Standard /models/hf_cache).
+"""
+import json
+import os
+import pathlib
+import re
+import struct
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from . import korrektheit as K
+from .common import DATA, RESULTS
+
+CACHE = DATA / "modellinfo"
+ZUORDNUNG = CACHE / "zuordnung.json"
+HF = "https://huggingface.co"
+UA = {"User-Agent": "BearMetal-Modellinfo"}
+TIMEOUT = 8
+# llama.cpp-Standardwerte, wenn weder Preset noch [*] etwas setzen
+LLAMA_STANDARD = {"temp": 0.8, "top-p": 0.95, "top-k": 40, "min-p": 0.05, "repeat-penalty": 1.0, "presence-penalty": 0.0}
+# Name in generation_config.json bzw. Modellkarte -> Schlüssel in der models.ini
+SAMPLING = {"temperature": "temp", "top_p": "top-p", "top_k": "top-k", "min_p": "min-p",
+            "repetition_penalty": "repeat-penalty", "presence_penalty": "presence-penalty"}
+
+
+# ---------- models.ini und Dateien ----------
+
+class _Lokal:
+    """Ersatz für ContainerInfo beim Testen ohne Docker."""
+
+    def __init__(self):
+        self.env = {"LLAMA_CACHE": os.environ.get("BEARMETAL_LLAMA_CACHE", "/models/hf_cache")}
+        a, _, b = os.environ.get("BEARMETAL_MODELS_MAP", "/models=/models").partition("=")
+        self.mounts = [(b, a)]
+
+    to_host = K.ContainerInfo.to_host
+    to_container = K.ContainerInfo.to_container
+
+    def preset_file(self):
+        return pathlib.Path(os.environ["BEARMETAL_MODELS_INI"])
+
+
+_info = {}
+
+
+def container_info(container="llamav2"):
+    if os.environ.get("BEARMETAL_MODELS_INI"):
+        return _Lokal()
+    if container not in _info or time.time() - _info[container][0] > 60:
+        _info[container] = (time.time(), K.ContainerInfo(container))
+    return _info[container][1]
+
+
+def presets(container="llamav2"):
+    """(Presets, globale Einstellungen [*], Pfad der models.ini)."""
+    info = container_info(container)
+    f = info.preset_file()
+    return K.load_presets(f), K.load_presets_base(f), f
+
+
+def preset_von(model, container="llamav2"):
+    """(Preset, eigener Eintrag?) – Modelle aus dem HF-Cache haben keinen Eintrag, nur [*] und hf=."""
+    p, base, _ = presets(container)
+    if model in p:
+        return p[model], True
+    return K.preset_fuer(model, p, base), False
+
+
+def modelldatei(preset, container="llamav2"):
+    info = container_info(container)
+    pfad = K.resolve_model(preset, info)
+    return info.to_host(pfad)
+
+
+# ---------- GGUF-Kopf ----------
+
+_GROESSE = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8}
+_FORMAT = {0: "<B", 1: "<b", 2: "<H", 3: "<h", 4: "<I", 5: "<i", 6: "<f", 7: "<?", 10: "<Q", 11: "<q", 12: "<d"}
+
+
+def gguf_kopf(pfad: pathlib.Path) -> dict:
+    """Schlüssel-Wert-Paare aus dem Kopf einer GGUF-Datei (Version 2/3). Listen werden übersprungen, nur ihre
+    Länge bleibt; Texte über 2000 Zeichen werden gekürzt (das Chat-Template bleibt vollständig)."""
+    out = {}
+    with open(pfad, "rb") as f:
+        if f.read(4) != b"GGUF":
+            raise ValueError("keine GGUF-Datei")
+        version, = struct.unpack("<I", f.read(4))
+        if version < 2:
+            raise ValueError(f"GGUF-Version {version} wird nicht unterstützt")
+        _, n = struct.unpack("<QQ", f.read(16))
+
+        def text():
+            ln, = struct.unpack("<Q", f.read(8))
+            return f.read(ln).decode("utf-8", "replace")
+
+        def wert(t):
+            if t == 8:
+                return text()
+            if t == 9:
+                et, cnt = struct.unpack("<IQ", f.read(12))
+                if et == 8:
+                    for _ in range(cnt):
+                        ln, = struct.unpack("<Q", f.read(8))
+                        f.seek(ln, 1)
+                else:
+                    f.seek(_GROESSE[et] * cnt, 1)
+                return {"liste": cnt}
+            return struct.unpack(_FORMAT[t], f.read(_GROESSE[t]))[0]
+
+        for _ in range(n):
+            k = text()
+            t, = struct.unpack("<I", f.read(4))
+            v = wert(t)
+            if isinstance(v, str) and len(v) > 2000 and k != "tokenizer.chat_template":
+                v = v[:2000]
+            out[k] = v
+    return out
+
+
+def gguf_info(pfad: pathlib.Path) -> dict:
+    kv = gguf_kopf(pfad)
+    arch = kv.get("general.architecture", "")
+
+    def a(k):
+        return kv.get(f"{arch}.{k}")
+    tpl = kv.get("tokenizer.chat_template") or ""
+    quant = re.search(r"(UD-)?(I?Q\d[\w]*|F16|BF16|F32)", pfad.name, re.I)
+    teile = sorted(pfad.parent.glob(re.sub(r"-00001-of-(\d+)", r"-*-of-\1", pfad.name))) or [pfad]
+    return {
+        "datei": pfad.name, "groesse_gb": round(sum(p.stat().st_size for p in teile) / 1e9, 1),
+        "architektur": arch, "name": kv.get("general.name"), "groesse": kv.get("general.size_label"),
+        "quant": quant.group(0) if quant else None,
+        "kontext_trainiert": a("context_length"), "schichten": a("block_count"),
+        "experten": a("expert_count"), "experten_aktiv": a("expert_used_count"),
+        "kv_koepfe": a("attention.head_count_kv"), "koepfe": a("attention.head_count"),
+        "reasoning": bool(re.search(r"think|reasoning", tpl, re.I)),
+        "lizenz": kv.get("general.license"),
+        "basismodell": kv.get("general.base_model.0.repo_url") or kv.get("general.base_model.0.organization"),
+    }
+
+
+# ---------- Hugging Face ----------
+
+def _hole(url, als_json=True):
+    req = urllib.request.Request(url, headers=UA)
+    with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+        data = r.read(2_000_000)
+    return json.loads(data) if als_json else data.decode("utf-8", "replace")
+
+
+_QUANT = re.compile(r"(UD-)?(I?Q\d\w*|F16|BF16|F32|MXFP4\w*|NVFP4)", re.I)
+
+
+def _repo_aus_url(u):
+    m = re.match(r"https?://huggingface\.co/([\w.-]+/[\w.-]+)", u or "")
+    return m.group(1) if m else None
+
+
+def repo_fuer(model, preset, gguf):
+    """(GGUF-Repo, Basismodell-Repo, Herkunft der Zuordnung)."""
+    try:
+        eigene = json.loads(ZUORDNUNG.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        eigene = {}
+    basis = _repo_aus_url((gguf or {}).get("basismodell"))
+    if model in eigene:
+        return eigene[model], basis, "zuordnung.json"
+    if preset.get("hf"):
+        return preset["hf"].split(":")[0], basis, "hf= in der models.ini"
+    if "model" in preset:
+        # Unterordner nach Quantisierung (…/Qwen4-35B-A3B-GGUF/UD-Q4_K_M/datei.gguf) überspringen
+        ordner = next((o for o in pathlib.PurePosixPath(preset["model"]).parents
+                       if o.name and not _QUANT.fullmatch(o.name)), pathlib.PurePosixPath("")).name
+        try:
+            treffer = _hole(f"{HF}/api/models?search={urllib.parse.quote(ordner)}&limit=20")
+            ids = [t["id"] for t in treffer if t["id"].split("/")[-1].lower() == ordner.lower()]
+            if ids:
+                bevorzugt = sorted(ids, key=lambda i: (i.split("/")[0] not in ("unsloth", "bartowski", "ggml-org"), i))
+                return bevorzugt[0], basis, f"Suche nach Ordner {ordner}"
+        except (OSError, ValueError, urllib.error.URLError):
+            pass
+        return None, basis, f"kein Repo zum Ordner {ordner} gefunden"
+    return None, basis, "unbekannt"
+
+
+def _sampling_aus_text(text):
+    """Sampling-Angaben aus einer Modellkarte: erste Angabe je Wert und alle verschiedenen Werte."""
+    funde = {}
+    for m in re.finditer(r"(temperature|top[_ -]?p|top[_ -]?k|min[_ -]?p|presence[_ -]?penalty|repetition[_ -]?penalty)"
+                         r"[`*\"']*\s*(?:=|:|of|to)\s*[`*\"']*\s*([0-9]+(?:\.[0-9]+)?)", text, re.I):
+        k = re.sub(r"[ -]", "_", m.group(1).lower())
+        funde.setdefault(k, []).append(float(m.group(2)))
+    return {k: {"erste": v[0], "alle": sorted(set(v))} for k, v in funde.items()}
+
+
+def hf_info(repo, basis):
+    out, fehler = {"repo": repo, "basis": basis}, []
+    if repo:
+        try:
+            api = _hole(f"{HF}/api/models/{repo}")
+            out["dateien"] = [s["rfilename"] for s in api.get("siblings", [])]
+            card = api.get("cardData") or {}
+            out["lizenz"] = card.get("license")
+            b = card.get("base_model")
+            out["basis"] = out["basis"] or (b[0] if isinstance(b, list) and b else b if isinstance(b, str) else None)
+            out["downloads"] = api.get("downloads")
+            out["tags"] = [t for t in api.get("tags", []) if not t.startswith(("region:", "license:", "arxiv:"))][:12]
+        except (OSError, ValueError, urllib.error.URLError) as e:
+            fehler.append(f"Repo {repo}: {e}")
+        try:
+            out["karte_sampling"] = _sampling_aus_text(_hole(f"{HF}/{repo}/raw/main/README.md", False))
+        except (OSError, urllib.error.URLError) as e:
+            fehler.append(f"Modellkarte {repo}: {e}")
+    basis = out.get("basis")
+    if basis:
+        try:
+            gc = _hole(f"{HF}/{basis}/raw/main/generation_config.json")
+            out["generation_config"] = {k: gc[k] for k in SAMPLING if k in gc}
+        except (OSError, ValueError, urllib.error.URLError) as e:
+            fehler.append(f"generation_config.json von {basis}: {e}")
+        if "karte_sampling" not in out or not out["karte_sampling"]:
+            try:
+                out["karte_sampling"] = _sampling_aus_text(_hole(f"{HF}/{basis}/raw/main/README.md", False))
+                out["karte_quelle"] = basis
+            except (OSError, urllib.error.URLError) as e:
+                fehler.append(f"Modellkarte {basis}: {e}")
+    out["fehler"] = fehler
+    return out
+
+
+# ---------- Zwischenspeicher ----------
+
+def _datei(model):
+    return CACHE / (re.sub(r"[^A-Za-z0-9._-]+", "_", model) + ".json")
+
+
+def gespeichert(model):
+    try:
+        return json.loads(_datei(model).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def sammeln(model, container="llamav2") -> dict:
+    """Info neu zusammentragen (GGUF-Kopf und Hugging Face) und speichern."""
+    info = {"model": model, "zeit": time.strftime("%Y-%m-%d %H:%M"), "fehler": []}
+    try:
+        preset, eigen = preset_von(model, container)
+    except Exception as e:  # noqa: BLE001  (Docker oder models.ini nicht lesbar)
+        preset, eigen = None, False
+        info["fehler"].append(f"models.ini: {e}")
+    info["eigener_eintrag"] = eigen
+    gguf = None
+    if preset:
+        try:
+            gguf = gguf_info(modelldatei(preset, container))
+        except Exception as e:  # noqa: BLE001
+            info["fehler"].append(f"Modelldatei: {e}")
+    info["gguf"] = gguf
+    repo, basis, herkunft = repo_fuer(model, preset or {}, gguf)
+    info["zuordnung"] = herkunft
+    info["hf"] = hf_info(repo, basis)
+    info["fehler"] += info["hf"].pop("fehler", [])
+    CACHE.mkdir(parents=True, exist_ok=True)
+    _datei(model).write_text(json.dumps(info, indent=1, ensure_ascii=False), encoding="utf-8")
+    return info
+
+
+# ---------- eigene Messungen ----------
+
+STANDARD_GRENZE = 32768  # Token-Grenze der Tests ohne n-predict
+
+
+def _messungen(model, grenze=STANDARD_GRENZE):
+    """Token-Abbrüche (nur Läufe mit der heutigen Grenze), KV-Genauigkeit (Korrektheit) und VRAM-Spitze."""
+    m = {"abbrueche": 0, "laeufe": 0, "kv": {}, "vram_gb": None}
+    for f in (RESULTS / "aufgaben").glob("*/results.json"):
+        try:
+            for r in json.loads(f.read_text(encoding="utf-8")):
+                if r.get("model") == model and (_zahl(r.get("max_tokens")) or 0) >= grenze:
+                    m["laeufe"] += int(float(r.get("n") or 0))
+                    m["abbrueche"] += int(float(r.get("token_limit") or 0))
+        except (OSError, ValueError):
+            continue
+    for kind in ("lachsfang", "schreiben"):
+        for f in (RESULTS / kind).glob("*/results.json"):
+            try:
+                for r in json.loads(f.read_text(encoding="utf-8")):
+                    if r.get("model") == model and (_zahl(r.get("max_tokens")) or 0) >= grenze:
+                        m["laeufe"] += 1
+                        m["abbrueche"] += r.get("finish") == "length"
+            except (OSError, ValueError):
+                continue
+    for f in sorted((RESULTS / "korrektheit").glob("*/summary.json")):
+        try:
+            rows = [r for r in json.loads(f.read_text(encoding="utf-8")) if r.get("model") == model and "ppl" in r]
+        except (OSError, ValueError):
+            continue
+        for b in {r["backend"] for r in rows}:
+            p = {r["kv"]: r for r in rows if r["backend"] == b}
+            if "preset" in p and "f16" in p:
+                m["kv"][b] = {"typ": p["preset"].get("ctk"), "delta": (p["preset"]["ppl"] / p["f16"]["ppl"] - 1) * 100}
+    for f in (RESULTS / "parcours").glob("*/summary.json"):
+        try:
+            for s in json.loads(f.read_text(encoding="utf-8")):
+                if s.get("model") == model and s.get("vram_peak_mib"):
+                    m["vram_gb"] = max(m["vram_gb"] or 0, s["vram_peak_mib"] / 1024)
+        except (OSError, ValueError, TypeError):
+            continue
+    return m
+
+
+def _vram_gesamt():
+    try:
+        from .common import find_amd_device, read_mib
+        return read_mib(find_amd_device() / "mem_info_vram_total") / 1024
+    except (Exception, SystemExit):  # noqa: BLE001  (find_amd_device beendet ohne GPU das Programm)
+        return None
+
+
+# ---------- Vorschläge ----------
+
+def _zahl(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def vorschlaege(model, info, container="llamav2") -> list:
+    """Liste von {"art", "titel", "text", "zeilen", "quelle"}; zeilen sind zum Kopieren in die models.ini."""
+    out = []
+    try:
+        preset, eigen = preset_von(model, container)
+    except Exception:  # noqa: BLE001
+        return out
+    if preset is None:
+        return out
+    hf = (info or {}).get("hf") or {}
+    gguf = (info or {}).get("gguf") or {}
+
+    # Sampling: generation_config.json des Basismodells vor der Modellkarte. Nennt die Karte mehrere Werte (z. B.
+    # mit und ohne Thinking), gilt jeder davon als passend: ein Fast-Preset mit den Werten ohne Thinking ist richtig.
+    empf, quelle, erlaubt = {}, {}, {}
+    for k, v in (hf.get("karte_sampling") or {}).items():
+        if k in SAMPLING:
+            empf[SAMPLING[k]] = v["erste"]
+            erlaubt[SAMPLING[k]] = set(v["alle"])
+            quelle[SAMPLING[k]] = ("Modellkarte " + (hf.get("karte_quelle") or hf.get("repo") or "")
+                                   + (f" (dort auch {', '.join(f'{x:g}' for x in v['alle'] if x != v['erste'])})"
+                                      if len(v["alle"]) > 1 else ""))
+    for k, v in (hf.get("generation_config") or {}).items():
+        if k in SAMPLING and _zahl(v) is not None:
+            empf[SAMPLING[k]] = float(v)
+            erlaubt.setdefault(SAMPLING[k], set()).add(float(v))
+            quelle[SAMPLING[k]] = f"generation_config.json von {hf.get('basis')}"
+    abw = []
+    for k, soll in empf.items():
+        ist = _zahl(preset.get(k, LLAMA_STANDARD.get(k)))
+        if ist is None or all(abs(ist - x) > (0.5 if k == "top-k" else 0.011) for x in erlaubt[k] | {soll}):
+            abw.append((k, ist, soll))
+    if abw:
+        out.append({"art": "sampling", "titel": "Sampling weicht von der Empfehlung ab",
+                    "text": "; ".join(f"{k}: eingestellt {('–' if i is None else f'{i:g}')}, empfohlen {s:g}" for k, i, s in abw)
+                    + ". Werte, die die Modellkarte für einen anderen Modus nennt (z. B. ohne Thinking), gelten als passend.",
+                    "zeilen": [f"{k} = {s:g}" for k, _, s in abw],
+                    "quelle": "; ".join(sorted({quelle[k] for k, _, _ in abw}))})
+
+    # Kontextlänge
+    ctx, train = _zahl(preset.get("ctx-size")), _zahl(gguf.get("kontext_trainiert"))
+    npred = _zahl(preset.get("n-predict", preset.get("n_predict")))
+    mess = _messungen(model, int(npred or STANDARD_GRENZE))
+    if ctx and train and ctx > train:
+        out.append({"art": "kontext", "titel": "Kontext größer als trainiert",
+                    "text": f"ctx-size {ctx:.0f} liegt über der trainierten Länge {train:.0f}. Ohne RoPE-Skalierung "
+                            "wird das Modell jenseits davon unzuverlässig.",
+                    "zeilen": [f"ctx-size = {train:.0f}"], "quelle": "GGUF-Kopf"})
+    gesamt = _vram_gesamt()
+    if ctx and train and ctx < train and mess["vram_gb"] and gesamt and gesamt - mess["vram_gb"] > 4:
+        out.append({"art": "kontext", "titel": "Mehr Kontext wäre möglich",
+                    "text": f"Eingestellt {ctx:.0f}, trainiert {train:.0f}. Im Parcours lag die VRAM-Spitze bei "
+                            f"{mess['vram_gb']:.1f} von {gesamt:.0f} GB. Vor dem Erhöhen mit einem kurzen Lauf prüfen.",
+                    "zeilen": [f"ctx-size = {min(train, ctx * 2):.0f}"], "quelle": "GGUF-Kopf, Parcours"})
+
+    # KV-Cache laut Korrektheit
+    for b, kv in mess["kv"].items():
+        if kv["delta"] > 1.0:
+            neu = "q8_0" if kv["typ"] == "q4_0" else "f16"
+            out.append({"art": "kv", "titel": f"KV-Cache kostet Genauigkeit ({b})",
+                        "text": f"Mit {kv['typ']} liegt die Perplexity {kv['delta']:+.2f} % über f16. Ab etwa 1 % ist der "
+                                "Verlust spürbar; mehr Genauigkeit kostet VRAM.",
+                        "zeilen": [f"cache-type-k = {neu}", f"cache-type-v = {neu}"], "quelle": "Korrektheitstest"})
+
+    # Token-Grenze
+    if mess["abbrueche"] and mess["laeufe"] and mess["abbrueche"] / mess["laeufe"] >= 0.1:
+        out.append({"art": "tokens", "titel": "Oft an der Token-Grenze abgebrochen",
+                    "text": f"{mess['abbrueche']} von {mess['laeufe']} Aufgaben und Szenen endeten an der Token-Grenze "
+                            + (f"(n-predict {npred:.0f})" if npred else f"({STANDARD_GRENZE}, Standard der Tests)")
+                            + ". Entweder die Grenze erhöhen oder, bei Reasoning-Schleifen, weniger Reasoning einstellen.",
+                    "zeilen": [f"n-predict = {int((npred or STANDARD_GRENZE) * 2)}"], "quelle": "eigene Läufe mit dieser Grenze"})
+
+    # MTP und Bildeingabe
+    dateien = [d.lower() for d in hf.get("dateien") or []]
+    if any(d.rsplit("/", 1)[-1].startswith("mtp") and d.endswith(".gguf") for d in dateien) and "spec-type" not in preset:
+        out.append({"art": "mtp", "titel": "MTP-Datei vorhanden, wird nicht genutzt",
+                    "text": "Das Repo enthält eine MTP-Datei für Speculative Decoding. Das kann die Generierung "
+                            "deutlich beschleunigen; vorher mit einem Parcours-Lauf vergleichen.",
+                    "zeilen": ["spec-type = draft-mtp", "spec-draft-n-max = 2"], "quelle": f"Dateien von {hf.get('repo')}"})
+    if any("mmproj" in d for d in dateien) and "mmproj" not in preset and not preset.get("hf"):
+        out.append({"art": "vision", "titel": "Bildeingabe möglich",
+                    "text": "Das Repo enthält eine mmproj-Datei; mit ihr versteht das Modell Bilder.",
+                    "zeilen": ["mmproj = <Pfad zur mmproj-Datei>"], "quelle": f"Dateien von {hf.get('repo')}"})
+
+    # eigener Eintrag
+    if not eigen:
+        zeilen = [f"[{model.split('/')[-1].split(':')[0].replace('-GGUF', '')}]", f"hf = {preset.get('hf', model)}"]
+        zeilen += [f"{k} = {s:g}" for k, s in empf.items()]
+        repo = (preset.get("hf") or model).split(":")[0]
+        try:
+            gleich = [n for n, p in presets(container)[0].items() if (p.get("hf") or "").split(":")[0] == repo]
+        except Exception:  # noqa: BLE001
+            gleich = []
+        out.append({"art": "eintrag", "titel": "Kein eigener Eintrag in der models.ini",
+                    "text": "Das Modell kommt aus dem HF-Cache und läuft mit den globalen Einstellungen. Ein eigener "
+                            "Eintrag erlaubt passende Einstellungen. Achtung: unter neuem Namen zählen Ergebnisse als "
+                            "eigenes Modell."
+                            + (f" Auf dasselbe Repo zeigt schon: {', '.join(gleich)}. Am einfachsten künftig unter "
+                               "diesem Namen testen." if gleich else ""),
+                    "zeilen": zeilen, "quelle": "models.ini"})
+    return out

@@ -306,9 +306,10 @@ def collect(results=None, satz=None, profil="auto") -> list:
         e["konstant_avg"] = _mean(e["konstant"].values())
     UNVOLLSTAENDIG.clear()
     if profil:
-        # Wer im gewählten Profil Bereiche nicht hat, wird nicht gewertet: fehlende Bereiche fielen sonst heraus
-        # und schonten oder drückten den Schnitt. Eigene Fälle sind freiwillig und zählen hier nicht.
-        noetig = {b for b, p in PROFIL_BEREICHE.items() if p == profil and b != "eigene"}
+        # Wer einen Bereich nicht hat, wird nicht gewertet: fehlende Bereiche fielen sonst heraus und schonten oder
+        # drückten den Schnitt. Das gilt auch für Bereiche, die hier mit dem anderen Profil zählen (für alle gleich).
+        # Eigene Fälle sind freiwillig und zählen hier nicht.
+        noetig = {b for b in PROFIL_BEREICHE if b != "eigene"}
         keep = []
         for e in out:
             fehlt = sorted(noetig - set(e["aufgaben"]))
