@@ -139,7 +139,7 @@ class SchonGesetzt(unittest.TestCase):
     """Ein übernommener Vorschlag darf nicht weiter angeboten werden."""
 
     def _vs(self, preset):
-        mess = {"kv": {"vulkan": {"typ": "q8_0", "kld": 0.13, "rauschen": 0.0}}, "vram_gb": None, "vram": {}, "vram_veraltet": False,
+        mess = {"kv": {"vulkan": {"typ": "q8_0", "kld": 0.13, "rauschen": 0.0}}, "vram_gb": None, "vram": {}, "vram_veraltet": False, "abbruch": {},
                 "abbrueche": 0, "laeufe": 0}
         with mock.patch.object(modellinfo, "preset_von", return_value=(preset, True)), \
              mock.patch.object(modellinfo, "_messungen", return_value=mess), \
@@ -154,7 +154,7 @@ class SchonGesetzt(unittest.TestCase):
 
     def test_zahl_gleich(self):
         with mock.patch.object(modellinfo, "preset_von", return_value=({"hf": "x", "spec-type": "draft-mtp", "temp": "1"}, True)), \
-             mock.patch.object(modellinfo, "_messungen", return_value={"kv": {}, "vram_gb": None, "vram": {}, "vram_veraltet": False, "abbrueche": 0, "laeufe": 0}), \
+             mock.patch.object(modellinfo, "_messungen", return_value={"kv": {}, "vram_gb": None, "vram": {}, "vram_veraltet": False, "abbruch": {}, "abbrueche": 0, "laeufe": 0}), \
              mock.patch.object(modellinfo, "_vram_gesamt", return_value=None):
             vs = modellinfo.vorschlaege("m", {"hf": {"generation_config": {"temperature": 1.0}}})
         self.assertNotIn("sampling", [v["art"] for v in vs])

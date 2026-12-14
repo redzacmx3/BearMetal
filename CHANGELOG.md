@@ -1,5 +1,13 @@
 # Änderungen
 
+## 0.4.3 · 14.12.2026
+
+- **Warnung bei vollem VRAM:** Bricht ein Parcours mit Fehlern ab und lag die VRAM-Spitze dabei höchstens 1 GB unter
+  dem Maximum, zeigt die Modellseite „VRAM voll, Parcours abgebrochen“ mit Backend, Spitze und abgebrochenen
+  Disziplinen und schlägt den halben Kontext vor. Bisher wurden solche Läufe still übergangen und die Seite meldete
+  „Keine Auffälligkeiten“ (gemma-chat mit KV f16 auf ROCm). Ein späterer sauberer Lauf mit denselben Einstellungen
+  hebt die Warnung auf.
+
 ## 0.4.2 · 14.12.2026
 
 - **Übernommene Vorschläge verschwinden:** Ein Vorschlag, dessen Werte schon im Eintrag stehen, wird nicht mehr

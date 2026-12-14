@@ -369,7 +369,8 @@ def _messungen(model, grenze=STANDARD_GRENZE, aktuell_ctx=None):
     # VRAM-Spitzen je Backend und Kontextgröße. Läufe vor einer anderen VRAM-relevanten Änderung zählen nicht.
     seit = _letzte_aenderung(model, tuple(k for k in VRAM_SCHLUESSEL if k != "ctx-size"))
     verlauf = _ctx_verlauf(model)
-    m["vram"], m["vram_veraltet"] = {}, False
+    m["vram"], m["vram_veraltet"], m["abbruch"] = {}, False, {}
+    ok_zeit = {}
     for f in (RESULTS / "parcours").glob("*/summary.json"):
         try:
             zeit = f.stat().st_mtime
@@ -378,15 +379,23 @@ def _messungen(model, grenze=STANDARD_GRENZE, aktuell_ctx=None):
                     s.get("model") == model for s in json.loads(f.read_text(encoding="utf-8")))
                 continue
             for s in json.loads(f.read_text(encoding="utf-8")):
-                if s.get("model") != model or not s.get("vram_peak_mib") or s.get("errors"):
+                if s.get("model") != model or not s.get("vram_peak_mib"):
                     continue
                 c = _zahl(s.get("ctx")) or _ctx_zur_zeit(verlauf, zeit, aktuell_ctx)
+                if s.get("errors"):  # Abbruch: keine VRAM-Spitze, aber merken (der neueste je Backend)
+                    alt = m["abbruch"].get(s["backend"])
+                    if c and (alt is None or alt["zeit"] < zeit):
+                        m["abbruch"][s["backend"]] = {"ctx": int(c), "vram": s["vram_peak_mib"] / 1024, "zeit": zeit,
+                                                      "fehler": s["errors"]}
+                    continue
                 if c:
+                    ok_zeit[(s["backend"], int(c))] = max(ok_zeit.get((s["backend"], int(c)), 0), zeit)
                     pro = m["vram"].setdefault(s["backend"], {})
                     pro[int(c)] = max(pro.get(int(c), 0), s["vram_peak_mib"] / 1024)
         except (OSError, ValueError, TypeError):
             continue
     m["vram_gb"] = max((v for b in m["vram"].values() for v in b.values()), default=None)
+    m["abbruch"] = {b: a for b, a in m["abbruch"].items() if ok_zeit.get((b, a["ctx"]), 0) < a["zeit"]}
     return m
 
 
@@ -464,9 +473,23 @@ def _gb(x):
     return f"{x:.1f}".replace(".", ",")
 
 
-def _kontext_regel(ctx, train, vram, gesamt):
-    """Kontext-Vorschläge aus den VRAM-Spitzen je Backend ({backend: {ctx: GB}})."""
-    if not ctx or not vram or not gesamt:
+VOLL_GB = 1.0  # VRAM-Spitze so nah am Maximum: ein Abbruch kam vermutlich vom vollen Speicher
+
+
+def _kontext_regel(ctx, train, vram, gesamt, abbruch=None):
+    """Kontext-Vorschläge aus den VRAM-Spitzen je Backend ({backend: {ctx: GB}}) und abgebrochenen Läufen."""
+    if not ctx or not gesamt:
+        return []
+    voll = {b: a for b, a in (abbruch or {}).items() if a["ctx"] == ctx and a["vram"] >= gesamt - VOLL_GB}
+    if voll:
+        was = "; ".join(f"{b} {_gb(a['vram'])} GB, Fehler: {', '.join(f.split(':')[0] for f in a['fehler'])}"
+                        for b, a in sorted(voll.items()))
+        return [{"art": "kontext", "titel": "VRAM voll, Parcours abgebrochen",
+                 "text": f"Mit {ctx} Tokens Kontext war der Speicher voll ({was}; die Karte hat {gesamt:.0f} GB). "
+                         "Vermutlich ist llama-server abgestürzt. Weniger Kontext oder ein kleinerer KV-Cache "
+                         "(cache-type-k/v = q8_0) schafft Luft; danach einen Parcours auf allen Backends laufen lassen.",
+                 "zeilen": [f"ctx-size = {ctx // 2}"], "quelle": "Parcours"}]
+    if not vram:
         return []
     grenze = gesamt - RESERVE_GB
     jetzt = {b: _hochrechnen(p, ctx) for b, p in vram.items()}
@@ -565,7 +588,7 @@ def vorschlaege(model, info, container="llamav2") -> list:
                             "alte VRAM-Spitze gilt nicht mehr. Erst einen Parcours laufen lassen.",
                     "zeilen": [], "quelle": "Warteschlange, Parcours"})
     out += _kontext_regel(int(ctx) if ctx else None, int(train) if train else None, mess.get("vram") or {},
-                          _vram_gesamt())
+                          _vram_gesamt(), mess.get("abbruch"))
 
     # KV-Cache laut Korrektheit
     for b, kv in mess["kv"].items():

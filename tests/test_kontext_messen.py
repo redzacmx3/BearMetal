@@ -77,3 +77,53 @@ class HinweisOhneKnopf(unittest.TestCase):
             html = modell_page._vorschlaege_html("Ink", {"x": 1})
         self.assertNotIn("uebernehmen(this)", html)
         self.assertIn("/lauf", html)
+
+
+class VramVoll(unittest.TestCase):
+    abbruch = {"rocm": {"ctx": 65536, "vram": 31.85, "zeit": 2, "fehler": ["agent: HTTP 500: proxy error"]}}
+    vram = {"vulkan": {65536: 31.69}}
+
+    def test_warnung_mit_halbem_kontext(self):
+        vs = M._kontext_regel(65536, 262144, self.vram, GESAMT, self.abbruch)
+        self.assertEqual(arten(vs), [("kontext", ["ctx-size = 32768"])])
+        self.assertIn("rocm", vs[0]["text"])
+        self.assertEqual(vs[0]["titel"], "VRAM voll, Parcours abgebrochen")
+
+    def test_fehler_ohne_vollen_vram_zaehlt_nicht(self):
+        abbruch = {"rocm": {"ctx": 65536, "vram": 25.0, "zeit": 2, "fehler": ["agent: timeout"]}}
+        self.assertEqual(M._kontext_regel(65536, 262144, self.vram, GESAMT, abbruch), [])
+
+    def test_alter_kontext_zaehlt_nicht(self):
+        abbruch = {"rocm": {**self.abbruch["rocm"], "ctx": 131072}}
+        self.assertEqual(M._kontext_regel(65536, 262144, self.vram, GESAMT, abbruch), [])
+
+    def test_messungen_merkt_abbruch(self):
+        d = M.RESULTS / "parcours" / "20990101-0001"
+        d.mkdir(parents=True, exist_ok=True)
+        try:
+            (d / "summary.json").write_text(json.dumps([
+                {"model": "G", "backend": "rocm", "ctx": 65536, "vram_peak_mib": 31.85 * 1024, "errors": ["agent: x"]}]))
+            with mock.patch.object(M, "_ctx_verlauf", return_value=[]):
+                m = M._messungen("G", aktuell_ctx=65536)
+        finally:
+            (d / "summary.json").unlink()
+            d.rmdir()
+        self.assertEqual((m["abbruch"]["rocm"]["ctx"], round(m["abbruch"]["rocm"]["vram"], 2)), (65536, 31.85))
+        self.assertEqual(m["vram"], {})
+
+    def test_spaeter_sauber_gelaufen(self):
+        import os, time
+        alt, neu = M.RESULTS / "parcours" / "20990101-0002", M.RESULTS / "parcours" / "20990101-0003"
+        try:
+            for d, err in ((alt, ["agent: x"]), (neu, [])):
+                d.mkdir(parents=True, exist_ok=True)
+                (d / "summary.json").write_text(json.dumps([{"model": "G", "backend": "rocm", "ctx": 65536,
+                                                             "vram_peak_mib": 31.8 * 1024, "errors": err}]))
+            os.utime(alt / "summary.json", (time.time() - 100, time.time() - 100))
+            with mock.patch.object(M, "_ctx_verlauf", return_value=[]):
+                m = M._messungen("G", aktuell_ctx=65536)
+        finally:
+            for d in (alt, neu):
+                (d / "summary.json").unlink()
+                d.rmdir()
+        self.assertEqual(m["abbruch"], {})
