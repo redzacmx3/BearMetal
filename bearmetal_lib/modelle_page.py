@@ -15,7 +15,8 @@ CSS = (".mk .kopfzeile{display:flex;justify-content:space-between;align-items:fl
        "#neu li small,#neu .hinweis{color:var(--muted);font-size:.8rem}#neu label.q{display:block;margin:.1rem 0}"
        "#neu label.q.zu{color:var(--muted)}#neu textarea{width:100%;min-height:9rem;font-family:monospace;font-size:.85rem}"
        "#neu .meldung{margin:.4rem 0;font-size:.9rem}#neu .meldung.fehler{color:var(--bad)}"
-       ".mk button.loeschen{all:unset;cursor:pointer;color:var(--muted);font-size:.78rem}.mk button.loeschen:hover{color:var(--bad)}"
+       ".mk button.loeschen{all:unset;cursor:pointer;color:var(--muted);font-size:.75rem;padding:.05rem .5rem;"
+       "border:1px solid currentColor;border-radius:6px;margin-top:.3rem}.mk button.loeschen:hover{color:var(--bad)}"
        "#loeschdialog{max-width:34rem;border:1px solid var(--line,#444);border-radius:10px;background:var(--card,#1b1b1f);color:inherit}"
        "#loeschdialog label{display:block;margin:.5rem 0}#loeschdialog small{color:var(--muted)}"
        "#loeschdialog .gefahr{border:1px solid var(--bad);border-radius:8px;padding:.5rem .7rem;margin:.4rem 0 .4rem 1.6rem;color:var(--bad)}"
@@ -136,7 +137,7 @@ document.addEventListener('click', async e => {
     body: JSON.stringify({ordner: b.dataset.ordner})});
   const j = await r.json();
   if (!r.ok) return alert(j.error || 'Fehler');
-  if (j.uebersprungen.length) alert('Diese Dateien gibt es inzwischen wieder; die alte Fassung bleibt im Papierkorb:\n' + j.uebersprungen.join('\n'));
+  if (j.uebersprungen.length) alert('Diese Dateien gibt es inzwischen wieder; die alte Fassung bleibt im Papierkorb:\\n' + j.uebersprungen.join('\\n'));
   location.reload();
 });
 function kopieren() { navigator.clipboard.writeText($n('#text').value).then(() => meldung('In die Zwischenablage kopiert.')); }
@@ -171,7 +172,7 @@ def _karte(k: dict, e: dict) -> str:
     fuss += (f"<br><a href='{modell_page.link(m)}'>Info und Einstellungen"
              + ("" if n is None else f" · <b class={'warn' if n else 'ok'}>{n} Vorschl{'äge' if n != 1 else 'ag'}</b>")
              + " →</a>")
-    fuss += " · <button class=loeschen>Löschen…</button>"
+    fuss += "<br><button class=loeschen>Löschen…</button>"
     an = e["in_auswahl"]
     schalter = (f"<label class=schalter title='In der Modellauswahl der Lauf-Seite und im Assistenten zeigen'>"
                 f"<input type=checkbox class=auswahl{' checked' if an else ''}> in Testauswahl</label>")

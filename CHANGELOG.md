@@ -1,5 +1,12 @@
 # Änderungen
 
+## 0.4.1 · 14.12.2026
+
+- **Seite Modelle reagierte nicht:** Ein Syntaxfehler im Skript (Zeilenumbruch in einem Text) legte die ganze Seite
+  lahm: „Löschen…“ öffnete nichts, die Schalter „in Testauswahl“ und „+ Modell hinzufügen“ taten nichts. Ein neuer
+  Test prüft die Skripte aller Seiten mit node auf Syntaxfehler.
+- **„Löschen…“ als Knopf erkennbar:** umrandet und in eigener Zeile auf jeder Karte.
+
 ## 0.4.0 · 14.12.2026
 
 - **Modelle löschen:** Im Reiter Modelle hat jede Karte „Löschen…“. Der Dialog bietet drei Häkchen: Eintrag aus der
