@@ -1,6 +1,6 @@
 # Änderungen
 
-## 0.3.7 · unveröffentlicht
+## 0.3.7 · 14.12.2026
 
 - **Korrektheit misst die KL-Divergenz:** Referenz ist Vulkan mit f16-KV-Cache. Er speichert die
   Token-Wahrscheinlichkeiten, jeder andere Lauf vergleicht seine damit (`--kl-divergence`). Auffällig ist eine
