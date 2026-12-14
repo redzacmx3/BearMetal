@@ -308,7 +308,29 @@ def sammeln(model, container="llamav2") -> dict:
 STANDARD_GRENZE = 32768  # Token-Grenze der Tests ohne n-predict
 
 
-def _messungen(model, grenze=STANDARD_GRENZE):
+# Schlüssel, die den VRAM-Bedarf ändern: nach einer übernommenen Änderung zählen nur neuere Parcours-Läufe
+VRAM_SCHLUESSEL = ("ctx-size", "cache-type-k", "cache-type-v", "batch-size", "ubatch-size", "n-gpu-layers",
+                   "parallel", "mmproj", "model", "hf", "spec-type", "spec-draft-n-max")
+
+
+def _letzte_aenderung(model, schluessel=VRAM_SCHLUESSEL):
+    """Zeitpunkt (epoch) des letzten fertigen Jobs „anpassen“, der für dieses Modell einen der Schlüssel setzte."""
+    from . import jobs
+    try:
+        q = json.loads(jobs.QUEUE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    zeit = None
+    for j in q.get("jobs", []):
+        a = j.get("argv") or []
+        if a[:1] != ["anpassen"] or j.get("status") != "fertig" or f"--model={model}" not in a:
+            continue
+        if any(x.startswith("--setzen=") and x[9:].split("=", 1)[0].strip() in schluessel for x in a):
+            zeit = max(zeit or 0, j.get("ende") or 0)
+    return zeit
+
+
+def _messungen(model, grenze=STANDARD_GRENZE, aktuell_ctx=None):
     """Token-Abbrüche (nur Läufe mit der heutigen Grenze), KV-Genauigkeit (Korrektheit) und VRAM-Spitze."""
     m = {"abbrueche": 0, "laeufe": 0, "kv": {}, "vram_gb": None}
     for f in (RESULTS / "aufgaben").glob("*/results.json"):
@@ -344,14 +366,81 @@ def _messungen(model, grenze=STANDARD_GRENZE):
                                   "rauschen": p["preset"].get("rauschen")}
             elif p["f16"]["ppl"] <= 100:
                 m["kv"][b] = {"typ": p["preset"].get("ctk"), "delta": (p["preset"]["ppl"] / p["f16"]["ppl"] - 1) * 100}
+    # VRAM-Spitzen je Backend und Kontextgröße. Läufe vor einer anderen VRAM-relevanten Änderung zählen nicht.
+    seit = _letzte_aenderung(model, tuple(k for k in VRAM_SCHLUESSEL if k != "ctx-size"))
+    verlauf = _ctx_verlauf(model)
+    m["vram"], m["vram_veraltet"] = {}, False
     for f in (RESULTS / "parcours").glob("*/summary.json"):
         try:
+            zeit = f.stat().st_mtime
+            if seit and zeit < seit:
+                m["vram_veraltet"] = m["vram_veraltet"] or any(
+                    s.get("model") == model for s in json.loads(f.read_text(encoding="utf-8")))
+                continue
             for s in json.loads(f.read_text(encoding="utf-8")):
-                if s.get("model") == model and s.get("vram_peak_mib"):
-                    m["vram_gb"] = max(m["vram_gb"] or 0, s["vram_peak_mib"] / 1024)
+                if s.get("model") != model or not s.get("vram_peak_mib") or s.get("errors"):
+                    continue
+                c = _zahl(s.get("ctx")) or _ctx_zur_zeit(verlauf, zeit, aktuell_ctx)
+                if c:
+                    pro = m["vram"].setdefault(s["backend"], {})
+                    pro[int(c)] = max(pro.get(int(c), 0), s["vram_peak_mib"] / 1024)
         except (OSError, ValueError, TypeError):
             continue
+    m["vram_gb"] = max((v for b in m["vram"].values() for v in b.values()), default=None)
     return m
+
+
+def _ctx_verlauf(model):
+    """[(ende, alt, neu)] der fertigen Jobs „anpassen“, die ctx-size setzten; alt aus der Sicherung des Jobs."""
+    from . import jobs
+    try:
+        q = json.loads(jobs.QUEUE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    try:
+        ini = presets()[2]
+        baks = sorted(ini.parent.glob(f"{ini.name}.bak-*"), key=lambda p: p.name)
+    except Exception:  # noqa: BLE001
+        baks = []
+    out = []
+    for j in q.get("jobs", []):
+        a = j.get("argv") or []
+        neu = next((_zahl(x.split("=", 2)[2]) for x in a if x.startswith("--setzen=ctx-size=")), None)
+        if a[:1] != ["anpassen"] or j.get("status") != "fertig" or f"--model={model}" not in a or not neu:
+            continue
+        alt = None
+        for b in baks:  # Sicherung, die dieser Job geschrieben hat: Name mit Zeit zwischen Start und Ende
+            try:
+                bz = time.mktime(time.strptime(b.name.split(".bak-", 1)[1][:15], "%Y%m%d-%H%M%S"))
+            except ValueError:
+                continue
+            if (j.get("start") or 0) - 5 <= bz <= (j.get("ende") or 0) + 5:
+                alt = _zahl((K.load_presets(b).get(model) or {}).get("ctx-size"))
+                break
+        out.append((j.get("ende") or 0, alt, neu))
+    return sorted(out)
+
+
+def _ctx_zur_zeit(verlauf, zeit, aktuell):
+    """Kontextgröße, mit der zu diesem Zeitpunkt gemessen wurde (None, wenn unbekannt)."""
+    vorher = [neu for ende, _, neu in verlauf if ende <= zeit]
+    if vorher:
+        return vorher[-1]
+    danach = [alt for ende, alt, _ in verlauf if ende > zeit]
+    return danach[0] if danach else aktuell
+
+
+RESERVE_GB = 1.5  # so viel VRAM bleibt nach der Hochrechnung frei
+
+
+def _hochrechnen(punkte, ziel):
+    """VRAM in GB bei Kontext ziel aus {ctx: GB}; braucht zwei Kontextgrößen, sonst None."""
+    if ziel in punkte:
+        return punkte[ziel]
+    if len(punkte) < 2:
+        return None
+    (c1, v1), (c2, v2) = sorted(punkte.items())[-2:]
+    return v2 + max(0.0, (v2 - v1) / (c2 - c1)) * (ziel - c2)
 
 
 def _vram_gesamt():
@@ -369,6 +458,57 @@ def _zahl(v):
         return float(v)
     except (TypeError, ValueError):
         return None
+
+
+def _gb(x):
+    return f"{x:.1f}".replace(".", ",")
+
+
+def _kontext_regel(ctx, train, vram, gesamt):
+    """Kontext-Vorschläge aus den VRAM-Spitzen je Backend ({backend: {ctx: GB}})."""
+    if not ctx or not vram or not gesamt:
+        return []
+    grenze = gesamt - RESERVE_GB
+    jetzt = {b: _hochrechnen(p, ctx) for b, p in vram.items()}
+    gemessen = {b for b, p in vram.items() if ctx in p}
+    # 1. Passt die jetzige Einstellung laut Hochrechnung auf einem Backend nicht?
+    zu_gross = {b: v for b, v in jetzt.items() if b not in gemessen and v is not None and v > grenze}
+    if zu_gross:
+        kandidaten = sorted({c for p in vram.values() for c in p if c < ctx}, reverse=True)
+        passt = next((c for c in kandidaten
+                      if all(c in p or (_hochrechnen(p, c) or 0) <= grenze for p in vram.values())), None)
+        was = ", ".join(f"{b} etwa {_gb(v)} GB" for b, v in sorted(zu_gross.items()))
+        return [{"art": "kontext", "titel": "Kontext passt vermutlich nicht in den VRAM",
+                 "text": f"Bei {ctx} Tokens brauchen laut Hochrechnung aus deinen Parcours-Läufen: {was}, die Karte hat "
+                         f"{gesamt:.0f} GB. Die models.ini gilt für beide Backends; dort würde das Modell nicht laden."
+                         + (f" Zuletzt passend gemessen: {passt}." if passt else ""),
+                 "zeilen": [f"ctx-size = {passt}"] if passt else [], "quelle": "Parcours, hochgerechnet"}]
+    # 2. Fehlt eine Messung mit der jetzigen Einstellung?
+    fehlt = sorted(set(vram) - gemessen)
+    if fehlt:
+        return [{"art": "messen", "titel": "Nach der Änderung erst messen",
+                 "text": f"Mit {ctx} Tokens Kontext gibt es noch keinen Parcours auf {' und '.join(fehlt)}. Erst messen, "
+                         "dann schlägt BearMetal wieder Werte vor.",
+                 "zeilen": [], "quelle": "Parcours"}]
+    # 3. Mehr Kontext möglich? Auf jedem Backend hochrechnen; mit nur einer Messung 4 GB Reserve verlangen.
+    if not train or ctx >= train:
+        return []
+    neu = min(train, ctx * 2)
+    teile = []
+    for b, p in sorted(vram.items()):
+        v = _hochrechnen(p, neu)
+        if v is None:
+            if gesamt - p[ctx] <= 4:
+                return []
+            teile.append(f"{b} jetzt {_gb(p[ctx])} GB, Zuwachs noch unbekannt")
+        elif v > grenze:
+            return []
+        else:
+            teile.append(f"{b} etwa {_gb(v)} GB")
+    return [{"art": "kontext", "titel": "Mehr Kontext wäre möglich",
+             "text": f"Eingestellt {ctx}, trainiert {train}. Bei {neu} Tokens hochgerechnet: {'; '.join(teile)} "
+                     f"(von {gesamt:.0f} GB). Danach einen Parcours auf allen Backends laufen lassen.",
+             "zeilen": [f"ctx-size = {neu}"], "quelle": "GGUF-Kopf, Parcours"}]
 
 
 def vorschlaege(model, info, container="llamav2") -> list:
@@ -413,18 +553,19 @@ def vorschlaege(model, info, container="llamav2") -> list:
     # Kontextlänge
     ctx, train = _zahl(preset.get("ctx-size")), _zahl(gguf.get("kontext_trainiert"))
     npred = _zahl(preset.get("n-predict", preset.get("n_predict")))
-    mess = _messungen(model, int(npred or STANDARD_GRENZE))
+    mess = _messungen(model, int(npred or STANDARD_GRENZE), int(ctx) if ctx else None)
     if ctx and train and ctx > train:
         out.append({"art": "kontext", "titel": "Kontext größer als trainiert",
                     "text": f"ctx-size {ctx:.0f} liegt über der trainierten Länge {train:.0f}. Ohne RoPE-Skalierung "
                             "wird das Modell jenseits davon unzuverlässig.",
                     "zeilen": [f"ctx-size = {train:.0f}"], "quelle": "GGUF-Kopf"})
-    gesamt = _vram_gesamt()
-    if ctx and train and ctx < train and mess["vram_gb"] and gesamt and gesamt - mess["vram_gb"] > 4:
-        out.append({"art": "kontext", "titel": "Mehr Kontext wäre möglich",
-                    "text": f"Eingestellt {ctx:.0f}, trainiert {train:.0f}. Im Parcours lag die VRAM-Spitze bei "
-                            f"{mess['vram_gb']:.1f} von {gesamt:.0f} GB. Vor dem Erhöhen mit einem kurzen Lauf prüfen.",
-                    "zeilen": [f"ctx-size = {min(train, ctx * 2):.0f}"], "quelle": "GGUF-Kopf, Parcours"})
+    if not mess["vram"] and mess["vram_veraltet"]:
+        out.append({"art": "messen", "titel": "Nach der Änderung erst messen",
+                    "text": "Die Einstellungen wurden seit dem letzten Parcours geändert (etwa KV-Cache oder Batch), die "
+                            "alte VRAM-Spitze gilt nicht mehr. Erst einen Parcours laufen lassen.",
+                    "zeilen": [], "quelle": "Warteschlange, Parcours"})
+    out += _kontext_regel(int(ctx) if ctx else None, int(train) if train else None, mess.get("vram") or {},
+                          _vram_gesamt())
 
     # KV-Cache laut Korrektheit
     for b, kv in mess["kv"].items():
@@ -474,4 +615,13 @@ def vorschlaege(model, info, container="llamav2") -> list:
                             + (f" Auf dasselbe Repo zeigt schon: {', '.join(gleich)}. Am einfachsten künftig unter "
                                "diesem Namen testen." if gleich else ""),
                     "zeilen": zeilen, "quelle": "models.ini"})
+
+    # Schon übernommen: alle Zeilen stehen mit diesem Wert im Eintrag
+    def _gesetzt(z):
+        k, _, v = z.partition("=")
+        ist, soll = str(preset.get(k.strip(), "")).strip().lower(), v.strip().lower()
+        if _zahl(ist) is not None and _zahl(soll) is not None:
+            return "=" in z and _zahl(ist) == _zahl(soll)
+        return "=" in z and ist == soll
+    out = [v for v in out if not (v["zeilen"] and all(_gesetzt(z) for z in v["zeilen"]))]
     return out

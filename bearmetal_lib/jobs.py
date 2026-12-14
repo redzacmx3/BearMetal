@@ -402,6 +402,8 @@ def enqueue_anpassen(model: str, art: str, titel: str) -> dict:
     if len(vs) != 1:
         raise ValueError("Diesen Vorschlag gibt es nicht (mehr); Seite neu laden")
     setzen = []
+    if not vs[0]["zeilen"]:
+        raise ValueError("Dieser Hinweis hat nichts zum Übernehmen")
     for z in vs[0]["zeilen"]:
         k, sep, v = z.partition("=")
         if not sep or "<" in z or not k.strip() or not v.strip():

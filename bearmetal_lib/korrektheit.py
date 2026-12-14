@@ -220,6 +220,22 @@ def kld_bytes(info, model_path, args):
     return None if not n else args.chunks * (args.ctx // 2) * (n + 4) * 2
 
 
+def wie_f16(kv, preset, rows, model, backend):
+    """Steht der KV-Cache in der models.ini auf f16, misst „preset“ dasselbe wie f16: dessen Zeile übernehmen."""
+    if kv != "preset" or (preset.get("cache-type-k", "f16"), preset.get("cache-type-v", "f16")) != ("f16", "f16"):
+        return None
+    quelle = next((r for r in rows if r["model"] == model and r["backend"] == backend and r["kv"] == "f16"
+                   and "ppl" in r), None)
+    if quelle is None:
+        return None
+    neu = {**quelle, "kv": "preset", "seconds": 0.0, "wie_f16": True}
+    if neu.pop("kld_ref", False):  # gegen sich selbst: keine Abweichung
+        neu.update(kld=0.0, kld_err=0.0, kld_p99=0.0, top_gleich=100.0)
+    for k in ("stufe", "auffaellig", "delta_pct"):
+        neu.pop(k, None)
+    return neu
+
+
 def run_ppl(args, info, backend, model_path, preset, kv, text_path, log_path, kld=None) -> dict:
     """kld: (Host-Ordner, Dateiname, "schreiben"|"vergleichen") oder None für reine Perplexity."""
     ctk = ctv = "f16"
@@ -299,7 +315,8 @@ def write_report(rows, outdir):
             kld += " (Grundrauschen)"
         top = f"{r['top_gleich']:.2f} %" if "top_gleich" in r else ""
         delta = f"{r['delta_pct']:+.2f} %" if "delta_pct" in r else ""
-        kvtext = "f16, Wiederholung" if r["kv"] == WDH else f"{r['kv']} ({r['ctk']})"
+        kvtext = ("f16, Wiederholung" if r["kv"] == WDH else f"{r['kv']} ({r['ctk']}, übernommen)" if r.get("wie_f16")
+                  else f"{r['kv']} ({r['ctk']})")
         cells = [r["model"], r["backend"], kvtext, kld, top, flag, ppl, delta,
                  r.get("seconds", ""), r.get("error", "")]
         klasse = " class=leicht" if flag == "leicht" else ""
@@ -390,6 +407,14 @@ def main(argv=None):
                 for b, kv in schritte:
                     if kv == WDH and not kld:
                         continue  # Referenz gescheitert, nichts zu wiederholen
+                    gleich = wie_f16(kv, presets[model], rows, model, b)
+                    if gleich:
+                        print(f"=== {model} | {b} | KV preset = f16 laut models.ini, Ergebnis von f16 übernommen",
+                              flush=True)
+                        rows.append(gleich)
+                        compare(rows)
+                        write_report(rows, outdir)
+                        continue
                     log = outdir / "logs" / f"{re.sub(r'[^A-Za-z0-9._-]+', '_', model)}_{b}_{kv}.log"
                     print(f"=== {model} | {b} | KV {'f16, Wiederholung' if kv == WDH else kv}", flush=True)
                     r = {"model": model, "backend": b,

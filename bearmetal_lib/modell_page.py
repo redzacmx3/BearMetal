@@ -150,6 +150,8 @@ def _vorschlaege_html(model, info):
     schreibbar = jobs.import_schreibbar()
 
     def knopf(v):
+        if not v["zeilen"]:
+            return "<a href='/lauf'>Parcours einreihen →</a>"
         if not eigen or v["art"] == "eintrag" or any("<" in z or "=" not in z for z in v["zeilen"]):
             return ""
         if not schreibbar["ok"]:
@@ -158,7 +160,8 @@ def _vorschlaege_html(model, info):
                 f"data-model='{_e(model)}' onclick='uebernehmen(this)'>Übernehmen</button>")
     teile = "".join(
         f"<div class=vs><h3>{_e(v['titel'])}</h3><p>{_e(v['text'])}</p>"
-        f"<pre>{_e(chr(10).join(v['zeilen']))}</pre><button class=kopie onclick='kopieren(this)'>Kopieren</button> "
+        + (f"<pre>{_e(chr(10).join(v['zeilen']))}</pre><button class=kopie onclick='kopieren(this)'>Kopieren</button> "
+           if v["zeilen"] else "") +
         f"{knopf(v)}<div class=q>Quelle: {_e(v['quelle'])}</div></div>" for v in vs)
     return (f"<div class=card><h2>Vorschläge für die models.ini ({len(vs)})</h2>"
             "<p><small>„Übernehmen“ reiht eine Änderung in die Warteschlange ein: Sicherung der models.ini, Werte "

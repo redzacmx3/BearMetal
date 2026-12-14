@@ -187,6 +187,17 @@ class Ctx:
     pass
 
 
+def _n_ctx(base, model):
+    """Kontextgröße, mit der llama-server das Modell geladen hat (für die VRAM-Hochrechnung)."""
+    import urllib.parse
+    import urllib.request
+    try:
+        with urllib.request.urlopen(f"{base}/props?model={urllib.parse.quote(model)}", timeout=10) as r:
+            return json.loads(r.read()).get("default_generation_settings", {}).get("n_ctx")
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def run_model(args, dev, backend, model, png):
     ctx = Ctx()
     ctx.base, ctx.model, ctx.timeout, ctx.png = f"http://127.0.0.1:{args.port}", model, args.timeout, png
@@ -208,6 +219,7 @@ def run_model(args, dev, backend, model, png):
         return summary, raw
     s.stop()
     vram_peak, gtt_peak, energy = s.peak_vram, s.peak_gtt, s.energy_j
+    summary["ctx"] = _n_ctx(ctx.base, model)
 
     disciplines = [("chat", d_chat)] + [(f"pp{n}", d_pp(n)) for n in args.pp] + \
                   [("agent", d_agent), ("gen", d_gen), ("vision", d_vision)]

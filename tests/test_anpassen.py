@@ -133,3 +133,28 @@ class ModellkarteTest(unittest.TestCase):
             i = modellinfo.hf_info("b/N-GGUF", "N/N-33B-Base")
         self.assertEqual(i["basis"], "N/N-33B")
         self.assertEqual(i["generation_config"], {"temperature": 0.6})
+
+
+class SchonGesetzt(unittest.TestCase):
+    """Ein übernommener Vorschlag darf nicht weiter angeboten werden."""
+
+    def _vs(self, preset):
+        mess = {"kv": {"vulkan": {"typ": "q8_0", "kld": 0.13, "rauschen": 0.0}}, "vram_gb": None, "vram": {}, "vram_veraltet": False,
+                "abbrueche": 0, "laeufe": 0}
+        with mock.patch.object(modellinfo, "preset_von", return_value=(preset, True)), \
+             mock.patch.object(modellinfo, "_messungen", return_value=mess), \
+             mock.patch.object(modellinfo, "_vram_gesamt", return_value=None):
+            return [v["art"] for v in modellinfo.vorschlaege("gemma-chat", {})]
+
+    def test_kv_noch_offen(self):
+        self.assertIn("kv", self._vs({"hf": "x", "cache-type-k": "q8_0", "cache-type-v": "q8_0"}))
+
+    def test_kv_schon_uebernommen(self):
+        self.assertNotIn("kv", self._vs({"hf": "x", "cache-type-k": "f16", "cache-type-v": "f16"}))
+
+    def test_zahl_gleich(self):
+        with mock.patch.object(modellinfo, "preset_von", return_value=({"hf": "x", "spec-type": "draft-mtp", "temp": "1"}, True)), \
+             mock.patch.object(modellinfo, "_messungen", return_value={"kv": {}, "vram_gb": None, "vram": {}, "vram_veraltet": False, "abbrueche": 0, "laeufe": 0}), \
+             mock.patch.object(modellinfo, "_vram_gesamt", return_value=None):
+            vs = modellinfo.vorschlaege("m", {"hf": {"generation_config": {"temperature": 1.0}}})
+        self.assertNotIn("sampling", [v["art"] for v in vs])

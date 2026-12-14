@@ -1,5 +1,21 @@
 # Änderungen
 
+## 0.4.2 · 14.12.2026
+
+- **Übernommene Vorschläge verschwinden:** Ein Vorschlag, dessen Werte schon im Eintrag stehen, wird nicht mehr
+  angezeigt. Bisher blieb etwa der KV-Cache-Vorschlag stehen, weil er nur auf den alten Korrektheitslauf schaute.
+  Zahlen werden als Zahlen verglichen (`temp = 1` gleich `1.0`).
+- **Korrektheit ohne doppelte Läufe:** Steht der KV-Cache in der models.ini auf f16, misst „KV laut models.ini“
+  dasselbe wie f16. Der Test übernimmt dann das f16-Ergebnis (im Bericht „übernommen“) und spart je Backend
+  einen Lauf, etwa anderthalb Minuten.
+- **Kontext je Backend hochrechnen:** Der Parcours speichert, mit welcher Kontextgröße llama-server geladen hat
+  (ältere Läufe ordnet BearMetal über die übernommenen Änderungen und deren Sicherungen zu). Aus zwei Messungen je
+  Backend rechnet „Mehr Kontext wäre möglich“ den VRAM-Bedarf hoch und schlägt nur vor, was auf allen Backends mit
+  1,5 GB Reserve passt. Passt die eingestellte Größe laut Hochrechnung auf einem Backend nicht (Inkling bei 512k
+  auf ROCm etwa 42 GB), kommt eine Warnung mit der zuletzt passend gemessenen Größe. Fehlt nach einer Änderung eine
+  Messung, steht dort „Nach der Änderung erst messen“. Bisher nahm die Regel die höchste VRAM-Spitze aller Läufe,
+  auch alter mit kleinerem Kontext, und schlug gleich die nächste Verdopplung vor.
+
 ## 0.4.1 · 14.12.2026
 
 - **Seite Modelle reagierte nicht:** Ein Syntaxfehler im Skript (Zeilenumbruch in einem Text) legte die ganze Seite
