@@ -1,0 +1,30 @@
+# Tests bei jedem Push und Pull Request; der Image-Bau ruft sie ebenfalls auf und baut nur, wenn sie bestehen.
+name: Tests
+
+on:
+  push:
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  pruefen:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"  # wie im Docker-Image
+
+      - uses: actions/setup-node@v4  # für die Syntaxprüfung der Seiten-Skripte (tests/test_js_syntax.py)
+        with:
+          node-version: "22"
+
+      - name: Übersetzen
+        run: python -m py_compile bearmetal.py bearmetal_lib/*.py
+
+      - name: Tests
+        run: python -m unittest discover -s tests -t . -v

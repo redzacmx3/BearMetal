@@ -1,5 +1,26 @@
 # Änderungen
 
+## 0.4.4 · 15.12.2026
+
+Befunde aus einem Review der Module, die Dateien schreiben oder löschen und llama neu starten:
+
+- **Warteschlange blockierte für immer:** Ein Lösch- oder Anpass-Job für ein HF-Cache-Modell (`org/repo:quant`)
+  bekam einen Log-Namen mit „/“, ließ sich nie starten und hielt alle folgenden Jobs auf, auch nach einem Neustart.
+  Log-Namen werden jetzt bereinigt; ein Job, der nicht startet, wird als Fehler markiert.
+- **models.ini nie halb geschrieben:** Alle Schreibvorgänge gehen über eine temporäre Datei und `os.replace`, Rechte
+  und Eigentümer bleiben. Beim Import entsteht die Sicherung vor dem Schreiben (bisher fehlte nach einem
+  Schreibfehler die Rücksicherung). Zurückgespielt und neu gestartet wird nur, was sich wirklich geändert hat.
+- **Modellnamen als Optionen:** Namen, die mit „-“ beginnen, lehnt `/api/job` ab; bisher ließen sich so Optionen
+  von bearmetal.py (etwa `--out` oder `--compose-file`) einschleusen.
+- **Löschen meldet Fehler beim letzten Neustart:** Scheitert der llama-Neustart nach dem Löschen der Datei, endet der
+  Job mit Fehler statt „fertig“.
+- **Kleineres:** Abschnittsnamen mit Leerzeichen am Rand werden abgelehnt; beim Aufräumen der Sicherungen bleiben
+  eigene `models.ini.bak-…` ohne Zeitstempel liegen; nur Ergebnisse löschen lässt „in Testauswahl“ unverändert;
+  ein Job, der mit 0 endet, gilt als fertig, auch wenn gleichzeitig Stopp gedrückt wurde; Cache-Ordner werden nur
+  als `models--…` entfernt.
+- **Tests vor jedem Image:** Ein GitHub-Workflow führt die Tests bei jedem Push aus; der Image-Bau startet nur, wenn
+  sie bestehen.
+
 ## 0.4.3 · 14.12.2026
 
 - **Warnung bei vollem VRAM:** Bricht ein Parcours mit Fehlern ab und lag die VRAM-Spitze dabei höchstens 1 GB unter

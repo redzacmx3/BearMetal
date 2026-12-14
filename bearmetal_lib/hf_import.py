@@ -4,6 +4,7 @@ Lesend: Suche nach GGUF-Repos, Quantisierungen mit Größe und „passt in 32 GB
 Schreibend (Befehl `import`, läuft als Job in der Warteschlange): Sicherung, Abschnitt anhängen, llama neu starten,
 prüfen, ob das Modell erscheint, sonst Sicherung zurück.
 """
+import os
 import math
 import re
 import urllib.error
@@ -126,12 +127,14 @@ def pruefen(text: str, vorhandene: list) -> str:
     if len(text) > 5000:
         raise ValueError("Der Eintrag ist zu lang (höchstens 5000 Zeichen)")
     zeilen = [z.rstrip() for z in text.split("\n")]
-    namen = [m.group(1).strip() for z in zeilen if (m := _ABSCHNITT.match(z.strip()))]
+    namen = [m.group(1) for z in zeilen if (m := _ABSCHNITT.match(z.strip()))]
     if len(namen) != 1 or not _ABSCHNITT.match(next(z for z in zeilen if z.strip()).strip()):
         raise ValueError("Der Eintrag muss genau einen Abschnitt [Name] haben, ganz oben")
     name = namen[0]
-    if not name or name == "*" or len(name) > 80:
+    if not name.strip() or name.strip() == "*" or len(name) > 80:
         raise ValueError("Ungültiger Name")
+    if name != name.strip():  # llama und configparser lesen den Namen mit den Leerzeichen
+        raise ValueError("Der Name darf nicht mit Leerzeichen beginnen oder enden")
     if name.lower() in {v.lower() for v in vorhandene}:
         raise ValueError(f"Ein Modell „{name}“ gibt es schon")
     for z in zeilen[zeilen.index(next(z for z in zeilen if z.strip())) + 1:]:
@@ -156,7 +159,8 @@ def sicherung(ini):
     while bak.exists():
         bak, i = ini.with_name(f"{ini.name}.bak-{datetime.datetime.now():%Y%m%d-%H%M%S}-{i}"), i + 1
     shutil.copy2(ini, bak)
-    alle = sorted(ini.parent.glob(f"{ini.name}.bak-*"), key=lambda p: p.name)  # Name enthält den Zeitstempel
+    eigene = re.compile(re.escape(ini.name) + r"\.bak-\d{8}-\d{6}(-\d+)?$")  # nur von BearMetal angelegte
+    alle = sorted((p for p in ini.parent.glob(f"{ini.name}.bak-*") if eigene.match(p.name)), key=lambda p: p.name)
     for alt in alle[:-SICHERUNGEN]:
         if alt != bak:
             alt.unlink(missing_ok=True)
@@ -191,13 +195,39 @@ def werte_setzen(text: str, name: str, werte: dict) -> str:
     return "".join(z)
 
 
-def anhaengen(ini, text: str):
-    """Sicherung neben der Datei schreiben und den Abschnitt anhängen; gibt den Pfad der Sicherung zurück."""
-    bak = sicherung(ini)
+def schreiben(ini, daten: bytes):
+    """models.ini ersetzen, ohne sie je halb geschrieben stehen zu lassen: temporäre Datei daneben, dann os.replace.
+    Rechte und Eigentümer der alten Datei bleiben (der llama-Container und der Host-Benutzer lesen sie)."""
+    import pathlib
+    ini = pathlib.Path(ini)
+    tmp = ini.with_name(f".{ini.name}.tmp-{os.getpid()}")
+    try:
+        tmp.write_bytes(daten)
+        try:
+            st = ini.stat()
+            os.chmod(tmp, st.st_mode & 0o7777)
+            if hasattr(os, "chown"):
+                os.chown(tmp, st.st_uid, st.st_gid)
+        except OSError:
+            pass
+        os.replace(tmp, ini)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def zurueckspielen(ini, bak):
+    """Sicherung zurückschreiben, aber nur, wenn sich die models.ini wirklich geändert hat."""
+    if ini.read_bytes() != bak.read_bytes():
+        schreiben(ini, bak.read_bytes())
+
+
+def anhaengen(ini, text: str, bak=None):
+    """Abschnitt anhängen; ohne bak wird vorher eine Sicherung geschrieben. Gibt den Pfad der Sicherung zurück."""
+    bak = bak or sicherung(ini)
     alt = ini.read_bytes()
     nl = b"\r\n" if b"\r\n" in alt else b"\n"
     trenner = b"" if alt.endswith(nl * 2) or not alt else (nl if alt.endswith(nl) else nl * 2)
-    ini.write_bytes(alt + trenner + text.strip("\n").replace("\n", nl.decode()).encode("utf-8") + nl)
+    schreiben(ini, alt + trenner + text.strip("\n").replace("\n", nl.decode()).encode("utf-8") + nl)
     return bak
 
 
@@ -277,16 +307,17 @@ def anpassen_main(argv=None):
     except (ValueError, SystemExit) as e:
         print(f"Abgebrochen, models.ini unverändert: {e}", flush=True)
         sys.exit(1)
-    bak, ok = None, False
+    bak, ok, gestartet = None, False, False
     try:
         bak = sicherung(ini)
-        ini.write_bytes(neu_text.encode("utf-8"))
+        schreiben(ini, neu_text.encode("utf-8"))
         print(f"[{a.model}]: " + ", ".join(f"{k} = {v}" for k, v in werte.items()) + f" (Sicherung {bak.name})",
               flush=True)
         neu = load_presets(ini)
         if set(neu) != set(alt) or any(neu[k] != v for k, v in alt.items() if k != a.model) \
                 or any(neu[a.model].get(k) != v for k, v in werte.items()):
             raise ValueError("Die models.ini liest sich nach dem Ändern anders als erwartet")
+        gestartet = True
         _neu_starten(cargs)
         ok = _warte_auf(a.model, a.port)
         if not ok:
@@ -297,9 +328,10 @@ def anpassen_main(argv=None):
     finally:
         if not ok and bak is not None:
             print("Sicherung wird zurückgespielt.", flush=True)
-            ini.write_bytes(bak.read_bytes())
+            zurueckspielen(ini, bak)
             try:
-                _neu_starten(cargs)
+                if gestartet:  # vorher lief llama noch mit der alten models.ini
+                    _neu_starten(cargs)
             except BaseException as e:
                 print(f"llama konnte nicht neu gestartet werden ({e}); Container von Hand starten.", flush=True)
     if not ok:
@@ -328,13 +360,15 @@ def main(argv=None):
     except (ValueError, SystemExit) as e:  # vor dem Schreiben: models.ini bleibt unberührt
         print(f"Abgebrochen, models.ini unverändert: {e}", flush=True)
         sys.exit(1)
-    bak, ok = None, False
+    bak, ok, gestartet = None, False, False
     try:
-        bak = anhaengen(ini, text)
+        bak = sicherung(ini)  # zuerst: scheitert das Schreiben, gibt es etwas zum Zurückspielen
+        anhaengen(ini, text, bak)
         print(f"{name}: an {ini} angehängt, Sicherung {bak.name}", flush=True)
         neu = load_presets(ini)
         if set(neu) != set(alt) | {name} or any(neu[k] != v for k, v in alt.items()):
             raise ValueError("Die models.ini liest sich nach dem Anhängen anders als erwartet")
+        gestartet = True
         _neu_starten(cargs)
         ok = _warte_auf(name, a.port)
         if not ok:
@@ -346,9 +380,10 @@ def main(argv=None):
         if not ok and bak is not None:
             print("Sicherung wird zurückgespielt (Änderungen an der models.ini seit dem Anhängen gehen verloren).",
                   flush=True)
-            ini.write_bytes(bak.read_bytes())
+            zurueckspielen(ini, bak)
             try:
-                _neu_starten(cargs)
+                if gestartet:
+                    _neu_starten(cargs)
             except BaseException as e:
                 print(f"llama konnte nicht neu gestartet werden ({type(e).__name__}: {e}). models.ini ist "
                       "zurückgesetzt; Container von Hand starten.", flush=True)

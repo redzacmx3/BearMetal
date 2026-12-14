@@ -384,14 +384,15 @@ def _ini_entfernen(model, ini, alt, cargs, port) -> bool:
     from . import hf_import as H
     from .korrektheit import load_presets
     bak = H.sicherung(ini)
-    ok = False
+    ok, gestartet = False, False
     try:
         roh = ini.read_bytes().decode("utf-8")
-        ini.write_bytes(abschnitt_entfernen(roh, model).encode("utf-8"))
+        H.schreiben(ini, abschnitt_entfernen(roh, model).encode("utf-8"))
         print(f"[{model}] aus {ini} entfernt, Sicherung {bak.name}", flush=True)
         neu = load_presets(ini)
         if set(neu) != set(alt) - {model} or any(neu[k] != alt[k] for k in neu):
             raise ValueError("Die models.ini liest sich nach dem Entfernen anders als erwartet")
+        gestartet = True
         H._neu_starten(cargs)
         ok = _warte_weg(model, port)
         if not ok:
@@ -402,9 +403,10 @@ def _ini_entfernen(model, ini, alt, cargs, port) -> bool:
     finally:
         if not ok:
             print("Sicherung wird zurückgespielt; Ergebnisse und Dateien bleiben unberührt.", flush=True)
-            ini.write_bytes(bak.read_bytes())
+            H.zurueckspielen(ini, bak)
             try:
-                H._neu_starten(cargs)
+                if gestartet:
+                    H._neu_starten(cargs)
             except BaseException as e:
                 print(f"llama konnte nicht neu gestartet werden ({type(e).__name__}: {e}). models.ini ist "
                       "zurückgesetzt; Container von Hand starten.", flush=True)
@@ -423,9 +425,14 @@ def _dateien_loeschen(dateien: list):
             print(f"gelöscht: {p}", flush=True)
     for s in snapshots:
         snaps = s.parent  # models--org--name/snapshots
-        if snaps.name == "snapshots" and not any(x.is_file() or x.is_symlink() for x in snaps.rglob("*")):
-            shutil.rmtree(snaps.parent, ignore_errors=True)  # nichts mehr verlinkt: ganzes Repo samt Blobs weg
-            print(f"leerer Cache-Ordner entfernt: {snaps.parent}", flush=True)
+        repo = snaps.parent
+        if snaps.name == "snapshots" and repo.name.startswith("models--") \
+                and not any(x.is_file() or x.is_symlink() for x in snaps.rglob("*")):
+            try:
+                shutil.rmtree(repo)  # nichts mehr verlinkt: ganzes Repo samt Blobs weg
+                print(f"leerer Cache-Ordner entfernt: {repo}", flush=True)
+            except OSError as e:
+                print(f"Cache-Ordner {repo} nicht entfernt: {e}", flush=True)
 
 
 def main(argv=None):
@@ -490,6 +497,11 @@ def main(argv=None):
         try:  # llama soll die Datei (auch als HF-Cache-Eintrag) nicht mehr anbieten
             H._neu_starten(cargs)
         except BaseException as e:
-            print(f"llama-Neustart fehlgeschlagen: {e}", flush=True)
-    modelle.vergessen(a.model)
+            print(f"Modelldatei gelöscht, aber der llama-Neustart ist fehlgeschlagen ({type(e).__name__}: {e}). "
+                  "llama läuft womöglich nicht; Container von Hand starten.", flush=True)
+            if a.ini or a.datei:
+                modelle.vergessen(a.model)
+            sys.exit(1)
+    if a.ini or a.datei:  # nur Ergebnisse gelöscht: der Schalter „in Testauswahl“ bleibt, wie er war
+        modelle.vergessen(a.model)
     print("Fertig.", flush=True)

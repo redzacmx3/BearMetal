@@ -19,11 +19,11 @@ import urllib.request
 from . import __version__
 from . import aufgaben as A
 from .aufgaben.sandbox import IMAGE
-from .common import DEFAULT_MODELS, RESULTS, ROOT, lock_holder, owner_ids, read_mib
+from .common import DEFAULT_MODELS, RESULTS, ROOT, lock_holder, owner_ids, read_mib, slug
 
 JOBS = RESULTS / "jobs"
 BEFEHLE = ["aufgaben", "lachsfang", "schreiben", "parcours", "korrektheit"]
-MODEL_RE = re.compile(r"^[\w .:+/()-]{1,80}$")
+MODEL_RE = re.compile(r"^(?!-)[\w .:+/()-]{1,80}$")  # nicht mit „-“: sonst wird der Name zur Option von bearmetal.py
 SAETZE = ["aktuell", "v2"]
 MAX_TOKENS = [8192, 16384, 32768, 65536]
 CONFIG = {"container": "llamav2", "llama_port": 8080}
@@ -248,7 +248,7 @@ def _finish(j):
     except (OSError, ValueError):
         pass
     j["rc"], j["ende"] = rc, time.time()
-    j["status"] = ("gestoppt" if j.get("stopp") else "fertig" if rc == 0 else
+    j["status"] = ("fertig" if rc == 0 else "gestoppt" if j.get("stopp") else
                    "Fehler" if rc is not None else "abgebrochen")
     j["ergebnis"] = _ergebnis(j)
     _procs.pop(j["id"], None)
@@ -294,7 +294,10 @@ def tick():
                 holder = lock_holder() if nxt["argv"][0] != "aufgaben" or "--selbsttest" not in nxt["argv"] else None
                 nxt["blockiert"] = f"anderer Benchmark läuft (PID {holder})" if holder else None
                 if not holder:
-                    _launch(nxt)
+                    try:
+                        _launch(nxt)
+                    except Exception as e:  # noqa: BLE001 – ein Job, der nicht startet, darf die Warteschlange nicht blockieren
+                        nxt.update(status="Fehler", ende=time.time(), fehler=f"Start fehlgeschlagen: {e}")
                 changed = True
         if changed:
             _save()
@@ -436,7 +439,7 @@ def _einreihen(argv: list, name: str) -> dict:
         while any(j["id"] == jid for j in st["jobs"]):
             jid += "x"
         j = {"id": jid, "argv": argv, "name": name, "status": "wartet", "erstellt": time.time(),
-             "log": f"{jid}-{argv[0] if argv[0] == 'import' else name}.log"}
+             "log": f"{jid}-{slug(name) or argv[0]}.log"}  # Modellnamen enthalten „/“ (org/repo:quant)
         st["jobs"].append(j)
         alte = [x for x in st["jobs"] if x["status"] in FERTIG]
         if len(alte) > 50:  # nur die letzten 50 beendeten behalten
@@ -459,7 +462,10 @@ def stop(jid: str, force=False) -> dict:
             j["stopp"] = True
             if os.name == "posix":
                 # SIGINT zuerst: der Lauf räumt auf (Standard-Backend wiederherstellen, Bericht schreiben)
-                os.killpg(j["pid"], signal.SIGKILL if force else signal.SIGINT)
+                try:
+                    os.killpg(j["pid"], signal.SIGKILL if force else signal.SIGINT)
+                except ProcessLookupError:
+                    pass  # gerade von selbst beendet; tick() trägt das Ergebnis ein
             else:
                 p = _procs.get(jid)
                 if p:
