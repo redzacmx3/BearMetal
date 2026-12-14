@@ -29,6 +29,7 @@ nano .env && sudo docker compose up -d      # danach http://<server>:8090
 | [docs/METHODIK.md](docs/METHODIK.md) | was gemessen wird, Bewertung, Statistik, faire Vergleiche, Grenzen |
 | [docs/ARCHITEKTUR.md](docs/ARCHITEKTUR.md) | Aufbau des Codes, Ablauf einer Messung, neuen Aufgabenbereich anlegen |
 | [docs/ERKENNTNISSE.md](docs/ERKENNTNISSE.md) | Ergebnisse der bisherigen Läufe und des Abgleichs |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | geplante Erweiterungen |
 | [eigene/README.md](eigene/README.md) | eigene Testfälle schreiben |
 | [CHANGELOG.md](CHANGELOG.md) | Änderungen je Version |
 
