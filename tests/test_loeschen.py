@@ -95,3 +95,75 @@ class Ergebnisse(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+from bearmetal_lib import korrektheit as K
+
+
+class _Info:
+    to_host = K.ContainerInfo.to_host
+    to_container = K.ContainerInfo.to_container
+
+    def __init__(self, wurzel, cache):
+        self.mounts = [(wurzel.as_posix(), wurzel.as_posix())]
+        self.env = {"LLAMA_CACHE": cache.as_posix()}
+
+
+def _symlinks_gehen():
+    d = pathlib.Path(tempfile.mkdtemp())
+    try:
+        (d / "b").write_text("x")
+        os.symlink("b", d / "l")
+        return True
+    except OSError:
+        return False
+
+
+import os  # noqa: E402
+
+
+class Modelldateien(unittest.TestCase):
+    def setUp(self):
+        self.w = pathlib.Path(tempfile.mkdtemp())
+        g = self.w / "gguf" / "Qwen4"
+        g.mkdir(parents=True)
+        for n in ("Qwen4-00001-of-00002.gguf", "Qwen4-00002-of-00002.gguf"):
+            (g / n).write_bytes(b"x" * 1000)
+        (g / "mmproj-F16.gguf").write_bytes(b"x")
+        (self.w / "gguf" / "solo.gguf").write_bytes(b"x" * 500)
+        self.cache = self.w / "hf_cache"
+        self.cache.mkdir()
+        erst = (g / "Qwen4-00001-of-00002.gguf").as_posix()
+        self.presets = {"Qwen4": {"model": erst}, "Qwen4 - Fast": {"model": erst},
+                        "Solo": {"model": (self.w / "gguf" / "solo.gguf").as_posix()},
+                        "Weg": {"model": (self.w / "gguf" / "fehlt.gguf").as_posix()}}
+        self.info = _Info(self.w, self.cache)
+
+    def test_split_teile_und_mitbenutzer(self):
+        d = L.modelldateien("Qwen4", self.presets, {}, [], self.info)
+        self.assertEqual(sorted(p.name for p in d["dateien"]),
+                         ["Qwen4-00001-of-00002.gguf", "Qwen4-00002-of-00002.gguf"])
+        self.assertAlmostEqual(d["gb"], 2000 / 1e9)
+        self.assertEqual(d["mitbenutzer"], ["Qwen4 - Fast"])
+        self.assertFalse(d["hf_cache"])
+
+    def test_einzeln_und_fehlend(self):
+        self.assertEqual(L.modelldateien("Solo", self.presets, {}, [], self.info)["mitbenutzer"], [])
+        self.assertEqual(L.modelldateien("Weg", self.presets, {}, [], self.info)["dateien"], [])
+
+    @unittest.skipUnless(_symlinks_gehen(), "Symlinks nicht möglich (Windows ohne Recht)")
+    def test_hf_cache_mit_cache_eintrag(self):
+        repo = self.cache / "models--b--N-GGUF"
+        (repo / "blobs").mkdir(parents=True)
+        (repo / "blobs" / "abc").write_bytes(b"x" * 300)
+        (repo / "blobs" / "mm").write_bytes(b"x")
+        snap = repo / "snapshots" / "s1"
+        snap.mkdir(parents=True)
+        os.symlink("../../blobs/abc", snap / "N-Q4_K_M.gguf")
+        os.symlink("../../blobs/mm", snap / "mmproj-N.gguf")
+        p = {**self.presets, "Nanbeige": {"hf": "b/N-GGUF:Q4_K_M"}, "Nanbeige - Fast": {"hf": "b/N-GGUF:Q4_K_M"}}
+        d = L.modelldateien("Nanbeige", p, {}, ["b/N-GGUF:Q4_K_M", "Qwen4"], self.info)
+        self.assertTrue(d["hf_cache"])
+        self.assertEqual(sorted(x.name for x in d["dateien"]), ["N-Q4_K_M.gguf", "abc"])
+        self.assertEqual(d["mitbenutzer"], ["Nanbeige - Fast", "b/N-GGUF:Q4_K_M"])
+        self.assertAlmostEqual(d["gb"], 300 / 1e9)

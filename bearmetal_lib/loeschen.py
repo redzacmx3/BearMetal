@@ -135,3 +135,48 @@ def umfang(treffer: list) -> dict:
             "zeilen": sum(t["anzahl"] for t in treffer if t["art"] in ("zeilen", "csv")),
             "bewertungen": sum(t["anzahl"] for t in treffer if t["art"] == "bewertungen"),
             "dateien": sum(1 for t in treffer if t["art"] == "datei")}
+
+
+# ---------- Modelldatei ----------
+
+_SPLIT = re.compile(r"^(.*)-\d{5}-of-(\d{5})\.gguf$")
+
+
+def _dateien_von(preset, info) -> list:
+    """Host-Pfade der GGUF-Datei(en) eines Eintrags (alle Teile einer geteilten Datei); leer, wenn nicht da."""
+    from . import korrektheit as K
+    if not preset:
+        return []
+    try:
+        erst = info.to_host(K.resolve_model(preset, info))
+    except (FileNotFoundError, RuntimeError, ValueError, OSError):
+        return []
+    m = _SPLIT.match(erst.name)
+    teile = sorted(erst.parent.glob(f"{glob_escape(m.group(1))}-?????-of-{m.group(2)}.gguf")) if m else [erst]
+    return [p for p in teile if p.exists() or p.is_symlink()]
+
+
+def glob_escape(s: str) -> str:
+    return re.sub(r"([*?\[])", r"[\1]", s)
+
+
+def _echt(p: pathlib.Path) -> pathlib.Path:
+    return p.resolve() if p.is_symlink() else p
+
+
+def modelldateien(model: str, presets: dict, base: dict, live: list, info) -> dict:
+    """Datei(en) eines Eintrags auf der SSD, Größe, ob im HF-Cache, und welche anderen Einträge (models.ini oder
+    HF-Cache) dieselbe Datei nutzen. mmproj- und MTP-Dateien gehören nie dazu."""
+    from . import korrektheit as K
+    eigene = _dateien_von(K.preset_fuer(model, presets, base), info)
+    echt = {_echt(p) for p in eigene}
+    dateien = list(eigene) + sorted(e for e in echt if e not in eigene)
+    gb = sum(e.stat().st_size for e in echt if e.exists()) / 1e9
+    mit = []
+    for name in list(presets) + [x for x in live if x not in presets]:
+        if name == model:
+            continue
+        if echt & {_echt(p) for p in _dateien_von(K.preset_fuer(name, presets, base), info)}:
+            mit.append(name)
+    return {"dateien": dateien, "gb": gb, "hf_cache": any(p.is_symlink() or "snapshots" in p.parts for p in eigene),
+            "mitbenutzer": mit}
