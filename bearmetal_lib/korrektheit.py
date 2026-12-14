@@ -123,6 +123,13 @@ def preset_fuer(model: str, presets: dict, base: dict):
     return None
 
 
+def nicht_sichtbar(ordner: pathlib.Path) -> FileNotFoundError:
+    """Fehler für einen Ordner des llama-Containers, den BearMetal selbst nicht sieht (Docker-Betrieb)."""
+    return FileNotFoundError(
+        f"{ordner} ist im BearMetal-Container nicht sichtbar. In Dockhand MODELS_DIR auf den ganzen Modellordner "
+        "setzen (mit models.ini und hf_cache) und den Container neu erstellen.")
+
+
 def resolve_model(preset: dict, info: ContainerInfo) -> str:
     """Pfad der Modelldatei im Container, aus model= oder hf= (HF-Cache im LLAMA_CACHE)."""
     if "model" in preset:
@@ -132,6 +139,8 @@ def resolve_model(preset: dict, info: ContainerInfo) -> str:
     repo, _, tag = preset["hf"].partition(":")
     org, name = repo.split("/", 1)
     cache = info.to_host(info.env.get("LLAMA_CACHE", "/root/.cache/llama.cpp"))
+    if not cache.is_dir():
+        raise nicht_sichtbar(cache)
     snaps = cache / f"models--{org}--{name}" / "snapshots"
     # mehrere Snapshots: den nehmen, auf den refs/main zeigt (den lädt auch llama-server)
     ref = snaps.parent / "refs" / "main"
@@ -232,6 +241,14 @@ def main(argv=None):
         sys.exit(f"Unbekannte Modelle: {missing}. Vorhanden: {list(presets)} oder ein Name aus dem HF-Cache "
                  "(org/repo:tag)")
     presets = {m: preset_fuer(m, presets, base) for m in args.models}
+    pfade, fehler = {}, []
+    for m in args.models:
+        try:
+            pfade[m] = resolve_model(presets[m], info)
+        except Exception as e:  # noqa: BLE001
+            fehler.append(f"{m}: {e}")
+    if fehler:  # vor Image-Download und Container-Stopp abbrechen
+        sys.exit("Modelldatei nicht gefunden:\n  " + "\n  ".join(fehler))
     text = ensure_wikitext()
 
     outdir = pathlib.Path(args.out) / datetime.datetime.now().strftime("%Y%m%d-%H%M")
@@ -245,12 +262,7 @@ def main(argv=None):
     compose(args, None, "stop")  # GPU freigeben
     try:
         for model in args.models:
-            try:
-                path = resolve_model(presets[model], info)
-            except Exception as e:
-                rows.append({"model": model, "backend": "-", "kv": "-", "ctk": "-", "error": str(e)})
-                print(f"  {model}: {e}")
-                continue
+            path = pfade[model]
             for b in args.backends:
                 for kv in args.kv:
                     log = outdir / "logs" / f"{re.sub(r'[^A-Za-z0-9._-]+', '_', model)}_{b}_{kv}.log"
@@ -267,3 +279,6 @@ def main(argv=None):
         if r.get("auffaellig"):
             print(f"⚠ {r['model']} {r['backend']} KV {r['kv']}: {r['delta_pct']:+.2f} % gegenüber Vulkan")
     print(f"\nFertig: {outdir / 'index.html'}")
+    fehlgeschlagen = [r for r in rows if "ppl" not in r]
+    if fehlgeschlagen:
+        sys.exit(f"{len(fehlgeschlagen)} von {len(rows)} Messungen ohne Ergebnis, siehe Bericht.")

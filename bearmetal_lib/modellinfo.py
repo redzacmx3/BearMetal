@@ -87,8 +87,10 @@ def preset_von(model, container="llamav2"):
 
 def modelldatei(preset, container="llamav2"):
     info = container_info(container)
-    pfad = K.resolve_model(preset, info)
-    return info.to_host(pfad)
+    datei = info.to_host(K.resolve_model(preset, info))
+    if not datei.exists() and not datei.parent.is_dir():
+        raise K.nicht_sichtbar(datei.parent)
+    return datei
 
 
 # ---------- GGUF-Kopf ----------

@@ -166,6 +166,7 @@ etwa `http://<server>:8090/aufgaben/<lauf>/results.json`.
 | „zu lang“ im Kontext-Bericht | `ctx-size` des Presets kleiner als die Stufe. In der `models.ini` erhöhen, wenn VRAM frei ist. |
 | viele „Token-Limit“ | Modell denkt länger als `n-predict`. Grenze erhöhen oder eine Variante ohne Thinking nutzen. |
 | „Token-Grenze: models.ini nicht lesbar“ | BearMetal findet die Datei des Containers nicht; im Docker-Betrieb fehlt meist `MODELS_DIR`. Dann gilt die Standardgrenze für alle Modelle. |
+| „… ist im BearMetal-Container nicht sichtbar“ | `MODELS_DIR` bindet nur einen Teil des Modellordners ein, etwa nur den Ordner der `models.ini`. Auf den ganzen Ordner mit `hf_cache` und den Modelldateien setzen. |
 | Backend-Wechsel scheitert im Container | `LLAMA_COMPOSE_DIR` fehlt oder zeigt auf den falschen Ordner. |
 | Sandbox-Fehler im Container, Dateien „nicht gefunden“ | `BEARMETAL_DATA` ist nicht unter demselben Pfad eingebunden wie auf dem Host. |
 | Werkzeug-Aufgaben scheitern sofort | `--jinja` fehlt beim llama-server. |

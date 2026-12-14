@@ -1,5 +1,15 @@
 # Änderungen
 
+## 0.3.6 · 14.12.2026
+
+- **Korrektheit meldet fehlende Modelldateien als Fehler:** Fand der Test eine Modelldatei nicht, endete der Job
+  trotzdem als „fertig“, ohne Messung. Jetzt prüft er vor Image-Download und Container-Stopp, ob alle Dateien
+  da sind, bricht sonst mit „Fehler“ ab und lässt den llama-Container laufen. Auch Messungen ohne Ergebnis
+  machen den Job zum Fehler.
+- **Klarer Hinweis bei zu kleinem MODELS_DIR:** Ist nur ein Teil des Modellordners eingebunden (etwa nur der
+  Ordner mit der models.ini, ohne `hf_cache`), nennen Korrektheit und Modell-Info den fehlenden Ordner und
+  sagen, was in Dockhand zu ändern ist.
+
 ## 0.3.5 · 14.12.2026
 
 - **Korrektheit für Modelle ohne Preset:** llama-server bietet auch Modelle aus dem HF-Cache an, die keinen
