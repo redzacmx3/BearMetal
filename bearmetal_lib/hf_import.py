@@ -144,12 +144,56 @@ def pruefen(text: str, vorhandene: list) -> str:
     return name
 
 
-def anhaengen(ini, text: str):
-    """Sicherung neben der Datei schreiben und den Abschnitt anhängen; gibt den Pfad der Sicherung zurück."""
+SICHERUNGEN = 10  # so viele models.ini.bak-* bleiben liegen
+
+
+def sicherung(ini):
+    """Sicherung neben der models.ini schreiben; ältere als die zehn neuesten löschen."""
     import datetime
     import shutil
     bak = ini.with_name(f"{ini.name}.bak-{datetime.datetime.now():%Y%m%d-%H%M%S}")
+    i = 2
+    while bak.exists():
+        bak, i = ini.with_name(f"{ini.name}.bak-{datetime.datetime.now():%Y%m%d-%H%M%S}-{i}"), i + 1
     shutil.copy2(ini, bak)
+    alle = sorted(ini.parent.glob(f"{ini.name}.bak-*"), key=lambda p: p.name)  # Name enthält den Zeitstempel
+    for alt in alle[:-SICHERUNGEN]:
+        if alt != bak:
+            alt.unlink(missing_ok=True)
+    return bak
+
+
+_KOPF = re.compile(r"^\[(.*)\]\s*$")
+
+
+def werte_setzen(text: str, name: str, werte: dict) -> str:
+    """Schlüssel im Abschnitt [name] ändern (vorhandene Zeile ersetzen) oder nach der letzten Einstellung ergänzen;
+    alles andere bleibt byte-gleich."""
+    if name == "*":
+        raise ValueError("Die globalen Einstellungen [*] ändert BearMetal nicht")
+    z = text.splitlines(keepends=True)
+    kopf = [i for i, x in enumerate(z) if _KOPF.match(x.rstrip("\r\n"))]
+    start = next((i for i in kopf if _KOPF.match(z[i].rstrip("\r\n")).group(1) == name), None)
+    if start is None:
+        raise ValueError(f"[{name}] steht nicht in der models.ini")
+    ende = next((i for i in kopf if i > start), len(z))
+    nl = "\r\n" if "\r\n" in text else "\n"
+    rest = dict(werte)
+    for i in range(start + 1, ende):
+        m = re.match(r"^\s*([^#;=\s][^=]*?)\s*=", z[i])
+        if m and m.group(1) in rest:
+            z[i] = f"{m.group(1)} = {rest.pop(m.group(1))}{nl}"
+    letzte = max((i for i in range(start, ende) if z[i].strip() and not z[i].lstrip().startswith(("#", ";"))),
+                 default=start)
+    if not z[letzte].endswith(("\n", "\r")):
+        z[letzte] += nl
+    z[letzte + 1:letzte + 1] = [f"{k} = {v}{nl}" for k, v in rest.items()]
+    return "".join(z)
+
+
+def anhaengen(ini, text: str):
+    """Sicherung neben der Datei schreiben und den Abschnitt anhängen; gibt den Pfad der Sicherung zurück."""
+    bak = sicherung(ini)
     alt = ini.read_bytes()
     nl = b"\r\n" if b"\r\n" in alt else b"\n"
     trenner = b"" if alt.endswith(nl * 2) or not alt else (nl if alt.endswith(nl) else nl * 2)
@@ -201,6 +245,66 @@ def _vorladen(name, port):
                                  {"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=3600) as r:
         r.read()
+
+
+def anpassen_main(argv=None):
+    """Befehl `anpassen`: Werte im Abschnitt eines Modells setzen (Vorschläge der Modellseite), mit Sicherung,
+    llama-Neustart und Rücksicherung, wenn das Modell danach nicht mehr erscheint."""
+    import argparse
+    import sys
+    from . import jobs
+    from .korrektheit import load_presets
+    ap = argparse.ArgumentParser(prog="bearmetal.py anpassen", description="Werte in der models.ini setzen")
+    ap.add_argument("--model", required=True)
+    ap.add_argument("--setzen", action="append", default=[], help="schlüssel=wert, mehrfach")
+    ap.add_argument("--container", default=jobs.CONFIG["container"])
+    ap.add_argument("--port", type=int, default=jobs.CONFIG["llama_port"])
+    a = ap.parse_args(argv)
+    werte = {}
+    for s in a.setzen:
+        k, _, v = s.partition("=")
+        if not k.strip() or not v.strip() or any(c in s for c in "\r\n[]"):
+            print(f"Ungültig: {s}", flush=True)
+            sys.exit(1)
+        werte[k.strip()] = v.strip()
+    ini = _ini_pfad(a.container)
+    alt = load_presets(ini)
+    try:
+        if not werte or a.model not in alt:
+            raise ValueError("Nichts zu setzen" if not werte else f"[{a.model}] steht nicht in der models.ini")
+        neu_text = werte_setzen(ini.read_bytes().decode("utf-8"), a.model, werte)
+        cargs = _compose_args(a.container)
+    except (ValueError, SystemExit) as e:
+        print(f"Abgebrochen, models.ini unverändert: {e}", flush=True)
+        sys.exit(1)
+    bak, ok = None, False
+    try:
+        bak = sicherung(ini)
+        ini.write_bytes(neu_text.encode("utf-8"))
+        print(f"[{a.model}]: " + ", ".join(f"{k} = {v}" for k, v in werte.items()) + f" (Sicherung {bak.name})",
+              flush=True)
+        neu = load_presets(ini)
+        if set(neu) != set(alt) or any(neu[k] != v for k, v in alt.items() if k != a.model) \
+                or any(neu[a.model].get(k) != v for k, v in werte.items()):
+            raise ValueError("Die models.ini liest sich nach dem Ändern anders als erwartet")
+        _neu_starten(cargs)
+        ok = _warte_auf(a.model, a.port)
+        if not ok:
+            print(f"{a.model} erscheint nach {WARTEN_S} s nicht in /v1/models.", flush=True)
+    except BaseException as e:
+        print(f"Ändern fehlgeschlagen: {type(e).__name__}: {e}", flush=True)
+        ok = False
+    finally:
+        if not ok and bak is not None:
+            print("Sicherung wird zurückgespielt.", flush=True)
+            ini.write_bytes(bak.read_bytes())
+            try:
+                _neu_starten(cargs)
+            except BaseException as e:
+                print(f"llama konnte nicht neu gestartet werden ({e}); Container von Hand starten.", flush=True)
+    if not ok:
+        sys.exit(1)
+    print("Übernommen. Zum Prüfen einen kurzen Lauf starten (Parcours und Aufgaben „schnell“).", flush=True)
 
 
 def main(argv=None):

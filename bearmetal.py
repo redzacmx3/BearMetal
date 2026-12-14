@@ -34,7 +34,7 @@ from bearmetal_lib import __version__, abgleich, aufgabenlauf, hf_import, korrek
 
 COMMANDS = {"lachsfang": szene.main, "schreiben": schreiben.main, "parcours": parcours.main, "aufgaben": aufgabenlauf.main, "korrektheit": korrektheit.main,
             "rate": ratings.main, "rangliste": rangliste.main, "stats": stats.main, "serve": serve.main,
-            "abgleich": abgleich.main, "import": hf_import.main, "loeschen": loeschen.main}
+            "abgleich": abgleich.main, "import": hf_import.main, "loeschen": loeschen.main, "anpassen": hf_import.anpassen_main}
 
 
 def main():

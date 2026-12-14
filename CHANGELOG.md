@@ -9,6 +9,18 @@
   Modellnamens). Ausgeführt wird als Job in der Warteschlange (`bearmetal.py loeschen`).
 - **Papierkorb:** unten im Reiter Modelle; „Wiederherstellen“ fügt Zeilen, Bewertungen und Dateien wieder ein,
   seither neue Ergebnisse bleiben. Einträge älter als 30 Tage leert `serve` beim Start und danach täglich.
+  Gibt es eine Datei inzwischen wieder, bleibt die alte Fassung im Papierkorb. Modelle mit gleichem Dateinamen
+  (etwa „Qwen4 Fast“ und „Qwen4:Fast“) behalten ihre Dateien; gelöscht werden dann nur Zeilen und Bewertungen.
+  Die Modelldatei eines models.ini-Eintrags lässt sich nur zusammen mit dem Eintrag löschen; fehlen die
+  Schreibrechte (Datei gehört root), bricht der Job ab, bevor er etwas ändert.
+- **Vorschläge übernehmen:** Auf der Modellseite hat jeder Vorschlag mit festen Werten den Knopf „Übernehmen“. Er
+  reiht einen Job ein (`bearmetal.py anpassen`): Sicherung, Werte im Abschnitt setzen, llama neu starten, bei
+  Fehlstart Sicherung zurück. Die Werte holt der Server selbst aus dem Vorschlag.
+- **Höchstens zehn Sicherungen:** Von `models.ini.bak-*` bleiben die zehn neuesten liegen.
+- **Modellseite gehört zum Reiter Modelle:** Ein Klick auf ein Modell sprang bisher in den Reiter Berichte.
+- **Richtige Sampling-Empfehlung:** Als Basismodell gilt jetzt das aus der Modellkarte des GGUF-Repos, nicht das
+  vortrainierte „-Base“ aus dem GGUF-Kopf (bei Nanbeige kamen so temp 0.9 und top-p 0.6 statt 0.6 und 0.95).
+  Sampling-Tabellen in Modellkarten werden erkannt.
 
 ## 0.3.9 · 14.12.2026
 

@@ -212,6 +212,20 @@ def _sampling_aus_text(text):
                          r"[`*\"']*\s*(?:=|:|of|to)\s*[`*\"']*\s*([0-9]+(?:\.[0-9]+)?)", text, re.I):
         k = re.sub(r"[ -]", "_", m.group(1).lower())
         funde.setdefault(k, []).append(float(m.group(2)))
+    # Tabellen: | Szenario | Temperature | Top_p | … | mit einer Zeile je Einsatz
+    kopf = None
+    for zeile in text.splitlines():
+        zellen = [z.strip().strip("`*") for z in zeile.strip().strip("|").split("|")] if "|" in zeile else None
+        if not zellen:
+            kopf = None
+            continue
+        namen = [re.sub(r"[ -]", "_", z.lower()) for z in zellen]
+        if any(n in SAMPLING for n in namen):
+            kopf = namen
+        elif kopf and not all(re.fullmatch(r":?-+:?", z) for z in zellen if z):
+            for n, z in zip(kopf, zellen):
+                if n in SAMPLING and re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", z):
+                    funde.setdefault(n, []).append(float(z))
     return {k: {"erste": v[0], "alle": sorted(set(v))} for k, v in funde.items()}
 
 
@@ -224,7 +238,8 @@ def hf_info(repo, basis):
             card = api.get("cardData") or {}
             out["lizenz"] = card.get("license")
             b = card.get("base_model")
-            out["basis"] = out["basis"] or (b[0] if isinstance(b, list) and b else b if isinstance(b, str) else None)
+            # Die Karte des GGUF-Repos nennt das feinabgestimmte Modell; der GGUF-Kopf oft das vortrainierte „-Base“
+            out["basis"] = (b[0] if isinstance(b, list) and b else b if isinstance(b, str) else None) or out["basis"]
             out["downloads"] = api.get("downloads")
             out["tags"] = [t for t in api.get("tags", []) if not t.startswith(("region:", "license:", "arxiv:"))][:12]
         except (OSError, ValueError, urllib.error.URLError) as e:

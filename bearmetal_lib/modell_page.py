@@ -23,6 +23,15 @@ async function holen(btn){
   const e=await r.json().catch(()=>({error:r.statusText}));
   btn.disabled=false; btn.textContent='Erneut versuchen'; alert('Fehler: '+e.error);
 }
+async function uebernehmen(btn){
+  btn.disabled=true;
+  const r=await fetch('/api/anpassen',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({model:btn.dataset.model,art:btn.dataset.art,titel:btn.dataset.titel})});
+  const j=await r.json().catch(()=>({error:r.statusText}));
+  if(!r.ok){btn.disabled=false;alert(j.error||'Fehler');return}
+  btn.textContent='eingereiht';
+  btn.insertAdjacentHTML('afterend',' <a href="/lauf">Fortschritt auf der Lauf-Seite →</a>');
+}
 function kopieren(btn){
   const t=btn.previousElementSibling.textContent;
   (navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(
@@ -137,15 +146,26 @@ def _vorschlaege_html(model, info):
     if not vs:
         return ("<div class=card><h2>Vorschläge</h2><p class=ok>Keine Auffälligkeiten: Die Einstellungen passen zu "
                 "Modellkarte, Modelldatei und deinen Messungen.</p></div>")
+    _, eigen = modellinfo.preset_von(model, jobs.CONFIG["container"])
+    schreibbar = jobs.import_schreibbar()
+
+    def knopf(v):
+        if not eigen or v["art"] == "eintrag" or any("<" in z or "=" not in z for z in v["zeilen"]):
+            return ""
+        if not schreibbar["ok"]:
+            return f"<button disabled title='{_e(schreibbar['grund'])}'>Übernehmen</button>"
+        return (f"<button class=primary data-art='{_e(v['art'])}' data-titel='{_e(v['titel'])}' "
+                f"data-model='{_e(model)}' onclick='uebernehmen(this)'>Übernehmen</button>")
     teile = "".join(
         f"<div class=vs><h3>{_e(v['titel'])}</h3><p>{_e(v['text'])}</p>"
-        f"<pre>{_e(chr(10).join(v['zeilen']))}</pre><button class=kopie onclick='kopieren(this)'>Kopieren</button>"
-        f"<div class=q>Quelle: {_e(v['quelle'])}</div></div>" for v in vs)
+        f"<pre>{_e(chr(10).join(v['zeilen']))}</pre><button class=kopie onclick='kopieren(this)'>Kopieren</button> "
+        f"{knopf(v)}<div class=q>Quelle: {_e(v['quelle'])}</div></div>" for v in vs)
     return (f"<div class=card><h2>Vorschläge für die models.ini ({len(vs)})</h2>"
-            "<p><small>BearMetal ändert die models.ini nicht selbst. Übernimmst du einen Vorschlag, prüf ihn danach "
-            "mit einem kurzen Lauf auf der Seite <a href='/lauf'>Lauf</a> (Parcours und Aufgaben „schnell“) und "
-            "vergleiche in der Rangliste. Ein geänderter Eintrag behält seinen Namen, die alten Ergebnisse gelten "
-            "dann für die alten Einstellungen.</small></p>"
+            "<p><small>„Übernehmen“ reiht eine Änderung in die Warteschlange ein: Sicherung der models.ini, Werte "
+            "setzen, llama neu starten; erscheint das Modell danach nicht, wird die Sicherung zurückgespielt. Prüf "
+            "die Änderung danach mit einem kurzen Lauf auf der Seite <a href='/lauf'>Lauf</a> (Parcours und "
+            "Aufgaben „schnell“). Ein geänderter Eintrag behält seinen Namen, die alten Ergebnisse gelten dann für "
+            "die alten Einstellungen.</small></p>"
             f"{teile}</div>")
 
 
@@ -153,8 +173,8 @@ def page(model):
     from .modelle_page import ZEICHEN  # Zeichen der Modellkarten
     karte = next((k for k in assistent.karten(bekannte_modelle()) if k["model"] == model), None)
     if karte is None:
-        return ui.page("Modell unbekannt", "<h1>Modell unbekannt</h1><p><a href='/berichte'>zurück zu den Berichten</a></p>",
-                       "berichte")
+        return ui.page("Modell unbekannt", "<h1>Modell unbekannt</h1><p><a href='/modelle'>zurück zu den Modellen</a></p>",
+                       "modelle")
     kopf = "".join(f"<th>{_e(b)}</th>" for b in karte["backends"])
     zeilen = "".join(
         f"<tr><td>{_e(r['titel'])}{'' if r['wichtig'] else ' <small>(optional)</small>'}</td>"
@@ -164,8 +184,8 @@ def page(model):
              + (" · <a href='/lauf#assistent'>Lücken füllen →</a>" if karte["luecken"] else "") + "</small></p>"
              f"<table class=tst><tr><th></th>{kopf}</tr>{zeilen}</table></div>")
     info = modellinfo.gespeichert(model)
-    body = (f"<p><a href='/berichte'>← Berichte</a></p><h1>{_e(model)}</h1>"
+    body = (f"<p><a href='/modelle'>← Modelle</a></p><h1>{_e(model)}</h1>"
             + stand + _info_html(model, info) + _vorschlaege_html(model, info) + _preset_html(model) + SCRIPT)
     from .serve import SERVE_CSS
-    return ui.page(f"BearMetal · {model}", body, "berichte",
+    return ui.page(f"BearMetal · {model}", body, "modelle",
                    SERVE_CSS + CSS + ".tst{width:100%;font-size:.86rem}.tst td{text-align:left;padding:.2rem .4rem}")

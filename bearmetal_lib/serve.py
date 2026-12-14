@@ -409,6 +409,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     str(p.get("bestaetigung", ""))))
             except (ValueError, json.JSONDecodeError) as e:
                 return self.send_json(400, {"error": str(e)})
+        if self.path == "/api/anpassen":
+            try:
+                p = self.read_json()
+                return self.send_json(200, jobs.enqueue_anpassen(str(p.get("model", "")), str(p.get("art", "")),
+                                                                 str(p.get("titel", ""))))
+            except (ValueError, json.JSONDecodeError) as e:
+                return self.send_json(400, {"error": str(e)})
         if self.path == "/api/papierkorb/wiederherstellen":
             try:
                 uebersprungen = jobs.papierkorb_wiederherstellen(str(self.read_json().get("ordner", "")))

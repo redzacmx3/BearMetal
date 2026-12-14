@@ -389,6 +389,31 @@ def enqueue_loeschen(model: str, ini: bool, ergebnisse: bool, datei: bool, besta
         return _einreihen(argv, f"löschen · {model}")
 
 
+def enqueue_anpassen(model: str, art: str, titel: str) -> dict:
+    """Vorschlag der Modellseite übernehmen: die Werte holt der Server selbst aus dem Vorschlag."""
+    from . import modellinfo
+    if not import_schreibbar()["ok"]:
+        raise ValueError(import_schreibbar()["grund"])
+    _, eigen = modellinfo.preset_von(model, CONFIG["container"])
+    if not eigen:
+        raise ValueError("Kein eigener Eintrag in der models.ini; zuerst einen anlegen")
+    vs = [v for v in modellinfo.vorschlaege(model, modellinfo.gespeichert(model), CONFIG["container"])
+          if v["art"] == art and v["titel"] == titel]
+    if len(vs) != 1:
+        raise ValueError("Diesen Vorschlag gibt es nicht (mehr); Seite neu laden")
+    setzen = []
+    for z in vs[0]["zeilen"]:
+        k, sep, v = z.partition("=")
+        if not sep or "<" in z or not k.strip() or not v.strip():
+            raise ValueError("Dieser Vorschlag braucht eine Angabe von dir; bitte von Hand eintragen")
+        setzen.append(f"--setzen={k.strip()}={v.strip()}")
+    with _import_lock:
+        for j in _load()["jobs"]:
+            if j["argv"][:2] == ["anpassen", f"--model={model}"] and j["status"] in ("wartet", "läuft"):
+                raise ValueError(f"Für {model} ist schon eine Änderung eingereiht")
+        return _einreihen(["anpassen", f"--model={model}"] + setzen, f"anpassen · {model}")
+
+
 def papierkorb_wiederherstellen(ordner: str) -> list:
     from . import loeschen
     if ordner not in {e["ordner"] for e in loeschen.papierkorb_liste()}:

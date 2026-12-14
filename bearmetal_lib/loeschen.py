@@ -381,12 +381,9 @@ def _warte_weg(name, port) -> bool:
 
 def _ini_entfernen(model, ini, alt, cargs, port) -> bool:
     """Sicherung, Abschnitt entfernen, prüfen, neu starten, warten. Bei jedem Fehler Sicherung zurück."""
-    import datetime
-    import shutil
     from . import hf_import as H
     from .korrektheit import load_presets
-    bak = ini.with_name(f"{ini.name}.bak-{datetime.datetime.now():%Y%m%d-%H%M%S}")
-    shutil.copy2(ini, bak)
+    bak = H.sicherung(ini)
     ok = False
     try:
         roh = ini.read_bytes().decode("utf-8")
