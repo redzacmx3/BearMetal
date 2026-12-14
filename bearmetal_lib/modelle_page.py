@@ -103,7 +103,8 @@ document.addEventListener('click', async e => {
     const u = p.umfang, leer = !(u.zeilen || u.bewertungen || u.dateien);
     $n('#l-erg').checked = false; $n('#l-erg').disabled = leer;
     $n('#l-erg-text').textContent = leer ? 'Keine Ergebnisse vorhanden.' :
-      `${u.zeilen} Zeilen und ${u.bewertungen} Bewertungen in ${u.laeufe} Läufen, ${u.dateien} Dateien. Kommen in den Papierkorb (30 Tage).`;
+      `${u.zeilen} Zeilen und ${u.bewertungen} Bewertungen in ${u.laeufe} Läufen, ${u.dateien} Dateien. Kommen in den Papierkorb (30 Tage).`
+      + (p.kollisionen.length ? ` Gleicher Dateiname wie ${p.kollisionen.join(', ')}: Dateien bleiben, nur Zeilen und Bewertungen.` : '');
     const d = p.datei; $n('#l-datei').checked = false; $n('#l-datei').disabled = !d.vorhanden || !p.schreibbar.ok;
     $n('#l-datei-gb').textContent = d.vorhanden ? `(${d.gb.toLocaleString('de')} GB)` : '';
     $n('#l-datei-text').textContent = d.vorhanden ? (d.hf_cache ? 'Aus dem HF-Cache, lässt sich neu herunterladen.' : '') : (d.fehler || 'Keine Datei gefunden.');
@@ -113,7 +114,13 @@ document.addEventListener('click', async e => {
     lMeldung(p.schreibbar.ok ? '' : p.schreibbar.grund, !p.schreibbar.ok);
   } catch (err) { lMeldung(err.message, true); }
 });
-document.addEventListener('change', e => { if (e.target.id === 'l-datei') $n('#l-warnung').hidden = !e.target.checked; });
+document.addEventListener('change', e => {
+  if (e.target.id === 'l-datei') {
+    $n('#l-warnung').hidden = !e.target.checked;
+    if (e.target.checked && !$n('#l-ini-zeile').hidden) $n('#l-ini').checked = true;  // Datei nur mit Eintrag
+  }
+  if (e.target.id === 'l-ini' && !e.target.checked && !$n('#l-ini-zeile').hidden) { $n('#l-datei').checked = false; $n('#l-warnung').hidden = true; }
+});
 async function loeschen() {
   const r = await fetch('/api/loeschen', {method: 'POST', headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({model: L_MODEL, ini: $n('#l-ini').checked && !$n('#l-ini-zeile').hidden,
@@ -129,6 +136,7 @@ document.addEventListener('click', async e => {
     body: JSON.stringify({ordner: b.dataset.ordner})});
   const j = await r.json();
   if (!r.ok) return alert(j.error || 'Fehler');
+  if (j.uebersprungen.length) alert('Diese Dateien gibt es inzwischen wieder; die alte Fassung bleibt im Papierkorb:\n' + j.uebersprungen.join('\n'));
   location.reload();
 });
 function kopieren() { navigator.clipboard.writeText($n('#text').value).then(() => meldung('In die Zwischenablage kopiert.')); }

@@ -17,14 +17,17 @@ class EinreihenTest(unittest.TestCase):
 
     def test_argv(self):
         j = jobs.enqueue_loeschen("Qwen4", True, True, False, "")
-        self.assertEqual(self.eingereiht[-1], ["loeschen", "--model", "Qwen4", "--ini", "--ergebnisse"])
+        self.assertEqual(self.eingereiht[-1], ["loeschen", "--model=Qwen4", "--ini", "--ergebnisse"])
         self.assertEqual(j["name"], "löschen · Qwen4")
 
-    def test_datei_braucht_namen(self):
+    def test_datei_braucht_namen_und_eintrag(self):
         with self.assertRaises(ValueError):
-            jobs.enqueue_loeschen("Qwen4", False, False, True, "qwen4")
-        jobs.enqueue_loeschen("Qwen4", False, False, True, "Qwen4")
-        self.assertEqual(self.eingereiht[-1], ["loeschen", "--model", "Qwen4", "--datei"])
+            jobs.enqueue_loeschen("Qwen4", True, False, True, "qwen4")
+        with self.assertRaises(ValueError):
+            jobs.enqueue_loeschen("Qwen4", False, False, True, "Qwen4")
+        jobs.enqueue_loeschen("Qwen4", True, False, True, "Qwen4")
+        self.assertEqual(self.eingereiht[-1], ["loeschen", "--model=Qwen4", "--ini", "--datei"])
+        jobs.enqueue_loeschen("unsloth/x:Q4", False, False, True, "unsloth/x:Q4")
 
     def test_nichts_gewaehlt_unbekannt_cache_mit_ini(self):
         for args in (("Qwen4", False, False, False, ""), ("Gibtsnicht", False, True, False, ""),
@@ -35,7 +38,7 @@ class EinreihenTest(unittest.TestCase):
 
     def test_nicht_doppelt(self):
         with mock.patch.object(jobs, "_load", return_value={"jobs": [
-                {"argv": ["loeschen", "--model", "Qwen4", "--ergebnisse"], "status": "wartet"}]}):
+                {"argv": ["loeschen", "--model=Qwen4", "--ergebnisse"], "status": "wartet"}]}):
             with self.assertRaises(ValueError):
                 jobs.enqueue_loeschen("Qwen4", False, True, False, "")
 

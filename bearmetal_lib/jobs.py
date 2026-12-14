@@ -353,7 +353,8 @@ def loeschen_plan(model: str) -> dict:
     if model not in eintraege:
         raise ValueError("Unbekanntes Modell")
     out = {"model": model, "ini": eintraege[model]["quelle"] == "ini", "schreibbar": import_schreibbar(),
-           "umfang": loeschen.umfang(loeschen.ergebnisse(model))}
+           "umfang": loeschen.umfang(loeschen.ergebnisse(model, weitere=list(eintraege))),
+           "kollisionen": loeschen.kollisionen(model, weitere=list(eintraege))}
     try:
         presets, base, _ = modellinfo.presets(CONFIG["container"])
         d = loeschen.modelldateien(model, presets, base, live_models(), modellinfo.container_info(CONFIG["container"]))
@@ -374,15 +375,17 @@ def enqueue_loeschen(model: str, ini: bool, ergebnisse: bool, datei: bool, besta
         raise ValueError("Nichts zum Löschen gewählt")
     if ini and eintraege[model]["quelle"] != "ini":
         raise ValueError(f"{model} steht nicht in der models.ini")
+    if datei and eintraege[model]["quelle"] == "ini" and not ini:
+        raise ValueError("Die Modelldatei nur zusammen mit dem Eintrag aus der models.ini löschen")
     if datei and bestaetigung != model:
         raise ValueError("Zum Löschen der Modelldatei den Modellnamen genau eintippen")
     if (ini or datei) and not import_schreibbar()["ok"]:
         raise ValueError(import_schreibbar()["grund"])
     with _import_lock:
         for j in _load()["jobs"]:
-            if j["argv"][:3] == ["loeschen", "--model", model] and j["status"] in ("wartet", "läuft"):
+            if j["argv"][:2] == ["loeschen", f"--model={model}"] and j["status"] in ("wartet", "läuft"):
                 raise ValueError(f"Für {model} ist schon ein Lösch-Job eingereiht")
-        argv = ["loeschen", "--model", model] + ["--ini"] * ini + ["--ergebnisse"] * ergebnisse + ["--datei"] * datei
+        argv = ["loeschen", f"--model={model}"] + ["--ini"] * ini + ["--ergebnisse"] * ergebnisse + ["--datei"] * datei
         return _einreihen(argv, f"löschen · {model}")
 
 

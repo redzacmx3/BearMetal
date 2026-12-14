@@ -415,6 +415,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return self.send_json(200, {"ok": True, "uebersprungen": uebersprungen})
             except (ValueError, json.JSONDecodeError) as e:
                 return self.send_json(400, {"error": str(e)})
+            except OSError as e:  # halb zurückgespielt: ein zweiter Versuch ist sicher
+                return self.send_json(500, {"error": f"Wiederherstellen unvollständig ({e}). Bitte erneut versuchen."})
         if self.path == "/api/modelle/auswahl":
             try:
                 from . import modelle

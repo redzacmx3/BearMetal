@@ -296,13 +296,6 @@ class JobDatei(Job):
         p.start()
         self.addCleanup(p.stop)
 
-    def test_nur_datei(self):
-        with mock.patch.object(H, "_live", lambda port: ["Solo"]):
-            L.main(["--model", "Solo", "--datei"])
-        self.assertFalse((self.m / "solo.gguf").exists())
-        self.assertIn("[Solo]", self.ini.read_text("utf-8"))
-        self.assertEqual(self.neu.call_count, 1)
-
     def test_datei_fehlt(self):
         (self.m / "solo.gguf").unlink()
         with mock.patch.object(H, "_live", lambda port: ["Solo"]), self.assertRaises(SystemExit):
@@ -326,3 +319,88 @@ class CacheLoeschen(unittest.TestCase):
         os.symlink("../../blobs/abc", snap / "N.gguf")
         L._dateien_loeschen([snap / "N.gguf", repo / "blobs" / "abc"])
         self.assertFalse(repo.exists())
+
+
+class ReviewFixes(unittest.TestCase):
+    def setUp(self):
+        self.base = pathlib.Path(tempfile.mkdtemp())
+        self.lauf = baue_ergebnisse(self.base)
+        self.korb = self.base / "papierkorb"
+
+    def _rows(self):
+        return [r["model"] for r in json.loads((self.lauf / "results.json").read_text("utf-8"))]
+
+    def test_abbruch_mitten_im_verschieben_verliert_nichts(self):
+        orig = L._csv_schreiben
+
+        def kaputt(*a):
+            orig(*a)
+            raise KeyboardInterrupt
+        with mock.patch.object(L, "_csv_schreiben", kaputt), self.assertRaises(KeyboardInterrupt):
+            L.in_papierkorb("Qwen4 - Fast", L.ergebnisse("Qwen4 - Fast", self.base), self.korb, self.base)
+        ordner = next(self.korb.iterdir())
+        L.wiederherstellen(ordner, self.base)
+        self.assertIn("Qwen4 - Fast", (self.lauf / "results.csv").read_text("utf-8"))
+        self.assertEqual(L.umfang(L.ergebnisse("Qwen4 - Fast", self.base))["dateien"], 5)
+
+    def test_wiederherstellen_zweimal_ohne_doppelte_zeilen(self):
+        ordner = L.in_papierkorb("Qwen4 - Fast", L.ergebnisse("Qwen4 - Fast", self.base), self.korb, self.base)
+        import shutil
+        orig, n = shutil.move, []
+
+        def einmal_kaputt(a, b):
+            if not n:
+                n.append(1)
+                raise OSError("Platte voll")
+            return orig(a, b)
+        with mock.patch("shutil.move", einmal_kaputt), self.assertRaises(OSError):
+            L.wiederherstellen(ordner, self.base)
+        L.wiederherstellen(ordner, self.base)
+        self.assertEqual(sorted(self._rows()), ["Qwen4", "Qwen4 - Fast"])
+        self.assertEqual((self.lauf / "results.csv").read_text("utf-8").count("Qwen4 - Fast"), 1)
+
+    def test_uebersprungene_datei_bleibt_im_papierkorb(self):
+        ordner = L.in_papierkorb("Qwen4 - Fast", L.ergebnisse("Qwen4 - Fast", self.base), self.korb, self.base)
+        (self.lauf / "vulkan" / "Qwen4_-_Fast.md").write_text("neu", "utf-8")
+        weg = L.wiederherstellen(ordner, self.base)
+        self.assertEqual(weg, ["lachsfang/20261214-1532/vulkan/Qwen4_-_Fast.md"])
+        self.assertTrue(ordner.exists())
+        self.assertEqual(len(L.papierkorb_liste(self.korb)), 1)
+        self.assertEqual((self.lauf / "vulkan" / "Qwen4_-_Fast.md").read_text("utf-8"), "neu")
+
+    def test_gleicher_dateiname_anderes_modell(self):
+        rows = json.loads((self.lauf / "results.json").read_text("utf-8")) + [{"model": "Qwen4/-/Fast"}]
+        (self.lauf / "results.json").write_text(json.dumps(rows), "utf-8")
+        t = L.ergebnisse("Qwen4 - Fast", self.base)
+        self.assertEqual([x for x in t if x["art"] == "datei"], [])
+        self.assertEqual(L.kollisionen("Qwen4 - Fast", self.base), ["Qwen4/-/Fast"])
+        self.assertEqual(L.umfang(t)["zeilen"], 3)
+
+    def test_modellname_wie_ordner(self):
+        t = L.ergebnisse("vulkan", self.base)
+        self.assertEqual([x for x in t if x["art"] == "datei"], [])
+
+
+class JobDateiReview(JobDatei):
+    test_datei_fehlt = None
+
+    def test_kein_schreibrecht_nichts_geaendert(self):
+        echt = os.access
+        with mock.patch.object(H, "_live", lambda port: ["Solo"]), \
+                mock.patch("os.access", lambda p, m: False if "gguf" in str(p) else echt(p, m)), \
+                self.assertRaises(SystemExit):
+            L.main(["--model", "Solo", "--ini", "--datei"])
+        self.assertIn("[Solo]", self.ini.read_text("utf-8"))
+        self.assertTrue((self.m / "solo.gguf").exists())
+        self.assertEqual(self.neu.call_count, 0)
+
+    def test_datei_ohne_eintrag_abgelehnt(self):
+        with mock.patch.object(H, "_live", lambda port: ["Solo"]), self.assertRaises(SystemExit):
+            L.main(["--model", "Solo", "--datei"])
+        self.assertTrue((self.m / "solo.gguf").exists())
+
+    def test_neustart_auch_mit_ini(self):
+        with mock.patch.object(H, "_live", lambda port: ["x"]):
+            L.main(["--model=Solo", "--ini", "--datei"])
+        self.assertFalse((self.m / "solo.gguf").exists())
+        self.assertEqual(self.neu.call_count, 2)

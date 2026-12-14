@@ -89,24 +89,66 @@ def _bewertungen(pfad, model):
     return sum(1 for k in d if k.split("|", 1)[0] == model) if isinstance(d, dict) else 0
 
 
-def _eigene_datei(name: str, im_log_ordner: bool, s: str, s_log: str) -> bool:
-    if name == s or name.rsplit(".", 1)[0] == s or name == f"vs_{s}.html":
-        return True
-    return im_log_ordner and re.match(rf"^{re.escape(s_log)}_(vulkan|rocm)_", name) is not None
+BACKENDS = ("vulkan", "rocm")
 
 
-def ergebnisse(model: str, base: pathlib.Path = None) -> list:
+def _eigene_datei(w: pathlib.Path, lauf: pathlib.Path, name: str, s: str, s_log: str) -> bool:
+    """Nur an den bekannten Stellen: <backend>/<slug>.*, vs_<slug>.html im Lauf, logs/<slug>_<backend>_*."""
+    if w.name in BACKENDS and w.parent == lauf:
+        return name.rsplit(".", 1)[0] == s
+    if w == lauf:
+        return name == f"vs_{s}.html"
+    if w.name == "logs" and w.parent == lauf:
+        return re.match(rf"^{re.escape(s_log)}_(vulkan|rocm)_", name) is not None
+    return False
+
+
+def _eigener_ordner(w: pathlib.Path, lauf: pathlib.Path, name: str, s: str) -> bool:
+    """antworten/<backend>/<slug> bzw. texte/<backend>/<slug>."""
+    return name == s and w.name in BACKENDS and w.parent.name in ("antworten", "texte") and w.parent.parent == lauf
+
+
+def _namen_in(lauf: pathlib.Path) -> set:
+    namen = set()
+    for n in ZEILEN_DATEIEN:
+        try:
+            d = json.loads((lauf / n).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(d, list):
+            namen |= {x["model"] for x in d if isinstance(x, dict) and isinstance(x.get("model"), str)}
+    try:
+        namen |= {k.split("|", 1)[0] for k in json.loads((lauf / "ratings.json").read_text(encoding="utf-8"))}
+    except (OSError, ValueError, AttributeError):
+        pass
+    return namen
+
+
+def kollisionen(model: str, base: pathlib.Path = None, weitere=()) -> list:
+    """Andere Modelle, deren Dateinamen gleich wären (slug); deren Dateien fasst das Löschen nicht an."""
+    base = pathlib.Path(base or RESULTS)
+    namen = set(weitere)
+    if base.is_dir():
+        for lauf in _laeufe(base):
+            namen |= _namen_in(lauf)
+    s, s_log = slug(model), re.sub(r"[^A-Za-z0-9._-]+", "_", model)
+    return sorted(n for n in namen - {model}
+                  if slug(n) == s or re.sub(r"[^A-Za-z0-9._-]+", "_", n) == s_log)
+
+
+def ergebnisse(model: str, base: pathlib.Path = None, weitere=()) -> list:
     """Alles, was zu diesem Modell gespeichert ist: Zeilen und Bewertungen in Laufdateien, eigene Dateien und Ordner
     (Antworten, Szenen, Logs, vs-Seiten) und die zwischengespeicherte Modell-Info."""
     base = pathlib.Path(base or RESULTS)
     s, s_log = slug(model), re.sub(r"[^A-Za-z0-9._-]+", "_", model)
+    dateien_auch = not kollisionen(model, base, weitere)  # gleicher Dateiname: nur Zeilen, keine Dateien
     out = []
     if base.is_dir():
         for lauf in _laeufe(base):
             for wurzel, ordner, dateien in os.walk(lauf):
                 w = pathlib.Path(wurzel)
                 for o in list(ordner):
-                    if o == s:
+                    if dateien_auch and _eigener_ordner(w, lauf, o, s):
                         out.append({"lauf": lauf, "art": "datei", "pfad": w / o, "anzahl": 1})
                         ordner.remove(o)
                 for n in dateien:
@@ -117,7 +159,7 @@ def ergebnisse(model: str, base: pathlib.Path = None) -> list:
                         k, art = _bewertungen(p, model), "bewertungen"
                     elif n.endswith(".csv"):
                         k, art = _csv_zeilen(p, model), "csv"
-                    elif n != "index.html" and _eigene_datei(n, w.name == "logs", s, s_log):
+                    elif dateien_auch and _eigene_datei(w, lauf, n, s, s_log):
                         k, art = 1, "datei"
                     else:
                         continue
@@ -125,7 +167,7 @@ def ergebnisse(model: str, base: pathlib.Path = None) -> list:
                         out.append({"lauf": lauf, "art": art, "pfad": p, "anzahl": k})
     from . import modellinfo
     info = modellinfo._datei(model)
-    if info.is_file():
+    if dateien_auch and info.is_file():
         out.append({"lauf": None, "art": "datei", "pfad": info, "anzahl": 1})
     return out
 
@@ -234,26 +276,31 @@ def in_papierkorb(model: str, treffer: list, korb=None, wurzel=None) -> pathlib.
     _json_schreiben(ordner / "manifest.json", manifest)  # zuerst: auch ein Abbruch hinterlässt eine Spur
     for n, t in enumerate(treffer):
         p, rel = t["pfad"], t["pfad"].relative_to(wurzel).as_posix()
+        # Immer erst ins Manifest, dann ändern: ein Abbruch dazwischen verliert nichts (Wiederherstellen überspringt,
+        # was noch da ist)
         if t["art"] == "zeilen":
             d = json.loads(p.read_text(encoding="utf-8"))
             weg = [x for x in d if isinstance(x, dict) and x.get("model") == model]
-            _json_schreiben(p, [x for x in d if x not in weg])
             eintraege.append({"art": "zeilen", "pfad": rel, "entfernt": weg})
+            _json_schreiben(ordner / "manifest.json", manifest)
+            _json_schreiben(p, [x for x in d if x not in weg])
         elif t["art"] == "csv":
             felder, zeilen = _csv_lesen(p)
-            _csv_schreiben(p, felder, [z for z in zeilen if z.get("model") != model])
             eintraege.append({"art": "csv", "pfad": rel, "felder": felder,
                               "entfernt": [z for z in zeilen if z.get("model") == model]})
+            _json_schreiben(ordner / "manifest.json", manifest)
+            _csv_schreiben(p, felder, [z for z in zeilen if z.get("model") != model])
         elif t["art"] == "bewertungen":
             d = json.loads(p.read_text(encoding="utf-8"))
             weg = {k: v for k, v in d.items() if k.split("|", 1)[0] == model}
-            _json_schreiben(p, {k: v for k, v in d.items() if k not in weg})
             eintraege.append({"art": "bewertungen", "pfad": rel, "entfernt": weg})
+            _json_schreiben(ordner / "manifest.json", manifest)
+            _json_schreiben(p, {k: v for k, v in d.items() if k not in weg})
         else:
             ablage = f"dateien/{n}"
-            shutil.move(str(p), str(ordner / ablage))
             eintraege.append({"art": "datei", "pfad": rel, "ablage": ablage})
-        _json_schreiben(ordner / "manifest.json", manifest)
+            _json_schreiben(ordner / "manifest.json", manifest)
+            shutil.move(str(p), str(ordner / ablage))
     return ordner
 
 
@@ -263,24 +310,32 @@ def wiederherstellen(ordner: pathlib.Path, wurzel=None) -> list:
     import shutil
     wurzel, ordner = _wurzel(wurzel), pathlib.Path(ordner)
     m = json.loads((ordner / "manifest.json").read_text(encoding="utf-8"))
-    uebersprungen = []
+    uebersprungen, bleiben = [], []
     for e in m["eintraege"]:
         p = wurzel / e["pfad"]
         p.parent.mkdir(parents=True, exist_ok=True)
-        if e["art"] == "zeilen":
+        if e["art"] == "zeilen":  # nur fehlende Zeilen: ein zweiter Versuch verdoppelt nichts
             d = json.loads(p.read_text(encoding="utf-8")) if p.is_file() else []
-            _json_schreiben(p, d + e["entfernt"])
+            _json_schreiben(p, d + [x for x in e["entfernt"] if x not in d])
         elif e["art"] == "csv":
             felder, zeilen = _csv_lesen(p) if p.is_file() else (e["felder"], [])
-            _csv_schreiben(p, felder or e["felder"], zeilen + e["entfernt"])
+            _csv_schreiben(p, felder or e["felder"], zeilen + [z for z in e["entfernt"] if z not in zeilen])
         elif e["art"] == "bewertungen":
             d = json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
             _json_schreiben(p, {**e["entfernt"], **d})
-        elif p.exists():
+        elif not (ordner / e["ablage"]).exists():
+            pass  # schon zurück (früherer Versuch) oder nie verschoben (Abbruch beim Löschen)
+        elif p.exists():  # inzwischen neu entstanden: Kopie im Papierkorb behalten
             uebersprungen.append(e["pfad"])
+            bleiben.append(e)
         else:
             shutil.move(str(ordner / e["ablage"]), str(p))
-    shutil.rmtree(ordner)
+    if bleiben:
+        m["eintraege"] = bleiben
+        m["umfang"] = {"laeufe": 0, "zeilen": 0, "bewertungen": 0, "dateien": len(bleiben)}
+        _json_schreiben(ordner / "manifest.json", m)
+    else:
+        shutil.rmtree(ordner)
     return uebersprungen
 
 
@@ -395,12 +450,19 @@ def main(argv=None):
         presets, base, ini = modellinfo.presets(a.container)
         if a.ini and a.model not in presets:
             raise ValueError(f"[{a.model}] steht nicht in der models.ini")
+        if a.datei and a.model in presets and not a.ini:
+            raise ValueError("Die Modelldatei nur zusammen mit dem Eintrag löschen, sonst zeigt die models.ini "
+                             "auf eine fehlende Datei")
         dateien = []
         if a.datei:
             d = modelldateien(a.model, presets, base, H._live(a.port), modellinfo.container_info(a.container))
             dateien = d["dateien"]
             if not dateien:
                 raise ValueError("Keine Modelldatei gefunden")
+            gesperrt = sorted({str(p.parent) for p in dateien if not os.access(p.parent, os.W_OK)})
+            if gesperrt:
+                raise ValueError(f"Keine Schreibrechte in {', '.join(gesperrt)} (Datei vermutlich vom llama-Container "
+                                 "als root geladen). Auf dem Server mit sudo löschen")
             print(f"Modelldatei: {d['gb']:.1f} GB" + (f", auch genutzt von: {', '.join(d['mitbenutzer'])}"
                                                        if d["mitbenutzer"] else ""), flush=True)
         cargs = H._compose_args(a.container) if (a.ini or a.datei) else None
@@ -410,7 +472,10 @@ def main(argv=None):
     if a.ini and not _ini_entfernen(a.model, ini, presets, cargs, a.port):
         sys.exit(1)
     if a.ergebnisse:
-        t = ergebnisse(a.model)
+        k = kollisionen(a.model, weitere=list(presets))
+        if k:
+            print(f"Gleicher Dateiname wie {', '.join(k)}: nur Zeilen und Bewertungen, keine Dateien.", flush=True)
+        t = ergebnisse(a.model, weitere=list(presets))
         if t:
             ordner = in_papierkorb(a.model, t)
             u = umfang(t)
@@ -425,10 +490,9 @@ def main(argv=None):
             print(f"Keine Berechtigung zum Löschen: {e}. Die Datei gehört vermutlich root (vom llama-Container "
                   "heruntergeladen); auf dem Server mit sudo löschen.", flush=True)
             sys.exit(1)
-        if not a.ini:  # llama soll den Cache-Eintrag nicht mehr anbieten
-            try:
-                H._neu_starten(cargs)
-            except BaseException as e:
-                print(f"llama-Neustart fehlgeschlagen: {e}", flush=True)
+        try:  # llama soll die Datei (auch als HF-Cache-Eintrag) nicht mehr anbieten
+            H._neu_starten(cargs)
+        except BaseException as e:
+            print(f"llama-Neustart fehlgeschlagen: {e}", flush=True)
     modelle.vergessen(a.model)
     print("Fertig.", flush=True)
