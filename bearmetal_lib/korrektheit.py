@@ -6,7 +6,9 @@ llama-perplexity bewertet. Gleiche Modelldatei + gleiche Einstellungen müssen a
 Rechenfehler dieses Backends, kein Zufall.
 
 Maßstab ist die KL-Divergenz (KLD) zum Referenzlauf Vulkan mit f16-KV-Cache: Der Referenzlauf speichert die
-Token-Wahrscheinlichkeiten, jeder andere Lauf vergleicht seine damit. Das funktioniert auch für Instruct-Modelle,
+Token-Wahrscheinlichkeiten, jeder andere Lauf vergleicht seine damit. Eine Wiederholung des Referenzlaufs misst das
+Grundrauschen des Modells (manche Modelle rechnen von Lauf zu Lauf leicht verschieden, etwa durch die
+Expertenauswahl einer MoE); auffällig ist nur, was deutlich darüber liegt. Das funktioniert auch für Instruct-Modelle,
 deren Perplexity auf Rohtext riesig und nicht aussagekräftig ist (z. B. Gemma 4 „it“). Die Vergleichsdatei
 (Abschnitte × Kontext/2 × Vokabular × 2 Byte, bei großem Vokabular über 10 GB) wird nach dem Modell gelöscht.
 
@@ -163,6 +165,13 @@ def resolve_model(preset: dict, info: ContainerInfo) -> str:
 # ---------- Messung ----------
 
 KLD_AUFFAELLIG = 0.01   # mittlere KLD; Rechenungenauigkeit zwischen Backends liegt meist unter 0,001
+RAUSCH_FAKTOR = 3       # auffällig erst ab diesem Vielfachen des Grundrauschens (Wiederholung der Referenz)
+WDH = "wiederholung"    # KV-Bezeichnung der wiederholten Referenz (Vulkan, f16)
+
+
+def kld_grenze(rauschen):
+    """Ab welcher KLD eine Zeile auffällig ist: mindestens KLD_AUFFAELLIG, bei Grundrauschen dessen Vielfaches."""
+    return max(KLD_AUFFAELLIG, RAUSCH_FAKTOR * (rauschen or 0))
 PPL_ROH_GRENZE = 100    # darüber passt das Modell nicht zu Rohtext (Instruct), PPL-Abweichungen sagen nichts
 
 
@@ -252,8 +261,14 @@ def compare(rows):
         b = ref.get((r["model"], r["kv"]))
         if b and r is not b:
             r["delta_pct"] = round((r["ppl"] / b["ppl"] - 1) * 100, 2)
+        if r["kv"] == WDH:
+            r.pop("auffaellig", None)  # das Grundrauschen selbst ist der Maßstab
+            continue
         if "kld" in r:
-            r["auffaellig"] = r["kld"] > KLD_AUFFAELLIG
+            wdh = next((x for x in rows if x["model"] == r["model"] and x["kv"] == WDH and "kld" in x), None)
+            if wdh:
+                r["rauschen"] = wdh["kld"]
+            r["auffaellig"] = r["kld"] > kld_grenze(r.get("rauschen"))
         elif "delta_pct" in r:
             r["auffaellig"] = abs(r["delta_pct"]) > 1.0 and not r["ppl_roh_unbrauchbar"]
 
@@ -268,9 +283,12 @@ def write_report(rows, outdir):
             ppl += " *"
         kld = ("Referenz" if r.get("kld_ref") else
                f"{r['kld']:.5f} ± {r['kld_err']:.5f}" if "kld" in r else "")
+        if r["kv"] == WDH and "kld" in r:
+            kld += " (Grundrauschen)"
         top = f"{r['top_gleich']:.2f} %" if "top_gleich" in r else ""
         delta = f"{r['delta_pct']:+.2f} %" if "delta_pct" in r else ""
-        cells = [r["model"], r["backend"], f"{r['kv']} ({r['ctk']})", kld, top, flag, ppl, delta,
+        kvtext = "f16, Wiederholung" if r["kv"] == WDH else f"{r['kv']} ({r['ctk']})"
+        cells = [r["model"], r["backend"], kvtext, kld, top, flag, ppl, delta,
                  r.get("seconds", ""), r.get("error", "")]
         body += "<tr>" + "".join(f"<td>{html.escape(str(c))}</td>" for c in cells) + "</tr>"
     roh = ("<p class=muted>* Perplexity über " f"{PPL_ROH_GRENZE}: Das Modell passt nicht zu Rohtext (meist ein "
@@ -280,7 +298,8 @@ def write_report(rows, outdir):
         "BearMetal · Korrektheit",
         f"<h1>Korrektheit (KL-Divergenz)</h1><p class=muted>{datetime.datetime.now():%Y-%m-%d %H:%M} · "
         "wikitext-2 test · gleiche Datei, gleiche Einstellungen. KLD: wie stark die Token-Wahrscheinlichkeiten vom "
-        f"Referenzlauf (Vulkan, KV f16) abweichen; 0 = identisch, ab {KLD_AUFFAELLIG} auffällig. "
+        "Referenzlauf (Vulkan, KV f16) abweichen; 0 = identisch. Die Wiederholung der Referenz zeigt das "
+        f"Grundrauschen des Modells; auffällig ist erst das {RAUSCH_FAKTOR}-Fache davon, mindestens {KLD_AUFFAELLIG}. "
         "„Top gleich“: wie oft beide Läufe denselben wahrscheinlichsten Token haben.</p>"
         "<table><tr><th>Modell</th><th>Backend</th><th>KV-Cache</th><th>KLD</th><th>Top gleich</th><th></th>"
         "<th>PPL</th><th>PPL Δ zu Vulkan</th><th>Dauer s</th><th>Fehler</th></tr>"
@@ -349,24 +368,29 @@ def main(argv=None):
                 else:
                     kld = [str(kld_dir), kld_name, "schreiben"]
             try:
-                for b in backends:
-                    for kv in kvs:
-                        log = outdir / "logs" / f"{re.sub(r'[^A-Za-z0-9._-]+', '_', model)}_{b}_{kv}.log"
-                        print(f"=== {model} | {b} | KV {kv}", flush=True)
-                        r = {"model": model, "backend": b,
-                             **run_ppl(args, info, b, path, presets[model], kv, text, log, kld)}
-                        rows.append(r)
-                        if kld and kld[2] == "schreiben":
-                            # ohne Referenz kein Vergleich; dann für dieses Modell nur Perplexity
-                            kld = [kld[0], kld[1], "vergleichen"] if "ppl" in r else None
-                        teile = [f"PPL {r['ppl']:.4f} ± {r['ppl_err']:.4f}"] if "ppl" in r else [r.get("error")]
-                        if "kld" in r:
-                            teile.append(f"KLD {r['kld']:.5f} ± {r['kld_err']:.5f}")
-                        elif r.get("kld_ref"):
-                            teile.append("KLD-Referenz")
-                        print("   ", *teile, f"({r['seconds']} s)", flush=True)
-                        compare(rows)
-                        write_report(rows, outdir)
+                schritte = [(b, kv) for b in backends for kv in kvs]
+                if kld:  # Grundrauschen: Referenz gleich nach sich selbst noch einmal messen
+                    schritte.insert(1, ("vulkan", WDH))
+                for b, kv in schritte:
+                    if kv == WDH and not kld:
+                        continue  # Referenz gescheitert, nichts zu wiederholen
+                    log = outdir / "logs" / f"{re.sub(r'[^A-Za-z0-9._-]+', '_', model)}_{b}_{kv}.log"
+                    print(f"=== {model} | {b} | KV {'f16, Wiederholung' if kv == WDH else kv}", flush=True)
+                    r = {"model": model, "backend": b,
+                         **run_ppl(args, info, b, path, presets[model], "f16" if kv == WDH else kv, text, log, kld)}
+                    r["kv"] = kv
+                    rows.append(r)
+                    if kld and kld[2] == "schreiben":
+                        # ohne Referenz kein Vergleich; dann für dieses Modell nur Perplexity
+                        kld = [kld[0], kld[1], "vergleichen"] if "ppl" in r else None
+                    teile = [f"PPL {r['ppl']:.4f} ± {r['ppl_err']:.4f}"] if "ppl" in r else [r.get("error")]
+                    if "kld" in r:
+                        teile.append(f"KLD {r['kld']:.5f} ± {r['kld_err']:.5f}")
+                    elif r.get("kld_ref"):
+                        teile.append("KLD-Referenz")
+                    print("   ", *teile, f"({r['seconds']} s)", flush=True)
+                    compare(rows)
+                    write_report(rows, outdir)
             finally:
                 (kld_dir / kld_name).unlink(missing_ok=True)
     finally:
@@ -375,7 +399,8 @@ def main(argv=None):
             kld_dir.rmdir()
     for r in rows:
         if r.get("auffaellig"):
-            wert = f"KLD {r['kld']:.5f}" if "kld" in r else f"{r['delta_pct']:+.2f} % Perplexity"
+            wert = (f"KLD {r['kld']:.5f}" + (f" (Grundrauschen {r['rauschen']:.5f})" if r.get("rauschen") is not None
+                                             else "")) if "kld" in r else f"{r['delta_pct']:+.2f} % Perplexity"
             print(f"⚠ {r['model']} {r['backend']} KV {r['kv']}: {wert} gegenüber Vulkan f16")
     print(f"\nFertig: {outdir / 'index.html'}")
     fehlgeschlagen = [r for r in rows if "ppl" not in r]

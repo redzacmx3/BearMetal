@@ -325,7 +325,8 @@ def _messungen(model, grenze=STANDARD_GRENZE):
             if "kld" in p["preset"] and (p["f16"].get("kld_ref") or "kld" in p["f16"]):
                 # Referenz ist Vulkan f16: auf Vulkan ist die KLD von preset der reine KV-Effekt
                 if b == "vulkan":
-                    m["kv"][b] = {"typ": p["preset"].get("ctk"), "kld": p["preset"]["kld"]}
+                    m["kv"][b] = {"typ": p["preset"].get("ctk"), "kld": p["preset"]["kld"],
+                                  "rauschen": p["preset"].get("rauschen")}
             elif p["f16"]["ppl"] <= 100:
                 m["kv"][b] = {"typ": p["preset"].get("ctk"), "delta": (p["preset"]["ppl"] / p["f16"]["ppl"] - 1) * 100}
     for f in (RESULTS / "parcours").glob("*/summary.json"):
@@ -412,10 +413,11 @@ def vorschlaege(model, info, container="llamav2") -> list:
 
     # KV-Cache laut Korrektheit
     for b, kv in mess["kv"].items():
-        if kv.get("kld", 0) > K.KLD_AUFFAELLIG or kv.get("delta", 0) > 1.0:
+        if ("kld" in kv and kv["kld"] > K.kld_grenze(kv.get("rauschen"))) or kv.get("delta", 0) > 1.0:
             neu = "q8_0" if kv["typ"] == "q4_0" else "f16"
-            wert = (f"weichen die Token-Wahrscheinlichkeiten um KLD {kv['kld']:.4f} von f16 ab. Ab etwa "
-                    f"{K.KLD_AUFFAELLIG} ist der Verlust messbar" if "kld" in kv else
+            rausch = (f" (Grundrauschen des Modells {kv['rauschen']:.4f})" if kv.get("rauschen") is not None else "")
+            wert = (f"weichen die Token-Wahrscheinlichkeiten um KLD {kv['kld']:.4f} von f16 ab{rausch}. Ab etwa "
+                    f"{K.kld_grenze(kv.get('rauschen')):.3f} ist der Verlust messbar" if "kld" in kv else
                     f"liegt die Perplexity {kv['delta']:+.2f} % über f16. Ab etwa 1 % ist der Verlust spürbar")
             out.append({"art": "kv", "titel": f"KV-Cache kostet Genauigkeit ({b})",
                         "text": f"Mit {kv['typ']} {wert}; mehr Genauigkeit kostet VRAM.",

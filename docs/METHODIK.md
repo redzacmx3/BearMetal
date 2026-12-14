@@ -109,7 +109,10 @@ speichert für jeden Token die Wahrscheinlichkeiten aller Tokens, jeder andere L
 - **ROCm mit f16:** reiner Unterschied der Backends.
 - **ROCm mit KV wie in der models.ini:** beides zusammen, so wie im Alltag.
 
-Eine mittlere KLD über 0,01 gilt als auffällig; Rechenungenauigkeit zwischen Backends liegt meist unter 0,001.
+Gleich nach der Referenz läuft sie ein zweites Mal. Diese Wiederholung zeigt das **Grundrauschen** des Modells:
+Manche Modelle rechnen von Lauf zu Lauf leicht verschieden, etwa durch die Expertenauswahl einer MoE (Qwen4 liegt
+bei rund 0,02, Inkling-2-Mini bei 0,003). Auffällig ist eine mittlere KLD erst ab dem Dreifachen des
+Grundrauschens, mindestens aber ab 0,01. Ältere Läufe ohne Wiederholung gelten ab 0,01 als auffällig.
 „Top gleich“ zeigt, wie oft beide Läufe denselben wahrscheinlichsten Token haben.
 
 Die Perplexity selbst steht weiter im Bericht. Sie taugt aber nur bei Modellen, die Rohtext gut fortsetzen.

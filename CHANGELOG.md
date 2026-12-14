@@ -1,5 +1,13 @@
 # Änderungen
 
+## 0.3.8 · 14.12.2026
+
+- **Korrektheit misst das Grundrauschen:** Die Referenz (Vulkan, f16) läuft gleich ein zweites Mal. Die KLD
+  dieser Wiederholung zeigt, wie stark das Modell von Lauf zu Lauf schwankt; auffällig ist erst das Dreifache
+  davon, mindestens 0,01. Qwen4 lag mit allen Kombinationen bei 0,02 und galt fälschlich als auffällig; Inkling
+  bei 0,003. Der Bericht zeigt die Wiederholung als „f16, Wiederholung (Grundrauschen)“, auch der KV-Vorschlag
+  nennt sie. Kostet je Modell einen Lauf mehr (etwa eine Minute).
+
 ## 0.3.7 · 14.12.2026
 
 - **Korrektheit misst die KL-Divergenz:** Referenz ist Vulkan mit f16-KV-Cache. Er speichert die
