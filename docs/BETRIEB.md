@@ -32,7 +32,7 @@ BearMetal liest die Presets aus der `models.ini` des Containers:
 - **`ctx-size`** bestimmt, welche Kontext-Stufen laufen. Für die 120k-Stufe braucht ein Modell 131072.
 - **`n-predict`** ist die Token-Grenze je Modell. Ohne Eintrag gilt 32768.
 - **`cache-type-k` / `cache-type-v`** beeinflussen VRAM und Genauigkeit bei langem Kontext. `korrektheit`
-  misst den Unterschied.
+  misst den Unterschied (KLD von Vulkan mit diesem KV-Cache gegenüber f16).
 - Sampling-Werte (`temp`, `top-p` …) gelten auch für die Aufgaben, außer bei `--greedy`.
 
 Die Datei erst ändern, wenn kein Lauf aktiv ist: Der Container liest sie bei jedem Modellwechsel neu.

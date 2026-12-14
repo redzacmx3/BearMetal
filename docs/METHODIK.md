@@ -101,9 +101,22 @@ Parcours) gelten in beiden Ranglisten gleich.
 
 ## Korrektheit
 
-`korrektheit` misst die Perplexity auf wikitext-2 mit `llama-perplexity`, mit derselben GGUF und denselben
-Einstellungen wie im Betrieb. Eine Abweichung zwischen den Backends über 1 % gilt als auffällig. Mit
-`--kv preset f16` lässt sich der Einfluss eines quantisierten KV-Caches getrennt messen.
+`korrektheit` bewertet wikitext-2 mit `llama-perplexity`, mit derselben GGUF und denselben Einstellungen wie im
+Betrieb. Maßstab ist die **KL-Divergenz (KLD)** zum Referenzlauf Vulkan mit f16-KV-Cache: Der Referenzlauf
+speichert für jeden Token die Wahrscheinlichkeiten aller Tokens, jeder andere Lauf vergleicht seine damit.
+
+- **Vulkan mit KV wie in der models.ini:** reiner Einfluss des quantisierten KV-Caches.
+- **ROCm mit f16:** reiner Unterschied der Backends.
+- **ROCm mit KV wie in der models.ini:** beides zusammen, so wie im Alltag.
+
+Eine mittlere KLD über 0,01 gilt als auffällig; Rechenungenauigkeit zwischen Backends liegt meist unter 0,001.
+„Top gleich“ zeigt, wie oft beide Läufe denselben wahrscheinlichsten Token haben.
+
+Die Perplexity selbst steht weiter im Bericht. Sie taugt aber nur bei Modellen, die Rohtext gut fortsetzen.
+Instruct-Modelle wie Gemma 4 „it“ erreichen auf wikitext Werte in den Tausenden; dort verstärkt die Perplexity
+winzige Rechenunterschiede bei unwahrscheinlichen Tokens. Über 100 markiert BearMetal sie deshalb als nicht
+aussagekräftig und wertet ihre Abweichung nicht. Ältere Läufe ohne KLD werden wie bisher nach der
+Perplexity-Abweichung bewertet (über 1 % auffällig).
 
 ## Abgleich mit öffentlichen Ranglisten
 

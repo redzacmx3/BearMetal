@@ -47,7 +47,7 @@ BODY = r"""<h1>Lauf starten</h1>
 <label><input type=radio name=befehl value=lachsfang> Lachsfang <small>(Szene als Code)</small></label>
 <label><input type=radio name=befehl value=schreiben> Schreiben <small>(Geschichte, Gedicht, Werbetext, Brief; blind von Hand bewerten, ein Backend reicht)</small></label>
 <label><input type=radio name=befehl value=parcours> Parcours <small>(Tempo)</small></label>
-<label><input type=radio name=befehl value=korrektheit> Korrektheit <small>(Perplexity)</small></label>
+<label><input type=radio name=befehl value=korrektheit> Korrektheit <small>(KL-Divergenz)</small></label>
 </fieldset>
 <fieldset><legend>Modelle <small><a href="#" onclick="all_('m',true);return false">alle</a> · <a href="#" onclick="all_('m',false);return false">keins</a></small></legend><div id=models></div></fieldset>
 <fieldset><legend>Backends</legend>
@@ -125,8 +125,10 @@ async function startJob(selbsttest){
   const j = await api('/api/job', p);
   if (j) { $('#msg').innerHTML = `<span class=ok>eingereiht (${esc(j.status)})</span>`; follow = true; shown = null; refresh(); }
 }
+let JOBS = {};
 async function stopJob(id, running, force){
-  const q = !running ? 'Wartenden Job aus der Warteschlange nehmen?' : force ?
+  const j = JOBS[id];
+  const q = !running ? 'Wartenden Job aus der Warteschlange nehmen?' + (j ? '\n\n' + j.name + ' · ' + beschreibung(j) : '') : force ?
     'Prozess sofort beenden? Der Container bleibt evtl. im falschen Backend.' : 'Job stoppen? Er räumt noch auf (Standard-Backend).';
   if (confirm(q) && await api('/api/job/stop', {id, force})) refresh();
 }
@@ -138,7 +140,14 @@ function cls(st){ return st==='läuft'||st==='wartet'?'warn':st==='fertig'?'ok':
 const KURZ = 4;
 let alle = false, timer = null;
 function mehr(){ alle = !alle; refresh(); }
+function beschreibung(j){
+  // Bereiche gehören dazu: sonst sehen zwei Aufgaben-Jobs mit verschiedenen Bereichen gleich aus
+  const ber = (j.bereiche || []).length > 5 ? `${j.bereiche.length} Bereiche` : (j.bereiche || []).join(', ');
+  return [j.modelle.length > 2 ? `${j.modelle.length} Modelle` : j.modelle.join(', '), j.backends.join(' + '),
+          j.profil, ber].filter(Boolean).join(' · ');
+}
 function zeile(j){
+  JOBS[j.id] = j;
   const aktiv = j.status === 'läuft' || j.status === 'wartet';
   let b = '';
   if (j.ergebnis) b += `<a href="${esc(j.ergebnis)}">Ergebnis</a> `;
@@ -146,7 +155,7 @@ function zeile(j){
                                + `<button onclick="stopJob('${j.id}',false,false)">entfernen</button>`;
   if (j.status === 'läuft') b += `<button onclick="stopJob('${j.id}',true,false)">Stoppen</button><button onclick="stopJob('${j.id}',true,true)">Hart beenden</button>`;
   if (j.status !== 'wartet') b += `<button onclick="showLog('${j.id}')">Log</button>`;
-  const was = [j.modelle.length > 2 ? `${j.modelle.length} Modelle` : j.modelle.join(', '), j.backends.join(' + '), j.profil].filter(Boolean).join(' · ');
+  const was = beschreibung(j);
   return `<div class="qi${aktiv ? ' akt' : ''}${j.id===shown ? ' sel' : ''}"><div class=e>${esc(j.erstellt)}</div><div class=t><b>${esc(j.name)}</b></div>`
     + `<div class=c title="${esc(j.befehl)}">${esc(was)}</div>`
     + `<div class=s><span class="pill ${cls(j.status)}">${esc(j.status)}</span>${j.blockiert ? `<br><small>${esc(j.blockiert)}</small>` : ''}</div>`

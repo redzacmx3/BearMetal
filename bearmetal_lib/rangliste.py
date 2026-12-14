@@ -12,7 +12,7 @@ Wertungen (--nach):
               mal einem Qualitätsfaktor: ab --min-sterne (Standard 3,5) steigend, eine Stufe höher voll.
               Wer liefert brauchbare Ergebnisse mit dem wenigsten Strom?
   vram        geringster VRAM-Bedarf (Spitze bei vollem Kontext)
-  korrektheit kleinste Perplexity-Abweichung zu Vulkan (KV wie in der models.ini)
+  korrektheit kleinste KL-Divergenz zu Vulkan f16 (KV wie in der models.ini; alte Läufe: Perplexity-Abweichung)
   <aufgabe>   eine Qualitätsaufgabe, z. B. werkstatt, schreiben oder lachsfang (Sterne, dann Dauer)
   chat, pp, agent, gen, vision   eine Parcours-Disziplin
 
@@ -257,8 +257,12 @@ def collect(results=None, satz=None, profil="auto") -> list:
             if r.get("kv") != "preset" or "ppl" not in r or r.get("backend") not in ("vulkan", "rocm"):
                 continue
             x = entry(r["model"], r["backend"])
+            if "kld" in r and x.get("kld") is None:
+                x["kld"] = r["kld"]
             if x["ppl_delta"] is None and not x.get("ppl_ref"):
-                if "delta_pct" in r:
+                if r.get("ppl_roh_unbrauchbar") or r["ppl"] > 100:
+                    pass  # Instruct-Modell auf Rohtext: Perplexity-Abweichung sagt nichts
+                elif "delta_pct" in r:
                     x["ppl_delta"] = r["delta_pct"]
                 else:
                     x["ppl_ref"] = True  # Vulkan ist die Referenz, keine eigene Abweichung
@@ -294,7 +298,7 @@ def collect(results=None, satz=None, profil="auto") -> list:
             "perf": {**x["perf"], **({} if x["perf"].get("gen_tg") or not x["tg"]
                                     else {"gen_tg": statistics.mean(x["tg"]), "_tg_aus_aufgaben": True})},
             "vram_gb": max(x["vram"]) if x["vram"] else None,
-            "ppl_delta": x["ppl_delta"], "ppl_ref": x.get("ppl_ref", False),
+            "ppl_delta": x["ppl_delta"], "ppl_ref": x.get("ppl_ref", False), "kld": x.get("kld"),
             "geteilt": x.get("geteilt", []),
         })
     for e in out:
@@ -397,7 +401,9 @@ def criteria(entries) -> dict:
         "tempo": ("Tempo-Index", lambda e: e["tempo"], True, "{:.0f}"),
         "effizienz": ("Effizienz", lambda e: e["effizienz"], True, "{:.0f}"),
         "vram": ("VRAM GB", lambda e: e["vram_gb"], False, "{:.1f}"),
-        "korrektheit": ("|PPL Δ| %", lambda e: None if e["ppl_delta"] is None else abs(e["ppl_delta"]), False, "{:.2f}"),
+        "korrektheit": (("KLD", lambda e: e.get("kld"), False, "{:.4f}") if any(e.get("kld") is not None for e in entries)
+                        else ("|PPL Δ| %", lambda e: None if e["ppl_delta"] is None else abs(e["ppl_delta"]), False,
+                              "{:.2f}")),
     }
     for t in tasks_of(entries):
         c[t] = (f"Sterne {t}", (lambda t: lambda e: e["aufgaben"].get(t))(t), True, "{:.1f}")
@@ -675,7 +681,8 @@ COLS = [("Ø Sterne", lambda e: _f(e["qualitaet"], "{:.2f}")),
         ("Effiz.", lambda e: _f(e["effizienz"], "{:.0f}")), ("Ø Wh", lambda e: _f(e["wh_avg"])),
         ("Ø min", lambda e: _f(e["dauer_avg"])), ("tok/s", lambda e: _f(e["perf"].get("gen_tg"))),
         ("VRAM GB", lambda e: _f(e["vram_gb"])),
-        ("PPL Δ%", lambda e: "Ref" if e["ppl_ref"] else ("–" if e["ppl_delta"] is None else f"{e['ppl_delta']:+.2f}"))]
+        ("KLD / PPL Δ%", lambda e: f"{e['kld']:.4f}" if e.get("kld") is not None else
+         "Ref" if e["ppl_ref"] else ("–" if e["ppl_delta"] is None else f"{e['ppl_delta']:+.2f} %"))]
 
 
 def profil_text() -> str:

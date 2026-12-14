@@ -23,7 +23,7 @@ bearmetal_lib/
   szene.py                  Befehl lachsfang: ein kreativer Prompt, Ergebnis als Galerie, Sterne von Hand;
                             Register SZENEN, darin die archivierte Giraffe (zählt nicht mehr)
   parcours.py               Befehl parcours: Tempo-Messung (Chat, Prompt-Tempo, Agenten-Schleife, Generierung, Vision)
-  korrektheit.py            Befehl korrektheit: Perplexity mit llama-perplexity, Vulkan gegen ROCm
+  korrektheit.py            Befehl korrektheit: KL-Divergenz und Perplexity mit llama-perplexity, Vulkan gegen ROCm
   aufgabenlauf.py           Befehl aufgaben: führt die Qualitätsaufgaben aus und schreibt Berichte
   aufgaben/                 aktueller Aufgabensatz (ein Modul je Bereich, siehe unten)
   aufgaben_v2/              eingefrorener Satz v2 (nicht mehr ändern)

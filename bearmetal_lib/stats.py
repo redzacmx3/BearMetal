@@ -165,10 +165,11 @@ def render_text(d) -> str:
             out.append(f"  {r['model'][:28]:28s} {r['delta']:+.2f}{ci:8s} ({r['aufgaben']} Aufgaben)  {r['urteil']}")
     run, rows = d["korrektheit"]
     if rows:
-        out += ["", f"Korrektheit (Perplexity, Lauf {run})"]
+        out += ["", f"Korrektheit (Lauf {run})"]
         for r in rows:
             if "ppl" in r:
-                delta = f"{r['delta_pct']:+.2f} %" if "delta_pct" in r else "Referenz"
+                delta = (f"KLD {r['kld']:.5f}" if "kld" in r else "KLD-Referenz" if r.get("kld_ref") else
+                         f"{r['delta_pct']:+.2f} %" if "delta_pct" in r else "Referenz")
                 out.append(f"  {r['model'][:22]:22s} {r['backend']:7s} KV {r['kv']:7s} PPL {r['ppl']:.4f}  {delta}"
                            + ("  ⚠ auffällig" if r.get("auffaellig") else ""))
     run, rows = d["parcours"]
@@ -212,10 +213,11 @@ def render_html(d) -> str:
     if rows:
         body = "".join(
             row([r["model"], r["backend"], r["kv"], f"{r['ppl']:.4f}" + (f" ± {r['ppl_err']:.4f}" if r.get("ppl_err") is not None else ""),
+                 f"{r['kld']:.5f}" if "kld" in r else "Referenz" if r.get("kld_ref") else "–",
                  f"{r['delta_pct']:+.2f} %" if "delta_pct" in r else "Referenz",
                  "⚠ auffällig" if r.get("auffaellig") else ""]) for r in rows if "ppl" in r)
         parts.append(f"<h2>Korrektheit (Lauf {run})</h2><table><tr><th>Modell</th><th>Backend</th><th>KV</th>"
-                     f"<th>PPL</th><th>Δ zu Vulkan</th><th></th></tr>{body}</table>")
+                     f"<th>PPL</th><th>KLD zu Vulkan f16</th><th>PPL Δ zu Vulkan</th><th></th></tr>{body}</table>")
     run, rows = d["parcours"]
     if rows:
         body = "".join(row([r["model"], r["backend"], r.get("score", "–")])

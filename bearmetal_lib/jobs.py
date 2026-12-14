@@ -371,6 +371,7 @@ def _view(j, tail=0):
     v["befehl"] = " ".join(j["argv"])
     v["modelle"], v["backends"] = _liste(j["argv"], "--models"), _liste(j["argv"], "--backends")
     v["profil"] = " ".join(_liste(j["argv"], "--profil"))
+    v["bereiche"] = _liste(j["argv"], "--bereiche")
     v["dauer_s"] = round(end - j["start"]) if j.get("start") else None
     v["erstellt"] = datetime.datetime.fromtimestamp(j["erstellt"]).strftime("%d.%m. %H:%M")
     if tail:

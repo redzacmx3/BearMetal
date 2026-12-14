@@ -1,9 +1,14 @@
-"""BearMetal korrektheit: Rechnen Vulkan und ROCm gleich genau? Perplexity-Vergleich mit llama-perplexity.
+"""BearMetal korrektheit: Rechnen Vulkan und ROCm gleich genau? KL-Divergenz und Perplexity mit llama-perplexity.
 
 Für jedes Modell, Backend und jeden KV-Cache-Typ wird derselbe Text (wikitext-2, Testteil) mit
 llama-perplexity bewertet. Gleiche Modelldatei + gleiche Einstellungen müssen auf beiden Backends
 (fast) dieselbe Perplexity (PPL) ergeben. Ein deutlich höherer Wert auf einem Backend ist ein
 Rechenfehler dieses Backends, kein Zufall.
+
+Maßstab ist die KL-Divergenz (KLD) zum Referenzlauf Vulkan mit f16-KV-Cache: Der Referenzlauf speichert die
+Token-Wahrscheinlichkeiten, jeder andere Lauf vergleicht seine damit. Das funktioniert auch für Instruct-Modelle,
+deren Perplexity auf Rohtext riesig und nicht aussagekräftig ist (z. B. Gemma 4 „it“). Die Vergleichsdatei
+(Abschnitte × Kontext/2 × Vokabular × 2 Byte, bei großem Vokabular über 10 GB) wird nach dem Modell gelöscht.
 
 Standardmäßig zwei KV-Varianten:
   preset  KV-Cache-Typ aus der models.ini (z. B. q8_0 oder q4_0), wie im Alltag
@@ -24,6 +29,7 @@ import io
 import json
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -156,7 +162,47 @@ def resolve_model(preset: dict, info: ContainerInfo) -> str:
 
 # ---------- Messung ----------
 
-def run_ppl(args, info, backend, model_path, preset, kv, text_path, log_path) -> dict:
+KLD_AUFFAELLIG = 0.01   # mittlere KLD; Rechenungenauigkeit zwischen Backends liegt meist unter 0,001
+PPL_ROH_GRENZE = 100    # darüber passt das Modell nicht zu Rohtext (Instruct), PPL-Abweichungen sagen nichts
+
+
+def _zahl(muster, text):
+    m = re.search(muster, text)
+    return (float(m.group(1)), float(m.group(2))) if m else None
+
+
+def parse_ausgabe(out: str) -> dict:
+    """PPL (normaler Lauf oder KLD-Lauf) und KLD-Kennzahlen aus der Ausgabe von llama-perplexity."""
+    pm = r"\s*(?:±|\+/-)\s*([\d.]+)"
+    row = {}
+    m = _zahl(r"Final estimate:\s*PPL\s*=\s*([\d.]+)" + pm, out) or _zahl(r"Mean PPL\(Q\)\s*:\s*([\d.]+)" + pm, out)
+    if m:
+        row["ppl"], row["ppl_err"] = m
+    m = _zahl(r"Mean\s+KLD:\s*([\d.]+)" + pm, out)
+    if m:
+        row["kld"], row["kld_err"] = m
+        p99 = re.search(r"99\.0%\s+KLD:\s*([\d.]+)", out)
+        if p99:
+            row["kld_p99"] = float(p99.group(1))
+        top = _zahl(r"Same top p:\s*([\d.]+)" + pm, out)
+        if top:
+            row["top_gleich"] = top[0]
+    return row
+
+
+def kld_bytes(info, model_path, args):
+    """Größe der Vergleichsdatei, aus dem Vokabular im GGUF-Kopf; None, wenn die Datei nicht lesbar ist."""
+    try:
+        from .modellinfo import gguf_kopf
+        vok = gguf_kopf(info.to_host(model_path)).get("tokenizer.ggml.tokens")
+        n = vok.get("liste") if isinstance(vok, dict) else None
+    except Exception:  # noqa: BLE001
+        return None
+    return None if not n else args.chunks * (args.ctx // 2) * (n + 4) * 2
+
+
+def run_ppl(args, info, backend, model_path, preset, kv, text_path, log_path, kld=None) -> dict:
+    """kld: (Host-Ordner, Dateiname, "schreiben"|"vergleichen") oder None für reine Perplexity."""
     ctk = ctv = "f16"
     if kv == "preset":
         ctk, ctv = preset.get("cache-type-k", "f16"), preset.get("cache-type-v", "f16")
@@ -168,8 +214,10 @@ def run_ppl(args, info, backend, model_path, preset, kv, text_path, log_path) ->
         cmd += ["--group-add", str(g)]
     for src, dst in info.mounts:
         cmd += ["-v", f"{src}:{dst}:ro"]
-    cmd += ["-v", f"{text_path.parent}:/bearmetal-data:ro",
-            "--entrypoint", "/app/llama-perplexity", f"ghcr.io/ggml-org/llama.cpp:full-{backend}",
+    cmd += ["-v", f"{text_path.parent}:/bearmetal-data:ro"]
+    if kld:
+        cmd += ["-v", f"{kld[0]}:/kld"]
+    cmd += ["--entrypoint", "/app/llama-perplexity", f"ghcr.io/ggml-org/llama.cpp:full-{backend}",
             "-m", model_path, "-f", f"/bearmetal-data/{text_path.name}",
             "-c", str(args.ctx), "-b", "2048", "--chunks", str(args.chunks),
             "-ngl", "999", "-fa", "on", "-ctk", ctk, "-ctv", ctv]
@@ -177,28 +225,37 @@ def run_ppl(args, info, backend, model_path, preset, kv, text_path, log_path) ->
         if key in preset:
             val = preset[key]
             cmd += [f"--{key}"] if val.lower() in ("true", "") else [f"--{key}", val]
+    if kld:
+        cmd += ["--kl-divergence-base", f"/kld/{kld[1]}"] + (["--kl-divergence"] if kld[2] == "vergleichen" else [])
     t0 = time.monotonic()
     p = subprocess.run(cmd, capture_output=True, text=True)
     out = p.stdout + p.stderr
     log_path.write_text(" ".join(cmd) + "\n\n" + out, encoding="utf-8")
-    m = re.search(r"Final estimate:\s*PPL\s*=\s*([\d.]+)\s*\+/-\s*([\d.]+)", out)
-    row = {"kv": kv, "ctk": ctk, "ctv": ctv, "seconds": round(time.monotonic() - t0, 1)}
-    if m:
-        row.update(ppl=float(m.group(1)), ppl_err=float(m.group(2)))
-    else:
+    row = {"kv": kv, "ctk": ctk, "ctv": ctv, "seconds": round(time.monotonic() - t0, 1), **parse_ausgabe(out)}
+    if kld and kld[2] == "schreiben" and "ppl" in row:
+        row["kld_ref"] = True
+    if "ppl" not in row or (kld and kld[2] == "vergleichen" and "kld" not in row):
         tail = [l for l in out.strip().splitlines() if l.strip()][-3:]
         row["error"] = (f"Exit {p.returncode}: " + " | ".join(tail))[:300]
     return row
 
 
 def compare(rows):
-    """Abweichung jeder Zeile zur Vulkan-Zeile mit gleichem Modell und KV-Typ."""
+    """Abweichung jeder Zeile zur Vulkan-Zeile mit gleichem Modell und KV-Typ (PPL) und Bewertung.
+    Mit KLD entscheidet die KLD zum Referenzlauf; die PPL-Abweichung bleibt zur Info. Ohne KLD (alte Läufe, kein
+    Vulkan) entscheidet die PPL-Abweichung, aber nur, wenn die Perplexity überhaupt aussagekräftig ist."""
     ref = {(r["model"], r["kv"]): r for r in rows if r["backend"] == "vulkan" and "ppl" in r}
     for r in rows:
+        if "ppl" not in r:
+            continue
+        r["ppl_roh_unbrauchbar"] = r["ppl"] > PPL_ROH_GRENZE
         b = ref.get((r["model"], r["kv"]))
-        if b and "ppl" in r and r is not b:
+        if b and r is not b:
             r["delta_pct"] = round((r["ppl"] / b["ppl"] - 1) * 100, 2)
-            r["auffaellig"] = abs(r["delta_pct"]) > 1.0
+        if "kld" in r:
+            r["auffaellig"] = r["kld"] > KLD_AUFFAELLIG
+        elif "delta_pct" in r:
+            r["auffaellig"] = abs(r["delta_pct"]) > 1.0 and not r["ppl_roh_unbrauchbar"]
 
 
 def write_report(rows, outdir):
@@ -207,17 +264,27 @@ def write_report(rows, outdir):
     for r in rows:
         flag = "⚠ auffällig" if r.get("auffaellig") else ""
         ppl = f"{r['ppl']:.4f} ± {r['ppl_err']:.4f}" if "ppl" in r else ""
-        delta = f"{r['delta_pct']:+.2f} %" if "delta_pct" in r else ("Referenz" if r["backend"] == "vulkan" and ppl else "")
-        cells = [r["model"], r["backend"], f"{r['kv']} ({r['ctk']})", ppl, delta, flag,
+        if r.get("ppl_roh_unbrauchbar"):
+            ppl += " *"
+        kld = ("Referenz" if r.get("kld_ref") else
+               f"{r['kld']:.5f} ± {r['kld_err']:.5f}" if "kld" in r else "")
+        top = f"{r['top_gleich']:.2f} %" if "top_gleich" in r else ""
+        delta = f"{r['delta_pct']:+.2f} %" if "delta_pct" in r else ""
+        cells = [r["model"], r["backend"], f"{r['kv']} ({r['ctk']})", kld, top, flag, ppl, delta,
                  r.get("seconds", ""), r.get("error", "")]
         body += "<tr>" + "".join(f"<td>{html.escape(str(c))}</td>" for c in cells) + "</tr>"
+    roh = ("<p class=muted>* Perplexity über " f"{PPL_ROH_GRENZE}: Das Modell passt nicht zu Rohtext (meist ein "
+           "Instruct-Modell). Der Wert und seine Abweichung sagen nichts über die Rechengenauigkeit, maßgeblich ist "
+           "die KLD.</p>") if any(r.get("ppl_roh_unbrauchbar") for r in rows) else ""
     (outdir / "index.html").write_text(ui.page(
         "BearMetal · Korrektheit",
-        f"<h1>Korrektheit (Perplexity)</h1><p class=muted>{datetime.datetime.now():%Y-%m-%d %H:%M} · "
-        "wikitext-2 test · gleiche Datei, gleiche Einstellungen; Abweichung relativ zu Vulkan. "
-        "Unter ±1 % ist normale Rechenungenauigkeit.</p><table><tr><th>Modell</th><th>Backend</th><th>KV-Cache</th>"
-        "<th>PPL</th><th>Δ zu Vulkan</th><th></th><th>Dauer s</th><th>Fehler</th></tr>"
-        f"{body}</table>", "berichte",
+        f"<h1>Korrektheit (KL-Divergenz)</h1><p class=muted>{datetime.datetime.now():%Y-%m-%d %H:%M} · "
+        "wikitext-2 test · gleiche Datei, gleiche Einstellungen. KLD: wie stark die Token-Wahrscheinlichkeiten vom "
+        f"Referenzlauf (Vulkan, KV f16) abweichen; 0 = identisch, ab {KLD_AUFFAELLIG} auffällig. "
+        "„Top gleich“: wie oft beide Läufe denselben wahrscheinlichsten Token haben.</p>"
+        "<table><tr><th>Modell</th><th>Backend</th><th>KV-Cache</th><th>KLD</th><th>Top gleich</th><th></th>"
+        "<th>PPL</th><th>PPL Δ zu Vulkan</th><th>Dauer s</th><th>Fehler</th></tr>"
+        f"{body}</table>{roh}", "berichte",
         "td:nth-child(6){color:var(--bad);font-weight:bold}td:last-child{color:var(--bad)}"), encoding="utf-8")
 
 
@@ -229,6 +296,8 @@ def main(argv=None):
                     help="KV-Cache-Varianten: preset, f16, q8_0, q4_0 ...")
     ap.add_argument("--chunks", type=int, default=100, help="Textabschnitte (mehr = genauer, langsamer)")
     ap.add_argument("--ctx", type=int, default=512, help="Kontext pro Abschnitt (Standard 512 wie üblich)")
+    ap.add_argument("--ohne-kld", action="store_true",
+                    help="nur Perplexity, ohne KL-Divergenz (spart die große Vergleichsdatei)")
     args = ap.parse_args(argv)
     bench_lock()
     resolve_compose(args)
@@ -259,25 +328,55 @@ def main(argv=None):
         subprocess.run(["docker", "pull", "-q", f"ghcr.io/ggml-org/llama.cpp:full-{b}"], check=True)
 
     rows = []
+    # Referenz zuerst: Vulkan mit f16-KV schreibt die Vergleichsdatei, alle anderen Läufe lesen sie
+    backends = sorted(args.backends, key=lambda b: b != "vulkan")
+    kvs = sorted(args.kv, key=lambda k: k != "f16")
+    mit_kld = not args.ohne_kld and "vulkan" in backends and "f16" in kvs
+    kld_dir = outdir / "kld"
     compose(args, None, "stop")  # GPU freigeben
     try:
         for model in args.models:
             path = pfade[model]
-            for b in args.backends:
-                for kv in args.kv:
-                    log = outdir / "logs" / f"{re.sub(r'[^A-Za-z0-9._-]+', '_', model)}_{b}_{kv}.log"
-                    print(f"=== {model} | {b} | KV {kv}", flush=True)
-                    r = {"model": model, "backend": b, **run_ppl(args, info, b, path, presets[model], kv, text, log)}
-                    rows.append(r)
-                    print("   ", f"PPL {r['ppl']:.4f} ± {r['ppl_err']:.4f}" if "ppl" in r else r.get("error"),
-                          f"({r['seconds']} s)", flush=True)
-                    compare(rows)
-                    write_report(rows, outdir)
+            kld_name = re.sub(r"[^A-Za-z0-9._-]+", "_", model) + ".kld"
+            kld = None
+            if mit_kld:
+                noetig, frei = kld_bytes(info, path, args), None
+                kld_dir.mkdir(exist_ok=True)
+                frei = shutil.disk_usage(kld_dir).free
+                if noetig and noetig * 1.2 > frei:
+                    print(f"  {model}: Vergleichsdatei bräuchte {noetig / 1e9:.1f} GB, frei sind {frei / 1e9:.1f} GB. "
+                          "Nur Perplexity.", flush=True)
+                else:
+                    kld = [str(kld_dir), kld_name, "schreiben"]
+            try:
+                for b in backends:
+                    for kv in kvs:
+                        log = outdir / "logs" / f"{re.sub(r'[^A-Za-z0-9._-]+', '_', model)}_{b}_{kv}.log"
+                        print(f"=== {model} | {b} | KV {kv}", flush=True)
+                        r = {"model": model, "backend": b,
+                             **run_ppl(args, info, b, path, presets[model], kv, text, log, kld)}
+                        rows.append(r)
+                        if kld and kld[2] == "schreiben":
+                            # ohne Referenz kein Vergleich; dann für dieses Modell nur Perplexity
+                            kld = [kld[0], kld[1], "vergleichen"] if "ppl" in r else None
+                        teile = [f"PPL {r['ppl']:.4f} ± {r['ppl_err']:.4f}"] if "ppl" in r else [r.get("error")]
+                        if "kld" in r:
+                            teile.append(f"KLD {r['kld']:.5f} ± {r['kld_err']:.5f}")
+                        elif r.get("kld_ref"):
+                            teile.append("KLD-Referenz")
+                        print("   ", *teile, f"({r['seconds']} s)", flush=True)
+                        compare(rows)
+                        write_report(rows, outdir)
+            finally:
+                (kld_dir / kld_name).unlink(missing_ok=True)
     finally:
         finish(args)
+        if kld_dir.is_dir() and not any(kld_dir.iterdir()):
+            kld_dir.rmdir()
     for r in rows:
         if r.get("auffaellig"):
-            print(f"⚠ {r['model']} {r['backend']} KV {r['kv']}: {r['delta_pct']:+.2f} % gegenüber Vulkan")
+            wert = f"KLD {r['kld']:.5f}" if "kld" in r else f"{r['delta_pct']:+.2f} % Perplexity"
+            print(f"⚠ {r['model']} {r['backend']} KV {r['kv']}: {wert} gegenüber Vulkan f16")
     print(f"\nFertig: {outdir / 'index.html'}")
     fehlgeschlagen = [r for r in rows if "ppl" not in r]
     if fehlgeschlagen:

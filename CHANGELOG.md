@@ -1,5 +1,21 @@
 # Änderungen
 
+## 0.3.7 · unveröffentlicht
+
+- **Korrektheit misst die KL-Divergenz:** Referenz ist Vulkan mit f16-KV-Cache. Er speichert die
+  Token-Wahrscheinlichkeiten, jeder andere Lauf vergleicht seine damit (`--kl-divergence`). Auffällig ist eine
+  mittlere KLD über 0,01. Der Bericht zeigt KLD, „Top gleich“ und weiterhin die Perplexity. Die Vergleichsdatei
+  wird nach jedem Modell gelöscht; reicht der Platz nicht, misst BearMetal für dieses Modell nur die Perplexity.
+  `--ohne-kld` schaltet die KLD ab.
+- **Perplexity über 100 gilt als nicht aussagekräftig:** Instruct-Modelle wie Gemma 4 „it“ passen nicht zu
+  Rohtext (Werte um 16.000). Ihre Perplexity-Abweichung wird nicht mehr als auffällig gewertet, auch nicht in
+  Rangliste und Vorschlägen.
+- **Rangliste und Vorschläge nutzen die KLD:** Spalte „KLD / PPL Δ%“, Wertung `korrektheit` nach KLD, sobald
+  KLD-Läufe da sind. Der KV-Vorschlag beruht auf der KLD von Vulkan mit dem KV-Cache der models.ini.
+- **Warteschlange nennt die Bereiche:** Aufgaben-Jobs zeigen jetzt ihre Bereiche, etwa „voll · code“ und
+  „schnell · agent, anweisungen, …“. Vorher sahen zwei Jobs des Assistenten bis auf schnell/voll gleich aus, und
+  ein nötiger Code-Lauf wurde für ein Duplikat gehalten. Die Rückfrage beim Entfernen nennt den Job.
+
 ## 0.3.6 · 14.12.2026
 
 - **Korrektheit meldet fehlende Modelldateien als Fehler:** Fand der Test eine Modelldatei nicht, endete der Job
