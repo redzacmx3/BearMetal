@@ -180,3 +180,129 @@ def modelldateien(model: str, presets: dict, base: dict, live: list, info) -> di
             mit.append(name)
     return {"dateien": dateien, "gb": gb, "hf_cache": any(p.is_symlink() or "snapshots" in p.parts for p in eigene),
             "mitbenutzer": mit}
+
+
+# ---------- Papierkorb ----------
+
+AUFBEWAHREN_TAGE = 30
+
+
+def _korb(korb=None) -> pathlib.Path:
+    return pathlib.Path(korb or RESULTS / "papierkorb")
+
+
+def _wurzel(wurzel=None) -> pathlib.Path:
+    from .common import DATA
+    return pathlib.Path(wurzel or DATA)
+
+
+def _json_schreiben(pfad: pathlib.Path, daten):
+    tmp = pfad.with_name(pfad.name + ".tmp")
+    tmp.write_text(json.dumps(daten, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(tmp, pfad)
+
+
+def _csv_lesen(pfad):
+    with open(pfad, newline="", encoding="utf-8") as f:
+        r = csv.DictReader(f)
+        return list(r.fieldnames or []), list(r)
+
+
+def _csv_schreiben(pfad, felder, zeilen):
+    tmp = pfad.with_name(pfad.name + ".tmp")
+    with open(tmp, "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, felder, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(zeilen)
+    os.replace(tmp, pfad)
+
+
+def in_papierkorb(model: str, treffer: list, korb=None, wurzel=None) -> pathlib.Path:
+    """Zeilen und Bewertungen dieses Modells aus den Laufdateien nehmen und eigene Dateien verschieben; alles
+    Entfernte liegt danach mit Manifest im Papierkorb und lässt sich wiederherstellen."""
+    import datetime
+    import shutil
+    import time
+    korb, wurzel = _korb(korb), _wurzel(wurzel)
+    name = f"{datetime.datetime.now():%Y%m%d-%H%M%S}-{slug(model)}"
+    ordner, i = korb / name, 2
+    while ordner.exists():
+        ordner, i = korb / f"{name}-{i}", i + 1
+    (ordner / "dateien").mkdir(parents=True)
+    eintraege = []
+    manifest = {"model": model, "zeit": time.time(), "umfang": umfang(treffer), "eintraege": eintraege}
+    _json_schreiben(ordner / "manifest.json", manifest)  # zuerst: auch ein Abbruch hinterlässt eine Spur
+    for n, t in enumerate(treffer):
+        p, rel = t["pfad"], t["pfad"].relative_to(wurzel).as_posix()
+        if t["art"] == "zeilen":
+            d = json.loads(p.read_text(encoding="utf-8"))
+            weg = [x for x in d if isinstance(x, dict) and x.get("model") == model]
+            _json_schreiben(p, [x for x in d if x not in weg])
+            eintraege.append({"art": "zeilen", "pfad": rel, "entfernt": weg})
+        elif t["art"] == "csv":
+            felder, zeilen = _csv_lesen(p)
+            _csv_schreiben(p, felder, [z for z in zeilen if z.get("model") != model])
+            eintraege.append({"art": "csv", "pfad": rel, "felder": felder,
+                              "entfernt": [z for z in zeilen if z.get("model") == model]})
+        elif t["art"] == "bewertungen":
+            d = json.loads(p.read_text(encoding="utf-8"))
+            weg = {k: v for k, v in d.items() if k.split("|", 1)[0] == model}
+            _json_schreiben(p, {k: v for k, v in d.items() if k not in weg})
+            eintraege.append({"art": "bewertungen", "pfad": rel, "entfernt": weg})
+        else:
+            ablage = f"dateien/{n}"
+            shutil.move(str(p), str(ordner / ablage))
+            eintraege.append({"art": "datei", "pfad": rel, "ablage": ablage})
+        _json_schreiben(ordner / "manifest.json", manifest)
+    return ordner
+
+
+def wiederherstellen(ordner: pathlib.Path, wurzel=None) -> list:
+    """Entferntes zurückspielen; Zeilen und Bewertungen, die seither dazukamen, bleiben. Gibt übersprungene Pfade
+    zurück (Datei existiert schon wieder)."""
+    import shutil
+    wurzel, ordner = _wurzel(wurzel), pathlib.Path(ordner)
+    m = json.loads((ordner / "manifest.json").read_text(encoding="utf-8"))
+    uebersprungen = []
+    for e in m["eintraege"]:
+        p = wurzel / e["pfad"]
+        p.parent.mkdir(parents=True, exist_ok=True)
+        if e["art"] == "zeilen":
+            d = json.loads(p.read_text(encoding="utf-8")) if p.is_file() else []
+            _json_schreiben(p, d + e["entfernt"])
+        elif e["art"] == "csv":
+            felder, zeilen = _csv_lesen(p) if p.is_file() else (e["felder"], [])
+            _csv_schreiben(p, felder or e["felder"], zeilen + e["entfernt"])
+        elif e["art"] == "bewertungen":
+            d = json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
+            _json_schreiben(p, {**e["entfernt"], **d})
+        elif p.exists():
+            uebersprungen.append(e["pfad"])
+        else:
+            shutil.move(str(ordner / e["ablage"]), str(p))
+    shutil.rmtree(ordner)
+    return uebersprungen
+
+
+def papierkorb_liste(korb=None) -> list:
+    out = []
+    korb = _korb(korb)
+    for o in korb.iterdir() if korb.is_dir() else []:
+        try:
+            m = json.loads((o / "manifest.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        out.append({"ordner": o.name, "model": m["model"], "zeit": m["zeit"], "umfang": m["umfang"]})
+    return sorted(out, key=lambda x: -x["zeit"])
+
+
+def aufraeumen(tage: int = AUFBEWAHREN_TAGE, korb=None) -> int:
+    """Einträge im Papierkorb, die älter als `tage` sind, endgültig löschen."""
+    import shutil
+    import time
+    grenze, n = time.time() - tage * 86400, 0
+    for e in papierkorb_liste(korb):
+        if e["zeit"] < grenze:
+            shutil.rmtree(_korb(korb) / e["ordner"], ignore_errors=True)
+            n += 1
+    return n

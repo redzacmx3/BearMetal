@@ -41,7 +41,7 @@ sauber entfernen lassen: Eintrag in der models.ini, auf Wunsch seine Ergebnisse,
   Zeilen bzw. Bewertungen dieses Modells entfernen; Dateien, die nur dieses Modell betreffen (Antworten, Szenen,
   Logs, `vs_<Modell>.html`), verschieben; dazu `modellinfo/<Modell>.json` und der Schalter in `auswahl.json`.
   Vorher die Originale unter `results/papierkorb/<Zeit>-<Modell>/` mit Manifest ablegen.
-- Wiederherstellen spielt die Originale zurück (überschreibt die Laufdateien mit dem Stand vor dem Löschen).
+- Wiederherstellen fügt die entfernten Zeilen und Bewertungen wieder ein (seither neue bleiben erhalten) und verschiebt Dateien zurück; existiert eine Datei inzwischen wieder, wird sie übersprungen.
 
 ## Dem Builder überlassen
 Dateiermittlung je Eintrag (Teile, HF-Cache-Symlink und Blob), Format des Manifests, Aufräumzeitpunkt (Start von

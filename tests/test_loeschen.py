@@ -167,3 +167,56 @@ class Modelldateien(unittest.TestCase):
         self.assertEqual(sorted(x.name for x in d["dateien"]), ["N-Q4_K_M.gguf", "abc"])
         self.assertEqual(d["mitbenutzer"], ["Nanbeige - Fast", "b/N-GGUF:Q4_K_M"])
         self.assertAlmostEqual(d["gb"], 300 / 1e9)
+
+
+import time  # noqa: E402
+
+
+class Papierkorb(unittest.TestCase):
+    def setUp(self):
+        self.base = pathlib.Path(tempfile.mkdtemp())
+        self.lauf = baue_ergebnisse(self.base)
+        self.korb = self.base / "papierkorb"
+
+    def _weg(self):
+        return L.in_papierkorb("Qwen4 - Fast", L.ergebnisse("Qwen4 - Fast", self.base), self.korb, self.base)
+
+    def test_verschieben(self):
+        ordner = self._weg()
+        rows = json.loads((self.lauf / "results.json").read_text("utf-8"))
+        self.assertEqual([r["model"] for r in rows], ["Qwen4"])
+        self.assertEqual(json.loads((self.lauf / "ratings.json").read_text("utf-8")), {"Qwen4|vulkan": 5})
+        self.assertNotIn("Qwen4 - Fast", (self.lauf / "results.csv").read_text("utf-8"))
+        self.assertFalse((self.lauf / "vulkan" / "Qwen4_-_Fast.md").exists())
+        self.assertTrue((self.lauf / "vulkan" / "Qwen4.md").exists())
+        self.assertEqual(ordner.parent, self.korb)
+        m = json.loads((ordner / "manifest.json").read_text("utf-8"))
+        self.assertEqual(m["model"], "Qwen4 - Fast")
+        self.assertEqual(m["umfang"]["dateien"], 5)
+        self.assertEqual(L.papierkorb_liste(self.korb)[0]["ordner"], ordner.name)
+        self.assertIsNone(L.ergebnisse("Qwen4 - Fast", self.base) or None)
+
+    def test_wiederherstellen_behaelt_neue_zeilen(self):
+        ordner = self._weg()
+        rows = json.loads((self.lauf / "results.json").read_text("utf-8"))
+        rows.append({"model": "Gemma", "backend": "rocm"})
+        (self.lauf / "results.json").write_text(json.dumps(rows), "utf-8")
+        L.wiederherstellen(ordner, self.base)
+        rows = json.loads((self.lauf / "results.json").read_text("utf-8"))
+        self.assertEqual(sorted(r["model"] for r in rows), ["Gemma", "Qwen4", "Qwen4 - Fast"])
+        self.assertEqual(json.loads((self.lauf / "ratings.json").read_text("utf-8"))["Qwen4 - Fast|vulkan"], 4)
+        self.assertIn("Qwen4 - Fast", (self.lauf / "results.csv").read_text("utf-8"))
+        self.assertTrue((self.lauf / "vulkan" / "Qwen4_-_Fast.md").exists())
+        self.assertTrue((self.base / "aufgaben/20261214-0937/antworten/vulkan/Qwen4_-_Fast/c-1.md").exists())
+        self.assertFalse(ordner.exists())
+        self.assertEqual(L.umfang(L.ergebnisse("Qwen4 - Fast", self.base))["dateien"], 5)
+
+    def test_aufraeumen_nach_30_tagen(self):
+        alt, neu = self._weg(), None
+        m = json.loads((alt / "manifest.json").read_text("utf-8"))
+        m["zeit"] = time.time() - 31 * 86400
+        (alt / "manifest.json").write_text(json.dumps(m), "utf-8")
+        neu = L.in_papierkorb("Qwen4", L.ergebnisse("Qwen4", self.base), self.korb, self.base)
+        self.assertEqual(L.aufraeumen(30, self.korb), 1)
+        self.assertFalse(alt.exists())
+        self.assertTrue(neu.exists())
