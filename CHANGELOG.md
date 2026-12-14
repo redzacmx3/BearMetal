@@ -1,6 +1,6 @@
 # Änderungen
 
-## 0.4.0 · unveröffentlicht
+## 0.4.0 · 14.12.2026
 
 - **Modelle löschen:** Im Reiter Modelle hat jede Karte „Löschen…“. Der Dialog bietet drei Häkchen: Eintrag aus der
   models.ini entfernen (Sicherung, llama-Neustart, bei Fehlstart Sicherung zurück und nichts weiter gelöscht),
