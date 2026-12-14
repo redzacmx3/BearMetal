@@ -167,6 +167,8 @@ etwa `http://<server>:8090/aufgaben/<lauf>/results.json`.
 | viele „Token-Limit“ | Modell denkt länger als `n-predict`. Grenze erhöhen oder eine Variante ohne Thinking nutzen. |
 | „Token-Grenze: models.ini nicht lesbar“ | BearMetal findet die Datei des Containers nicht; im Docker-Betrieb fehlt meist `MODELS_DIR`. Dann gilt die Standardgrenze für alle Modelle. |
 | „Die models.ini ist nur lesbar eingebunden“ | Beim Modellordner steht `:ro`. Entfernen und den Container neu erstellen; bis dahin bietet der Import nur „Kopieren“. |
+| Lösch-Job „Fehler“: „Keine Berechtigung zum Löschen“ | Die Modelldatei gehört root (vom llama-Container heruntergeladen), BearMetal läuft ohne root. models.ini und Ergebnisse sind dann schon erledigt; die Datei auf dem Server mit `sudo rm` löschen. |
+| Lösch-Job „Fehler“: „llama läuft nach 180 s nicht wieder“ | Ohne den Eintrag startet llama nicht sauber. BearMetal hat die Sicherung zurückgespielt; Ergebnisse und Dateien sind unberührt. |
 | Import-Job „Fehler“: „erscheint nach 180 s nicht in /v1/models“ | llama-server hat den neuen Eintrag nicht angenommen (Tippfehler, unbekannte Option, Datei nicht gefunden). BearMetal hat die Sicherung zurückgespielt und llama neu gestartet; die Sicherungen liegen als `models.ini.bak-…` neben der Datei. |
 | „… ist im BearMetal-Container nicht sichtbar“ | `MODELS_DIR` bindet nur einen Teil des Modellordners ein, etwa nur den Ordner der `models.ini`. Auf den ganzen Ordner mit `hf_cache` und den Modelldateien setzen. |
 | Backend-Wechsel scheitert im Container | `LLAMA_COMPOSE_DIR` fehlt oder zeigt auf den falschen Ordner. |

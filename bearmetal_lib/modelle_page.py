@@ -14,7 +14,27 @@ CSS = (".mk .kopfzeile{display:flex;justify-content:space-between;align-items:fl
        "#neu li{padding:.25rem .3rem;border-radius:6px}#neu li button{all:unset;cursor:pointer;color:var(--cyan)}"
        "#neu li small,#neu .hinweis{color:var(--muted);font-size:.8rem}#neu label.q{display:block;margin:.1rem 0}"
        "#neu label.q.zu{color:var(--muted)}#neu textarea{width:100%;min-height:9rem;font-family:monospace;font-size:.85rem}"
-       "#neu .meldung{margin:.4rem 0;font-size:.9rem}#neu .meldung.fehler{color:var(--bad)}")
+       "#neu .meldung{margin:.4rem 0;font-size:.9rem}#neu .meldung.fehler{color:var(--bad)}"
+       ".mk button.loeschen{all:unset;cursor:pointer;color:var(--muted);font-size:.78rem}.mk button.loeschen:hover{color:var(--bad)}"
+       "#loeschdialog{max-width:34rem;border:1px solid var(--line,#444);border-radius:10px;background:var(--card,#1b1b1f);color:inherit}"
+       "#loeschdialog label{display:block;margin:.5rem 0}#loeschdialog small{color:var(--muted)}"
+       "#loeschdialog .gefahr{border:1px solid var(--bad);border-radius:8px;padding:.5rem .7rem;margin:.4rem 0 .4rem 1.6rem;color:var(--bad)}"
+       "#loeschdialog .reihe{display:flex;gap:.5rem;justify-content:flex-end;margin-top:.8rem}"
+       "#loeschdialog .meldung{font-size:.9rem;margin-top:.5rem}#loeschdialog .meldung.fehler{color:var(--bad)}"
+       "#korb td,#korb th{padding:.25rem .5rem;text-align:left}")
+
+LOESCHEN = """<dialog id=loeschdialog><h3>Löschen: <span id=l-name-anzeige></span></h3>
+<label id=l-ini-zeile><input type=checkbox id=l-ini checked> Eintrag aus der models.ini entfernen
+<br><small>Sicherung der models.ini, danach startet llama neu.</small></label>
+<label><input type=checkbox id=l-erg> Benchmark-Ergebnisse löschen<br><small id=l-erg-text></small></label>
+<label><input type=checkbox id=l-datei> Modelldatei von der SSD löschen <span id=l-datei-gb></span>
+<br><small id=l-datei-text></small></label>
+<div class=gefahr id=l-warnung hidden><b>Endgültig:</b> Die Datei kommt nicht in den Papierkorb.
+<span id=l-mit></span><span id=l-nicht-cache></span>
+<br>Zum Bestätigen den Modellnamen eintippen:<br><input id=l-name autocomplete=off style="width:100%"></div>
+<div class=meldung id=l-meldung></div>
+<div class=reihe><button onclick="$n('#loeschdialog').close()">Schließen</button>
+<button class=primary id=l-los onclick="loeschen()">Löschen</button></div></dialog>"""
 
 NEU = """<details class=card id=neu><summary>+ Modell hinzufügen</summary>
 <p class=hinweis>Sucht GGUF-Modelle auf Hugging Face. Der Eintrag wird als Job in die Warteschlange gestellt: Er wartet,
@@ -70,6 +90,47 @@ async function uebernehmen() {
   if (!r.ok) return meldung(j.error || 'Fehler', true);
   meldung(`Eingereiht: ${j.name}. Fortschritt auf der Lauf-Seite; danach füllt der Assistent die Tests.`);
 }
+let L_MODEL = '';
+function lMeldung(t, f) { const m = $n('#l-meldung'); m.textContent = t || ''; m.className = 'meldung' + (f ? ' fehler' : ''); }
+document.addEventListener('click', async e => {
+  const b = e.target.closest('button.loeschen'); if (!b) return;
+  L_MODEL = b.closest('[data-model]').dataset.model; lMeldung('Lade …');
+  $n('#l-name-anzeige').textContent = L_MODEL; $n('#l-name').value = ''; $n('#l-los').disabled = false;
+  $n('#loeschdialog').showModal();
+  try {
+    const p = await holen('/api/loeschen/plan?model=' + encodeURIComponent(L_MODEL));
+    $n('#l-ini-zeile').hidden = !p.ini; $n('#l-ini').checked = p.ini && p.schreibbar.ok; $n('#l-ini').disabled = !p.schreibbar.ok;
+    const u = p.umfang, leer = !(u.zeilen || u.bewertungen || u.dateien);
+    $n('#l-erg').checked = false; $n('#l-erg').disabled = leer;
+    $n('#l-erg-text').textContent = leer ? 'Keine Ergebnisse vorhanden.' :
+      `${u.zeilen} Zeilen und ${u.bewertungen} Bewertungen in ${u.laeufe} Läufen, ${u.dateien} Dateien. Kommen in den Papierkorb (30 Tage).`;
+    const d = p.datei; $n('#l-datei').checked = false; $n('#l-datei').disabled = !d.vorhanden || !p.schreibbar.ok;
+    $n('#l-datei-gb').textContent = d.vorhanden ? `(${d.gb.toLocaleString('de')} GB)` : '';
+    $n('#l-datei-text').textContent = d.vorhanden ? (d.hf_cache ? 'Aus dem HF-Cache, lässt sich neu herunterladen.' : '') : (d.fehler || 'Keine Datei gefunden.');
+    $n('#l-mit').textContent = d.mitbenutzer && d.mitbenutzer.length ? ` Diese Datei nutzen auch: ${d.mitbenutzer.join(', ')}. Diese Einträge funktionieren danach nicht mehr.` : '';
+    $n('#l-nicht-cache').textContent = d.vorhanden && !d.hf_cache ? ' Nicht aus dem HF-Cache: lässt sich nicht automatisch neu laden.' : '';
+    $n('#l-warnung').hidden = true;
+    lMeldung(p.schreibbar.ok ? '' : p.schreibbar.grund, !p.schreibbar.ok);
+  } catch (err) { lMeldung(err.message, true); }
+});
+document.addEventListener('change', e => { if (e.target.id === 'l-datei') $n('#l-warnung').hidden = !e.target.checked; });
+async function loeschen() {
+  const r = await fetch('/api/loeschen', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({model: L_MODEL, ini: $n('#l-ini').checked && !$n('#l-ini-zeile').hidden,
+      ergebnisse: $n('#l-erg').checked, datei: $n('#l-datei').checked, bestaetigung: $n('#l-name').value})});
+  const j = await r.json();
+  if (!r.ok) return lMeldung(j.error || 'Fehler', true);
+  $n('#l-los').disabled = true;
+  lMeldung(`Eingereiht: ${j.name}. Fortschritt auf der Lauf-Seite.`);
+}
+document.addEventListener('click', async e => {
+  const b = e.target.closest('button[data-ordner]'); if (!b) return;
+  const r = await fetch('/api/papierkorb/wiederherstellen', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ordner: b.dataset.ordner})});
+  const j = await r.json();
+  if (!r.ok) return alert(j.error || 'Fehler');
+  location.reload();
+});
 function kopieren() { navigator.clipboard.writeText($n('#text').value).then(() => meldung('In die Zwischenablage kopiert.')); }
 document.addEventListener('change', async e => {
   const c = e.target.closest('input.auswahl'); if (!c) return;
@@ -102,6 +163,7 @@ def _karte(k: dict, e: dict) -> str:
     fuss += (f"<br><a href='{modell_page.link(m)}'>Info und Einstellungen"
              + ("" if n is None else f" · <b class={'warn' if n else 'ok'}>{n} Vorschl{'äge' if n != 1 else 'ag'}</b>")
              + " →</a>")
+    fuss += " · <button class=loeschen>Löschen…</button>"
     an = e["in_auswahl"]
     schalter = (f"<label class=schalter title='In der Modellauswahl der Lauf-Seite und im Assistenten zeigen'>"
                 f"<input type=checkbox class=auswahl{' checked' if an else ''}> in Testauswahl</label>")
@@ -127,4 +189,21 @@ def page(live: list) -> str:
     if cache:
         teile.append(f"<details class=gruppe><summary><h2>Nur im HF-Cache <small>({len(cache)})</small></h2></summary>"
                      f"<div class=mk>{''.join(cache)}</div></details>")
-    return ui.page("BearMetal · Modelle", "".join(teile) + JS, "modelle", SERVE_CSS + CSS)
+    teile.append(_papierkorb())
+    return ui.page("BearMetal · Modelle", "".join(teile) + LOESCHEN + JS, "modelle", SERVE_CSS + CSS)
+
+
+def _papierkorb() -> str:
+    import datetime
+    from . import loeschen
+    liste = loeschen.papierkorb_liste()
+    if not liste:
+        return ""
+    zeilen = "".join(
+        f"<tr><td>{datetime.datetime.fromtimestamp(e['zeit']):%d.%m. %H:%M}</td><td>{html.escape(e['model'])}</td>"
+        f"<td>{e['umfang']['zeilen']} Zeilen, {e['umfang']['bewertungen']} Bewertungen, {e['umfang']['dateien']} Dateien"
+        f"</td><td><button data-ordner=\"{html.escape(e['ordner'], quote=True)}\">Wiederherstellen</button></td></tr>"
+        for e in liste)
+    return (f"<details class=gruppe id=korb><summary><h2>Papierkorb <small>({len(liste)})</small></h2></summary>"
+            f"<p class=legende>Gelöschte Ergebnisse. Einträge werden nach {loeschen.AUFBEWAHREN_TAGE} Tagen "
+            f"endgültig geleert.</p><div class=card><table>{zeilen}</table></div></details>")

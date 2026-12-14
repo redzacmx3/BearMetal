@@ -346,6 +346,54 @@ def enqueue_import(text: str, vorladen: bool) -> dict:
         return _einreihen(["import", "--datei", str(f)] + (["--vorladen"] if vorladen else []), f"import · {name}")
 
 
+def loeschen_plan(model: str) -> dict:
+    """Was ein Löschen dieses Modells umfassen würde (für den Dialog im Reiter Modelle)."""
+    from . import loeschen, modelle, modellinfo
+    eintraege = {e["model"]: e for e in modelle.alle(modelle.ini_namen(), live_models())}
+    if model not in eintraege:
+        raise ValueError("Unbekanntes Modell")
+    out = {"model": model, "ini": eintraege[model]["quelle"] == "ini", "schreibbar": import_schreibbar(),
+           "umfang": loeschen.umfang(loeschen.ergebnisse(model))}
+    try:
+        presets, base, _ = modellinfo.presets(CONFIG["container"])
+        d = loeschen.modelldateien(model, presets, base, live_models(), modellinfo.container_info(CONFIG["container"]))
+        out["datei"] = {"vorhanden": bool(d["dateien"]), "gb": round(d["gb"], 1), "hf_cache": d["hf_cache"],
+                        "mitbenutzer": d["mitbenutzer"]}
+    except Exception as e:  # Container fehlt, Datei nicht sichtbar: Datei-Häkchen bleibt aus
+        out["datei"] = {"vorhanden": False, "fehler": str(e)[:200]}
+    return out
+
+
+def enqueue_loeschen(model: str, ini: bool, ergebnisse: bool, datei: bool, bestaetigung: str) -> dict:
+    """Lösch-Job einreihen; er wartet, bis kein Test mehr läuft."""
+    from . import modelle
+    eintraege = {e["model"]: e for e in modelle.alle(modelle.ini_namen(), live_models())}
+    if model not in eintraege:
+        raise ValueError("Unbekanntes Modell")
+    if not (ini or ergebnisse or datei):
+        raise ValueError("Nichts zum Löschen gewählt")
+    if ini and eintraege[model]["quelle"] != "ini":
+        raise ValueError(f"{model} steht nicht in der models.ini")
+    if datei and bestaetigung != model:
+        raise ValueError("Zum Löschen der Modelldatei den Modellnamen genau eintippen")
+    if (ini or datei) and not import_schreibbar()["ok"]:
+        raise ValueError(import_schreibbar()["grund"])
+    with _import_lock:
+        for j in _load()["jobs"]:
+            if j["argv"][:3] == ["loeschen", "--model", model] and j["status"] in ("wartet", "läuft"):
+                raise ValueError(f"Für {model} ist schon ein Lösch-Job eingereiht")
+        argv = ["loeschen", "--model", model] + ["--ini"] * ini + ["--ergebnisse"] * ergebnisse + ["--datei"] * datei
+        return _einreihen(argv, f"löschen · {model}")
+
+
+def papierkorb_wiederherstellen(ordner: str) -> list:
+    from . import loeschen
+    if ordner not in {e["ordner"] for e in loeschen.papierkorb_liste()}:
+        raise ValueError("Unbekannter Eintrag im Papierkorb")
+    with _import_lock:
+        return loeschen.wiederherstellen(loeschen._korb() / ordner)
+
+
 def enqueue(p: dict) -> dict:
     argv = build_argv(p)
     return _einreihen(argv, "selbsttest" if p.get("selbsttest") else argv[0])

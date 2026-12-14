@@ -29,6 +29,7 @@ import http.server
 import json
 import pathlib
 import re
+import threading
 import urllib.parse
 from urllib.parse import quote
 
@@ -326,6 +327,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.send_text(200, STATUS_PAGE)
         if path.startswith("/api/hf/"):
             return self.hf_api(path, urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query))
+        if path == "/api/loeschen/plan":
+            try:
+                q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                return self.send_json(200, jobs.loeschen_plan((q.get("model") or [""])[0]))
+            except ValueError as e:
+                return self.send_json(400, {"error": str(e)})
         if path == "/api/import/schreibbar":
             return self.send_json(200, jobs.import_schreibbar())
         if path == "/api/status":
@@ -394,6 +401,20 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return self.send_json(200, jobs.enqueue_import(str(p.get("text", "")), bool(p.get("vorladen"))))
             except (ValueError, json.JSONDecodeError) as e:
                 return self.send_json(400, {"error": str(e)})
+        if self.path == "/api/loeschen":
+            try:
+                p = self.read_json()
+                return self.send_json(200, jobs.enqueue_loeschen(
+                    str(p.get("model", "")), bool(p.get("ini")), bool(p.get("ergebnisse")), bool(p.get("datei")),
+                    str(p.get("bestaetigung", ""))))
+            except (ValueError, json.JSONDecodeError) as e:
+                return self.send_json(400, {"error": str(e)})
+        if self.path == "/api/papierkorb/wiederherstellen":
+            try:
+                uebersprungen = jobs.papierkorb_wiederherstellen(str(self.read_json().get("ordner", "")))
+                return self.send_json(200, {"ok": True, "uebersprungen": uebersprungen})
+            except (ValueError, json.JSONDecodeError) as e:
+                return self.send_json(400, {"error": str(e)})
         if self.path == "/api/modelle/auswahl":
             try:
                 from . import modelle
@@ -448,6 +469,20 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.send_text(400, json.dumps({"error": str(e)}), "application/json")
 
 
+def _papierkorb_leeren():
+    """Papierkorb beim Start und danach täglich aufräumen (Einträge älter als 30 Tage)."""
+    import time
+    from . import loeschen
+    while True:
+        try:
+            n = loeschen.aufraeumen()
+            if n:
+                print(f"Papierkorb: {n} alte Einträge endgültig gelöscht", flush=True)
+        except Exception as e:
+            print(f"Papierkorb aufräumen fehlgeschlagen: {e}", flush=True)
+        time.sleep(86400)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="bearmetal serve", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -459,6 +494,7 @@ def main(argv=None):
     jobs.CONFIG.update(container=args.container, llama_port=args.llama_port)
     RESULTS.mkdir(parents=True, exist_ok=True)
     jobs.start_worker()
+    threading.Thread(target=_papierkorb_leeren, daemon=True, name="papierkorb").start()
     srv = http.server.ThreadingHTTPServer((args.bind, args.port), Handler)
     print(f"BearMetal läuft auf http://{args.bind}:{args.port}  (Strg+C beendet)")
     try:

@@ -133,6 +133,14 @@ wenige Jobs ein. Die Lauf-Seite zeigt ihn oben, nur wenn etwas fehlt; Start- und
 Auswertung liefert die Modellkarten im Reiter `/modelle` (`modelle_page.py`, `assistent.karten`): je Modell und
 Backend, welche Tests gemessen, teilweise, offen, eingereiht oder noch ohne Sterne sind.
 
+**Löschen:** `loeschen.py` entfernt einen Abschnitt aus der models.ini (Kommentare direkt darüber gehören dazu,
+alle anderen Zeilen bleiben byte-gleich), findet die Ergebnisse eines Modells (Zeilen in `results.json`,
+`summary.json`, `attempts.json`, CSV-Dateien, Bewertungen in `ratings.json`, eigene Dateien und Ordner nach
+`slug(Modell)`, Korrektheits-Logs, `modellinfo/<Modell>.json`) und die Modelldatei (alle Teile, im HF-Cache Symlink
+und Blob) samt Einträgen, die dieselbe Datei nutzen. Der Job `loeschen` ändert die models.ini wie der Import mit
+Sicherung und Rücksicherung; erst wenn llama läuft und das Modell nicht mehr anbietet, wandern Ergebnisse nach
+`results/papierkorb/<Zeit>-<Modell>/` (mit `manifest.json`) und Dateien werden gelöscht.
+
 **Modelle und Import:** `modelle.py` listet jedes Modell aus der models.ini und aus `/v1/models` (HF-Cache) und
 speichert den Schalter „in Testauswahl“ in `results/modelle/auswahl.json` (Standard: models.ini an, HF-Cache aus).
 Er wirkt auf die Modellauswahl der Lauf-Seite und den Assistenten, nicht auf Rangliste und Empfehlungen.

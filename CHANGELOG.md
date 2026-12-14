@@ -1,5 +1,15 @@
 # Änderungen
 
+## 0.4.0 · unveröffentlicht
+
+- **Modelle löschen:** Im Reiter Modelle hat jede Karte „Löschen…“. Der Dialog bietet drei Häkchen: Eintrag aus der
+  models.ini entfernen (Sicherung, llama-Neustart, bei Fehlstart Sicherung zurück und nichts weiter gelöscht),
+  Benchmark-Ergebnisse löschen (mit Umfang; sie kommen in den Papierkorb) und die Modelldatei von der SSD löschen
+  (mit Größe, roter Warnung, Namen der Einträge, die dieselbe Datei nutzen, und Bestätigung durch Eintippen des
+  Modellnamens). Ausgeführt wird als Job in der Warteschlange (`bearmetal.py loeschen`).
+- **Papierkorb:** unten im Reiter Modelle; „Wiederherstellen“ fügt Zeilen, Bewertungen und Dateien wieder ein,
+  seither neue Ergebnisse bleiben. Einträge älter als 30 Tage leert `serve` beim Start und danach täglich.
+
 ## 0.3.9 · 14.12.2026
 
 - **Neuer Reiter „Modelle“:** Die Modellkarten ziehen von „Berichte“ hierher. Gelistet ist jedes Modell aus der
