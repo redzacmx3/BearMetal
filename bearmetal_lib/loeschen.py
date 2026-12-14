@@ -306,3 +306,129 @@ def aufraeumen(tage: int = AUFBEWAHREN_TAGE, korb=None) -> int:
             shutil.rmtree(_korb(korb) / e["ordner"], ignore_errors=True)
             n += 1
     return n
+
+
+# ---------- Job ----------
+
+def _warte_weg(name, port) -> bool:
+    """True, sobald llama wieder antwortet und das Modell nicht mehr anbietet."""
+    import time
+    from . import hf_import as H
+    ende = time.time() + H.WARTEN_S
+    while True:
+        live = H._live(port)
+        if live and name not in live:
+            return True
+        if time.time() >= ende:
+            return False
+        time.sleep(3)
+
+
+def _ini_entfernen(model, ini, alt, cargs, port) -> bool:
+    """Sicherung, Abschnitt entfernen, prüfen, neu starten, warten. Bei jedem Fehler Sicherung zurück."""
+    import datetime
+    import shutil
+    from . import hf_import as H
+    from .korrektheit import load_presets
+    bak = ini.with_name(f"{ini.name}.bak-{datetime.datetime.now():%Y%m%d-%H%M%S}")
+    shutil.copy2(ini, bak)
+    ok = False
+    try:
+        roh = ini.read_bytes().decode("utf-8")
+        ini.write_bytes(abschnitt_entfernen(roh, model).encode("utf-8"))
+        print(f"[{model}] aus {ini} entfernt, Sicherung {bak.name}", flush=True)
+        neu = load_presets(ini)
+        if set(neu) != set(alt) - {model} or any(neu[k] != alt[k] for k in neu):
+            raise ValueError("Die models.ini liest sich nach dem Entfernen anders als erwartet")
+        H._neu_starten(cargs)
+        ok = _warte_weg(model, port)
+        if not ok:
+            print(f"llama läuft nach {H.WARTEN_S} s nicht wieder oder bietet {model} noch an.", flush=True)
+    except BaseException as e:  # auch Stopp (SIGINT): nichts Halbes stehen lassen
+        print(f"Entfernen fehlgeschlagen: {type(e).__name__}: {e}", flush=True)
+        ok = False
+    finally:
+        if not ok:
+            print("Sicherung wird zurückgespielt; Ergebnisse und Dateien bleiben unberührt.", flush=True)
+            ini.write_bytes(bak.read_bytes())
+            try:
+                H._neu_starten(cargs)
+            except BaseException as e:
+                print(f"llama konnte nicht neu gestartet werden ({type(e).__name__}: {e}). models.ini ist "
+                      "zurückgesetzt; Container von Hand starten.", flush=True)
+    return ok
+
+
+def _dateien_loeschen(dateien: list):
+    """GGUF-Dateien (und im HF-Cache Symlink plus Blob) löschen; leere Snapshot-Ordner mit aufräumen."""
+    import shutil
+    snapshots = set()
+    for p in sorted(dateien, key=lambda x: not x.is_symlink()):  # erst Symlinks, dann Blobs
+        if p.is_symlink():
+            snapshots.add(p.parent)
+        if p.exists() or p.is_symlink():
+            p.unlink()
+            print(f"gelöscht: {p}", flush=True)
+    for s in snapshots:
+        snaps = s.parent  # models--org--name/snapshots
+        if snaps.name == "snapshots" and not any(x.is_file() or x.is_symlink() for x in snaps.rglob("*")):
+            shutil.rmtree(snaps.parent, ignore_errors=True)  # nichts mehr verlinkt: ganzes Repo samt Blobs weg
+            print(f"leerer Cache-Ordner entfernt: {snaps.parent}", flush=True)
+
+
+def main(argv=None):
+    import argparse
+    import sys
+    from . import hf_import as H, jobs, modelle, modellinfo
+    ap = argparse.ArgumentParser(prog="bearmetal.py loeschen", description="Modell löschen")
+    ap.add_argument("--model", required=True)
+    ap.add_argument("--ini", action="store_true", help="Abschnitt aus der models.ini entfernen")
+    ap.add_argument("--ergebnisse", action="store_true", help="Ergebnisse in den Papierkorb")
+    ap.add_argument("--datei", action="store_true", help="Modelldatei von der SSD löschen")
+    ap.add_argument("--container", default=jobs.CONFIG["container"])
+    ap.add_argument("--port", type=int, default=jobs.CONFIG["llama_port"])
+    a = ap.parse_args(argv)
+    if not (a.ini or a.ergebnisse or a.datei):
+        print("Nichts gewählt.", flush=True)
+        sys.exit(1)
+    try:
+        presets, base, ini = modellinfo.presets(a.container)
+        if a.ini and a.model not in presets:
+            raise ValueError(f"[{a.model}] steht nicht in der models.ini")
+        dateien = []
+        if a.datei:
+            d = modelldateien(a.model, presets, base, H._live(a.port), modellinfo.container_info(a.container))
+            dateien = d["dateien"]
+            if not dateien:
+                raise ValueError("Keine Modelldatei gefunden")
+            print(f"Modelldatei: {d['gb']:.1f} GB" + (f", auch genutzt von: {', '.join(d['mitbenutzer'])}"
+                                                       if d["mitbenutzer"] else ""), flush=True)
+        cargs = H._compose_args(a.container) if (a.ini or a.datei) else None
+    except (ValueError, SystemExit, OSError, RuntimeError) as e:  # vor jeder Änderung
+        print(f"Abgebrochen, nichts geändert: {e}", flush=True)
+        sys.exit(1)
+    if a.ini and not _ini_entfernen(a.model, ini, presets, cargs, a.port):
+        sys.exit(1)
+    if a.ergebnisse:
+        t = ergebnisse(a.model)
+        if t:
+            ordner = in_papierkorb(a.model, t)
+            u = umfang(t)
+            print(f"Ergebnisse im Papierkorb ({ordner.name}): {u['zeilen']} Zeilen, {u['bewertungen']} Bewertungen, "
+                  f"{u['dateien']} Dateien aus {u['laeufe']} Läufen", flush=True)
+        else:
+            print("Keine Ergebnisse vorhanden.", flush=True)
+    if a.datei:
+        try:
+            _dateien_loeschen(dateien)
+        except PermissionError as e:
+            print(f"Keine Berechtigung zum Löschen: {e}. Die Datei gehört vermutlich root (vom llama-Container "
+                  "heruntergeladen); auf dem Server mit sudo löschen.", flush=True)
+            sys.exit(1)
+        if not a.ini:  # llama soll den Cache-Eintrag nicht mehr anbieten
+            try:
+                H._neu_starten(cargs)
+            except BaseException as e:
+                print(f"llama-Neustart fehlgeschlagen: {e}", flush=True)
+    modelle.vergessen(a.model)
+    print("Fertig.", flush=True)

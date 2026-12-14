@@ -220,3 +220,109 @@ class Papierkorb(unittest.TestCase):
         self.assertEqual(L.aufraeumen(30, self.korb), 1)
         self.assertFalse(alt.exists())
         self.assertTrue(neu.exists())
+
+
+from unittest import mock  # noqa: E402
+
+from bearmetal_lib import common, hf_import as H, modelle  # noqa: E402
+
+JOB_INI = "[*]\nctx-size = 8192\n\n[Qwen4]\nmodel = /models/q.gguf\n\n[Qwen4 - Fast]\nmodel = /models/q.gguf\n"
+
+
+class Job(unittest.TestCase):
+    def setUp(self):
+        self.data = pathlib.Path(tempfile.mkdtemp())
+        self.results = self.data / "results"
+        self.results.mkdir()
+        baue_ergebnisse(self.results)
+        self.ini = self.data / "models.ini"
+        self.ini.write_text(JOB_INI, "utf-8")
+        self.neu = mock.Mock()
+        self.patches = [mock.patch.dict(os.environ, {"BEARMETAL_MODELS_INI": str(self.ini)}),
+                        mock.patch.object(L, "RESULTS", self.results),
+                        mock.patch.object(common, "DATA", self.data),
+                        mock.patch.object(H, "_compose_args", lambda c: "args"),
+                        mock.patch.object(H, "_neu_starten", self.neu),
+                        mock.patch.object(H, "WARTEN_S", 0),
+                        mock.patch("time.sleep", lambda s: None)]
+        for p in self.patches:
+            p.start()
+        self.addCleanup(lambda: [p.stop() for p in self.patches])
+
+    def test_erfolg(self):
+        modelle.setzen("Qwen4 - Fast", False)
+        with mock.patch.object(H, "_live", lambda port: ["Qwen4"]):
+            L.main(["--model", "Qwen4 - Fast", "--ini", "--ergebnisse"])
+        self.assertNotIn("Fast", self.ini.read_text("utf-8"))
+        self.assertIn("[Qwen4]", self.ini.read_text("utf-8"))
+        self.assertEqual(len(list(self.data.glob("models.ini.bak-*"))), 1)
+        self.assertEqual(L.ergebnisse("Qwen4 - Fast", self.results), [])
+        self.assertEqual(len(L.papierkorb_liste(self.results / "papierkorb")), 1)
+        self.assertEqual(self.neu.call_count, 1)
+        self.assertNotIn("Qwen4 - Fast", modelle._laden())
+
+    def test_llama_kommt_nicht_hoch_nichts_geloescht(self):
+        with mock.patch.object(H, "_live", lambda port: ["Qwen4", "Qwen4 - Fast"]):
+            with self.assertRaises(SystemExit) as e:
+                L.main(["--model", "Qwen4 - Fast", "--ini", "--ergebnisse"])
+        self.assertEqual(e.exception.code, 1)
+        self.assertEqual(self.ini.read_text("utf-8"), JOB_INI)
+        self.assertEqual(L.umfang(L.ergebnisse("Qwen4 - Fast", self.results))["dateien"], 5)
+        self.assertEqual(self.neu.call_count, 2)
+
+    def test_nur_ergebnisse_ohne_neustart(self):
+        with mock.patch.object(H, "_live", lambda port: ["Qwen4", "Qwen4 - Fast"]):
+            L.main(["--model", "Qwen4 - Fast", "--ergebnisse"])
+        self.assertEqual(self.ini.read_text("utf-8"), JOB_INI)
+        self.assertEqual(self.neu.call_count, 0)
+        self.assertEqual(L.ergebnisse("Qwen4 - Fast", self.results), [])
+
+    def test_nichts_gewaehlt_oder_unbekannt(self):
+        with self.assertRaises(SystemExit):
+            L.main(["--model", "Qwen4 - Fast"])
+        with mock.patch.object(H, "_live", lambda port: []), self.assertRaises(SystemExit):
+            L.main(["--model", "Gibtsnicht", "--ini"])
+        self.assertEqual(self.ini.read_text("utf-8"), JOB_INI)
+
+
+class JobDatei(Job):
+    def setUp(self):
+        super().setUp()
+        self.m = self.data / "gguf"
+        self.m.mkdir()
+        (self.m / "solo.gguf").write_bytes(b"x" * 10)
+        self.ini.write_text(f"[*]\nctx-size = 8192\n\n[Solo]\nmodel = {(self.m / 'solo.gguf').as_posix()}\n", "utf-8")
+        p = mock.patch.dict(os.environ, {"BEARMETAL_MODELS_MAP": f"{self.data.as_posix()}={self.data.as_posix()}"})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_nur_datei(self):
+        with mock.patch.object(H, "_live", lambda port: ["Solo"]):
+            L.main(["--model", "Solo", "--datei"])
+        self.assertFalse((self.m / "solo.gguf").exists())
+        self.assertIn("[Solo]", self.ini.read_text("utf-8"))
+        self.assertEqual(self.neu.call_count, 1)
+
+    def test_datei_fehlt(self):
+        (self.m / "solo.gguf").unlink()
+        with mock.patch.object(H, "_live", lambda port: ["Solo"]), self.assertRaises(SystemExit):
+            L.main(["--model", "Solo", "--ini", "--datei"])
+        self.assertIn("[Solo]", self.ini.read_text("utf-8"))
+        self.assertEqual(self.neu.call_count, 0)
+
+    # geerbte Tests passen nicht zu dieser models.ini
+    test_erfolg = test_llama_kommt_nicht_hoch_nichts_geloescht = test_nur_ergebnisse_ohne_neustart = None
+    test_nichts_gewaehlt_oder_unbekannt = None
+
+
+class CacheLoeschen(unittest.TestCase):
+    @unittest.skipUnless(_symlinks_gehen(), "Symlinks nicht möglich (Windows ohne Recht)")
+    def test_repo_ordner_weg_wenn_leer(self):
+        repo = pathlib.Path(tempfile.mkdtemp()) / "models--b--N"
+        (repo / "blobs").mkdir(parents=True)
+        (repo / "blobs" / "abc").write_bytes(b"x")
+        snap = repo / "snapshots" / "s1"
+        snap.mkdir(parents=True)
+        os.symlink("../../blobs/abc", snap / "N.gguf")
+        L._dateien_loeschen([snap / "N.gguf", repo / "blobs" / "abc"])
+        self.assertFalse(repo.exists())

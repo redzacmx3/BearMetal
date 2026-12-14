@@ -38,9 +38,18 @@ def in_auswahl(model: str, quelle: str) -> bool:
 
 
 def setzen(model: str, an: bool) -> None:
+    _aendern(lambda d: d.__setitem__(model, bool(an)))
+
+
+def vergessen(model: str) -> None:
+    """Schalter eines gelöschten Modells entfernen."""
+    _aendern(lambda d: d.pop(model, None))
+
+
+def _aendern(f_aendern) -> None:
     with _lock:
         d = _laden()
-        d[model] = bool(an)
+        f_aendern(d)
         f = _datei()
         f.parent.mkdir(parents=True, exist_ok=True)
         tmp = f.with_suffix(".tmp")
