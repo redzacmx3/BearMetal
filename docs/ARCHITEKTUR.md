@@ -130,8 +130,17 @@ ausgenommen). Ältere Berichte bekommen beim Ausliefern die aktuelle Optik (`ui.
 (`assistent.py`, `/api/assistent`) sammelt, was den Ranglisten fehlt (Aufgaben je Profil, Lachsfang, Schreiben,
 Parcours, offene Bewertungen), zieht ab, was wartende oder laufende Jobs schon abdecken, und reiht den Rest als
 wenige Jobs ein. Die Lauf-Seite zeigt ihn oben, nur wenn etwas fehlt; Start- und Ranglistenseite verlinken ihn. Dieselbe
-Auswertung liefert die Modellkarten auf `/berichte` (`assistent.karten`): je Modell und Backend, welche Tests
-gemessen, teilweise, offen, eingereiht oder noch ohne Sterne sind.
+Auswertung liefert die Modellkarten im Reiter `/modelle` (`modelle_page.py`, `assistent.karten`): je Modell und
+Backend, welche Tests gemessen, teilweise, offen, eingereiht oder noch ohne Sterne sind.
+
+**Modelle und Import:** `modelle.py` listet jedes Modell aus der models.ini und aus `/v1/models` (HF-Cache) und
+speichert den Schalter „in Testauswahl“ in `results/modelle/auswahl.json` (Standard: models.ini an, HF-Cache aus).
+Er wirkt auf die Modellauswahl der Lauf-Seite und den Assistenten, nicht auf Rangliste und Empfehlungen.
+`hf_import.py` sucht GGUF-Repos auf huggingface.co, listet Quantisierungen mit Größe (passt, wenn höchstens 28 GiB)
+und schlägt einen Abschnitt vor (`hf=`, Kontext, MTP, Sampling aus der Modellkarte). „Übernehmen“ reiht den Befehl
+`import` als Job ein: Er wartet wie jeder Test, sichert die models.ini als `models.ini.bak-<Zeit>`, hängt den
+Abschnitt an, startet llama per compose neu und prüft 180 s lang, ob der Name in `/v1/models` erscheint; sonst
+spielt er die Sicherung zurück. Optional lädt er das Modell einmal (Download in den Cache von llama-server).
 
 **Modell-Info** (`modellinfo.py`, Seite `modell_page.py`): liest den Kopf der GGUF-Datei (eigener kleiner Leser,
 ohne Abhängigkeiten) und fragt huggingface.co nach Repo-Daten, Modellkarte und `generation_config.json` des

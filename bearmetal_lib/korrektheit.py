@@ -6,9 +6,11 @@ llama-perplexity bewertet. Gleiche Modelldatei + gleiche Einstellungen müssen a
 Rechenfehler dieses Backends, kein Zufall.
 
 Maßstab ist die KL-Divergenz (KLD) zum Referenzlauf Vulkan mit f16-KV-Cache: Der Referenzlauf speichert die
-Token-Wahrscheinlichkeiten, jeder andere Lauf vergleicht seine damit. Eine Wiederholung des Referenzlaufs misst das
-Grundrauschen des Modells (manche Modelle rechnen von Lauf zu Lauf leicht verschieden, etwa durch die
-Expertenauswahl einer MoE); auffällig ist nur, was deutlich darüber liegt. Das funktioniert auch für Instruct-Modelle,
+Token-Wahrscheinlichkeiten, jeder andere Lauf vergleicht seine damit. Bewertet wird in drei Stufen, angelehnt an
+die KLD von Quantisierungsstufen (Q4_K_M gegen unquantisiert liegt meist bei 0,02–0,03): unter 0,01 unauffällig,
+0,01–0,05 leicht, darüber deutlich. Eine Wiederholung des Referenzlaufs prüft, dass die Messung selbst
+reproduzierbar ist (Grundrauschen, normal 0); schwankt ein Modell doch, verschiebt das die Stufen nach oben.
+Das funktioniert auch für Instruct-Modelle,
 deren Perplexity auf Rohtext riesig und nicht aussagekräftig ist (z. B. Gemma 4 „it“). Die Vergleichsdatei
 (Abschnitte × Kontext/2 × Vokabular × 2 Byte, bei großem Vokabular über 10 GB) wird nach dem Modell gelöscht.
 
@@ -164,14 +166,21 @@ def resolve_model(preset: dict, info: ContainerInfo) -> str:
 
 # ---------- Messung ----------
 
-KLD_AUFFAELLIG = 0.01   # mittlere KLD; Rechenungenauigkeit zwischen Backends liegt meist unter 0,001
-RAUSCH_FAKTOR = 3       # auffällig erst ab diesem Vielfachen des Grundrauschens (Wiederholung der Referenz)
+KLD_LEICHT = 0.01      # mittlere KLD ab hier „leicht“: etwa wie eine Quantisierungsstufe
+KLD_DEUTLICH = 0.05    # ab hier „deutlich“ (und auffällig): mehr als der Schritt Q4_K_M -> unquantisiert
+RAUSCH_FAKTOR = 3      # beide Grenzen mindestens das Vielfache des Grundrauschens (Wiederholung der Referenz)
 WDH = "wiederholung"    # KV-Bezeichnung der wiederholten Referenz (Vulkan, f16)
 
 
-def kld_grenze(rauschen):
-    """Ab welcher KLD eine Zeile auffällig ist: mindestens KLD_AUFFAELLIG, bei Grundrauschen dessen Vielfaches."""
-    return max(KLD_AUFFAELLIG, RAUSCH_FAKTOR * (rauschen or 0))
+def kld_grenze(rauschen, stufe="deutlich"):
+    """Ab welcher KLD eine Zeile „leicht“ bzw. „deutlich“ abweicht, bei Grundrauschen mindestens dessen Vielfaches."""
+    return max(KLD_DEUTLICH if stufe == "deutlich" else KLD_LEICHT, RAUSCH_FAKTOR * (rauschen or 0))
+
+
+def kld_stufe(kld, rauschen=None) -> str:
+    if kld > kld_grenze(rauschen, "deutlich"):
+        return "deutlich"
+    return "leicht" if kld > kld_grenze(rauschen, "leicht") else "unauffällig"
 PPL_ROH_GRENZE = 100    # darüber passt das Modell nicht zu Rohtext (Instruct), PPL-Abweichungen sagen nichts
 
 
@@ -187,12 +196,13 @@ def parse_ausgabe(out: str) -> dict:
     m = _zahl(r"Final estimate:\s*PPL\s*=\s*([\d.]+)" + pm, out) or _zahl(r"Mean PPL\(Q\)\s*:\s*([\d.]+)" + pm, out)
     if m:
         row["ppl"], row["ppl_err"] = m
-    m = _zahl(r"Mean\s+KLD:\s*([\d.]+)" + pm, out)
+    # Rundung: bei identischen Läufen gibt llama-perplexity „-0.000000“ aus
+    m = _zahl(r"Mean\s+KLD:\s*(-?[\d.]+)" + pm, out)
     if m:
-        row["kld"], row["kld_err"] = m
-        p99 = re.search(r"99\.0%\s+KLD:\s*([\d.]+)", out)
+        row["kld"], row["kld_err"] = max(0.0, m[0]), m[1]
+        p99 = re.search(r"99\.0%\s+KLD:\s*(-?[\d.]+)", out)
         if p99:
-            row["kld_p99"] = float(p99.group(1))
+            row["kld_p99"] = max(0.0, float(p99.group(1)))
         top = _zahl(r"Same top p:\s*([\d.]+)" + pm, out)
         if top:
             row["top_gleich"] = top[0]
@@ -268,7 +278,8 @@ def compare(rows):
             wdh = next((x for x in rows if x["model"] == r["model"] and x["kv"] == WDH and "kld" in x), None)
             if wdh:
                 r["rauschen"] = wdh["kld"]
-            r["auffaellig"] = r["kld"] > kld_grenze(r.get("rauschen"))
+            r["stufe"] = kld_stufe(r["kld"], r.get("rauschen"))
+            r["auffaellig"] = r["stufe"] == "deutlich"
         elif "delta_pct" in r:
             r["auffaellig"] = abs(r["delta_pct"]) > 1.0 and not r["ppl_roh_unbrauchbar"]
 
@@ -277,7 +288,8 @@ def write_report(rows, outdir):
     (outdir / "summary.json").write_text(json.dumps(rows, indent=2, ensure_ascii=False), encoding="utf-8")
     body = ""
     for r in rows:
-        flag = "⚠ auffällig" if r.get("auffaellig") else ""
+        flag = ("⚠ deutlich" if r.get("auffaellig") and "kld" in r else "⚠ auffällig" if r.get("auffaellig") else
+                "leicht" if r.get("stufe") == "leicht" else "")
         ppl = f"{r['ppl']:.4f} ± {r['ppl_err']:.4f}" if "ppl" in r else ""
         if r.get("ppl_roh_unbrauchbar"):
             ppl += " *"
@@ -290,7 +302,9 @@ def write_report(rows, outdir):
         kvtext = "f16, Wiederholung" if r["kv"] == WDH else f"{r['kv']} ({r['ctk']})"
         cells = [r["model"], r["backend"], kvtext, kld, top, flag, ppl, delta,
                  r.get("seconds", ""), r.get("error", "")]
-        body += "<tr>" + "".join(f"<td>{html.escape(str(c))}</td>" for c in cells) + "</tr>"
+        klasse = " class=leicht" if flag == "leicht" else ""
+        body += "<tr>" + "".join(f"<td{klasse if i == 5 else ''}>{html.escape(str(c))}</td>"
+                                 for i, c in enumerate(cells)) + "</tr>"
     roh = ("<p class=muted>* Perplexity über " f"{PPL_ROH_GRENZE}: Das Modell passt nicht zu Rohtext (meist ein "
            "Instruct-Modell). Der Wert und seine Abweichung sagen nichts über die Rechengenauigkeit, maßgeblich ist "
            "die KLD.</p>") if any(r.get("ppl_roh_unbrauchbar") for r in rows) else ""
@@ -299,12 +313,14 @@ def write_report(rows, outdir):
         f"<h1>Korrektheit (KL-Divergenz)</h1><p class=muted>{datetime.datetime.now():%Y-%m-%d %H:%M} · "
         "wikitext-2 test · gleiche Datei, gleiche Einstellungen. KLD: wie stark die Token-Wahrscheinlichkeiten vom "
         "Referenzlauf (Vulkan, KV f16) abweichen; 0 = identisch. Die Wiederholung der Referenz zeigt das "
-        f"Grundrauschen des Modells; auffällig ist erst das {RAUSCH_FAKTOR}-Fache davon, mindestens {KLD_AUFFAELLIG}. "
+        f"Grundrauschen des Modells (normal 0). Unter {KLD_LEICHT} unauffällig, bis {KLD_DEUTLICH} leicht (etwa wie "
+        "eine Quantisierungsstufe), darüber deutlich. "
         "„Top gleich“: wie oft beide Läufe denselben wahrscheinlichsten Token haben.</p>"
         "<table><tr><th>Modell</th><th>Backend</th><th>KV-Cache</th><th>KLD</th><th>Top gleich</th><th></th>"
         "<th>PPL</th><th>PPL Δ zu Vulkan</th><th>Dauer s</th><th>Fehler</th></tr>"
         f"{body}</table>{roh}", "berichte",
-        "td:nth-child(6){color:var(--bad);font-weight:bold}td:last-child{color:var(--bad)}"), encoding="utf-8")
+        "td:nth-child(6){color:var(--bad);font-weight:bold}td.leicht{color:var(--muted);font-weight:normal}"
+        "td:last-child{color:var(--bad)}"), encoding="utf-8")
 
 
 def main(argv=None):
@@ -398,6 +414,8 @@ def main(argv=None):
         if kld_dir.is_dir() and not any(kld_dir.iterdir()):
             kld_dir.rmdir()
     for r in rows:
+        if r.get("stufe") == "leicht":
+            print(f"  {r['model']} {r['backend']} KV {r['kv']}: KLD {r['kld']:.5f} gegenüber Vulkan f16, leicht")
         if r.get("auffaellig"):
             wert = (f"KLD {r['kld']:.5f}" + (f" (Grundrauschen {r['rauschen']:.5f})" if r.get("rauschen") is not None
                                              else "")) if "kld" in r else f"{r['delta_pct']:+.2f} % Perplexity"

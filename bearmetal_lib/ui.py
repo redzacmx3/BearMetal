@@ -13,7 +13,8 @@ import re
 ASSETS = pathlib.Path(__file__).resolve().parent / "assets"
 ICON_URI = "data:image/png;base64," + base64.b64encode((ASSETS / "logo-64.png").read_bytes()).decode()
 
-TABS = [("empfehlung", "Empfehlung", "/"), ("rangliste", "Rangliste", "/rangliste"), ("lauf", "Lauf", "/lauf"),
+TABS = [("empfehlung", "Empfehlung", "/"), ("rangliste", "Rangliste", "/rangliste"),
+        ("modelle", "Modelle", "/modelle"), ("lauf", "Lauf", "/lauf"),
         ("berichte", "Berichte", "/berichte"), ("stats", "Statistik", "/stats"), ("status", "Status", "/status")]
 
 # Farben: dunkel (Standard) und hell. Die alten Namen (--accent, --row, --head, --star …) bleiben, damit das

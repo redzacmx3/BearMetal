@@ -22,7 +22,9 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       # Ergebnisse, eigene Fälle, Downloads, Arbeitsordner der Sandbox
       - ${BEARMETAL_DATA}:${BEARMETAL_DATA}
-      # Modelle mit models.ini und HF-Cache (Token-Grenze, Korrektheit)
-      - ${MODELS_DIR}:${MODELS_DIR}:ro
+      # Modelle mit models.ini und HF-Cache (Token-Grenze, Korrektheit, Modell-Import).
+      # Schreibbar, damit „Modell hinzufügen“ Einträge an die models.ini hängen kann (mit Sicherung);
+      # mit :ro bietet der Import nur „Kopieren“ an.
+      - ${MODELS_DIR}:${MODELS_DIR}
       # Ordner der compose.yml des llama-Containers (Backend-Wechsel)
       - ${LLAMA_COMPOSE_DIR}:${LLAMA_COMPOSE_DIR}:ro

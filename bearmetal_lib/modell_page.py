@@ -34,7 +34,9 @@ function kopieren(btn){
 
 
 def bekannte_modelle():
-    return [k["model"] for k in assistent.karten()]
+    from . import jobs, modelle
+    namen = [e["model"] for e in modelle.alle(modelle.ini_namen(), jobs.live_models())]
+    return list(dict.fromkeys(namen + [k["model"] for k in assistent.karten()]))
 
 
 def _e(x):
@@ -148,8 +150,8 @@ def _vorschlaege_html(model, info):
 
 
 def page(model):
-    from .serve import ZEICHEN  # Zeichen der Modellkarten
-    karte = next((k for k in assistent.karten() if k["model"] == model), None)
+    from .modelle_page import ZEICHEN  # Zeichen der Modellkarten
+    karte = next((k for k in assistent.karten(bekannte_modelle()) if k["model"] == model), None)
     if karte is None:
         return ui.page("Modell unbekannt", "<h1>Modell unbekannt</h1><p><a href='/berichte'>zurück zu den Berichten</a></p>",
                        "berichte")

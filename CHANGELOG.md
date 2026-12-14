@@ -1,5 +1,23 @@
 # Änderungen
 
+## 0.3.9 · 14.12.2026
+
+- **Neuer Reiter „Modelle“:** Die Modellkarten ziehen von „Berichte“ hierher. Gelistet ist jedes Modell aus der
+  models.ini und aus `/v1/models` (HF-Cache, eigene Gruppe), auch ohne Tests; bisher fehlten ungetestete Modelle.
+  Je Modell ein Schalter „in Testauswahl“ (Standard: models.ini an, HF-Cache aus) für Lauf-Seite und Assistent.
+- **Modell hinzufügen:** Suche auf Hugging Face (nur GGUF), Quantisierungen mit Größe und „passt in 32 GB“,
+  vorgeschlagener Eintrag zum Anpassen. „Übernehmen“ reiht einen Import-Job ein: Sicherung der models.ini, Abschnitt
+  anhängen, llama neu starten, bei Fehlstart Sicherung zurück; optional vorladen. Braucht `MODELS_DIR` ohne `:ro`
+  (deploy/compose.yml angepasst), sonst nur „Kopieren“.
+- **Assistent:** schlägt Tests auch für Modelle der Testauswahl vor, die noch gar keine Ergebnisse haben.
+
+- **Korrektheit liest „-0.000000“:** Bei identischen Läufen gibt llama-perplexity eine negative Null als KLD aus.
+  BearMetal hielt die Wiederholung dann für gescheitert (Inkling, Gemma). Jetzt zählt sie als 0.
+- **KLD in drei Stufen:** Die Wiederholung zeigte bei allen Modellen ein Grundrauschen von 0; die Abweichungen sind
+  also echt. Statt einer harten Grenze gilt jetzt: unter 0,01 unauffällig, 0,01 bis 0,05 leicht (etwa wie eine
+  Quantisierungsstufe, grau im Bericht), darüber deutlich (rot, auffällig). Qwen4 (um 0,02) ist damit „leicht“,
+  Gemma (0,13 bis 0,32) „deutlich“. Der KV-Vorschlag erscheint nur bei „deutlich“.
+
 ## 0.3.8 · 14.12.2026
 
 - **Korrektheit misst das Grundrauschen:** Die Referenz (Vulkan, f16) läuft gleich ein zweites Mal. Die KLD

@@ -65,7 +65,7 @@ In der `.env`:
 | Variable | Bedeutung |
 |---|---|
 | `BEARMETAL_DATA` | Datenordner auf dem Host: `results/`, `eigene/`, Downloads, Arbeitsordner der Sandbox |
-| `MODELS_DIR` | Modellordner des llama-Containers (mit `models.ini` und `hf_cache`) |
+| `MODELS_DIR` | Modellordner des llama-Containers (mit `models.ini` und `hf_cache`). Ohne `:ro` einbinden, damit „Modell hinzufügen“ in die `models.ini` schreiben kann |
 | `LLAMA_COMPOSE_DIR` | Ordner der Compose-Datei des llama-Containers, siehe unten |
 | `BEARMETAL_UID` / `BEARMETAL_GID` | Besitzer neuer Dateien (`id -u`, `id -g`), damit nichts root gehört |
 | `BEARMETAL_TAG` | `latest` oder ein fester Stand wie `0.2.0` |
@@ -166,6 +166,8 @@ etwa `http://<server>:8090/aufgaben/<lauf>/results.json`.
 | „zu lang“ im Kontext-Bericht | `ctx-size` des Presets kleiner als die Stufe. In der `models.ini` erhöhen, wenn VRAM frei ist. |
 | viele „Token-Limit“ | Modell denkt länger als `n-predict`. Grenze erhöhen oder eine Variante ohne Thinking nutzen. |
 | „Token-Grenze: models.ini nicht lesbar“ | BearMetal findet die Datei des Containers nicht; im Docker-Betrieb fehlt meist `MODELS_DIR`. Dann gilt die Standardgrenze für alle Modelle. |
+| „Die models.ini ist nur lesbar eingebunden“ | Beim Modellordner steht `:ro`. Entfernen und den Container neu erstellen; bis dahin bietet der Import nur „Kopieren“. |
+| Import-Job „Fehler“: „erscheint nach 180 s nicht in /v1/models“ | llama-server hat den neuen Eintrag nicht angenommen (Tippfehler, unbekannte Option, Datei nicht gefunden). BearMetal hat die Sicherung zurückgespielt und llama neu gestartet; die Sicherungen liegen als `models.ini.bak-…` neben der Datei. |
 | „… ist im BearMetal-Container nicht sichtbar“ | `MODELS_DIR` bindet nur einen Teil des Modellordners ein, etwa nur den Ordner der `models.ini`. Auf den ganzen Ordner mit `hf_cache` und den Modelldateien setzen. |
 | Backend-Wechsel scheitert im Container | `LLAMA_COMPOSE_DIR` fehlt oder zeigt auf den falschen Ordner. |
 | Sandbox-Fehler im Container, Dateien „nicht gefunden“ | `BEARMETAL_DATA` ist nicht unter demselben Pfad eingebunden wie auf dem Host. |

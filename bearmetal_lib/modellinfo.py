@@ -417,7 +417,7 @@ def vorschlaege(model, info, container="llamav2") -> list:
             neu = "q8_0" if kv["typ"] == "q4_0" else "f16"
             rausch = (f" (Grundrauschen des Modells {kv['rauschen']:.4f})" if kv.get("rauschen") is not None else "")
             wert = (f"weichen die Token-Wahrscheinlichkeiten um KLD {kv['kld']:.4f} von f16 ab{rausch}. Ab etwa "
-                    f"{K.kld_grenze(kv.get('rauschen')):.3f} ist der Verlust messbar" if "kld" in kv else
+                    f"{K.kld_grenze(kv.get('rauschen')):.2f} gilt das als deutlich, mehr als eine Quantisierungsstufe" if "kld" in kv else
                     f"liegt die Perplexity {kv['delta']:+.2f} % über f16. Ab etwa 1 % ist der Verlust spürbar")
             out.append({"art": "kv", "titel": f"KV-Cache kostet Genauigkeit ({b})",
                         "text": f"Mit {kv['typ']} {wert}; mehr Genauigkeit kostet VRAM.",

@@ -200,7 +200,8 @@ def berichte() -> str:
         job = "Kein Job aktiv" + (f" · {wait} wartend" if wait else "") + (" · Warteschlange angehalten" if q["angehalten"] else "")
     parts = ["<h1>Berichte</h1>"
              f"<div class=card><a href='/lauf'><b>Lauf und Warteschlange</b></a> · {job}</div>",
-             _modellkarten(),
+             "<p class=legende>Teststand je Modell und Schalter für die Testauswahl: Reiter "
+             "<a href='/modelle'>Modelle</a>.</p>",
              "<h2>Läufe</h2><div class=runs>"]
     for kind, title in (("aufgaben", "Aufgaben"), ("lachsfang", "Lachsfang"), ("schreiben", "Schreiben"),
                         ("parcours", "Parcours"),
@@ -240,42 +241,8 @@ def berichte() -> str:
     return ui.page("BearMetal · Berichte", "".join(parts), "berichte", SERVE_CSS)
 
 
+REPO_RE = re.compile(r"[\w.-]{1,96}/[\w.-]{1,96}")
 KURZ = 5  # Läufe je Liste, ältere auf Knopfdruck
-ZEICHEN = {"ok": "✓", "geteilt": "✓", "teil": "◐", "offen": "○", "wartet": "⏳", "bewerten": "★"}
-
-
-def _modellkarten() -> str:
-    """Je Modell eine Karte: welche Tests je Backend gelaufen sind und was noch fehlt."""
-    from . import assistent, modell_page
-    karten = assistent.karten()
-    if not karten:
-        return ""
-    out = []
-    for k in karten:
-        kopf = "".join(f"<th>{html.escape(b)}</th>" for b in k["backends"])
-        zeilen = "".join(
-            f"<tr{'' if r['wichtig'] else ' class=neben'}><td>{html.escape(r['titel'])}"
-            f"{'' if r['wichtig'] else ' <small>(optional)</small>'}</td>"
-            + "".join(f"<td><span class='z {z['s']}' title='{html.escape(z['info'], quote=True)}'>{ZEICHEN[z['s']]}</span></td>"
-                      for z in r["zellen"]) + "</tr>" for r in k["zeilen"])
-        if k["luecken"]:
-            fuss = "<a href='/lauf#assistent'>Lücken füllen →</a>"
-        elif k["bewerten"]:
-            fuss = "<span class=warn>Sterne fehlen noch</span>"
-        else:
-            fuss = "<span class=ok>alles für die Rangliste gemessen</span>"
-        n = modell_page.anzahl_vorschlaege(k["model"])
-        fuss += (f"<br><a href='{modell_page.link(k['model'])}'>Info und Einstellungen"
-                 + ("" if n is None else f" · <b class={'warn' if n else 'ok'}>{n} Vorschl{'äge' if n != 1 else 'ag'}</b>")
-                 + " →</a>")
-        out.append(f"<div class=card><h3><a href='{modell_page.link(k['model'])}'>{html.escape(k['model'])}</a></h3>"
-                   f"<div class=fort>{k['fertig']} von {k['gesamt']} Pflichttests</div>"
-                   f"<table><tr><th></th>{kopf}</tr>{zeilen}</table><div class=fuss>{fuss}</div></div>")
-    return ("<h2>Modelle</h2><p class=legende>✓ gemessen · ◐ teilweise · ○ fehlt · ⏳ eingereiht · ★ Sterne fehlen. "
-            "Mit der Maus auf ein Zeichen zeigen, um Einzelheiten zu sehen.</p>"
-            f"<div class=mk>{''.join(out)}</div>")
-
-
 def ranking_page(query: str) -> str:
     q = urllib.parse.parse_qs(query)
     argv = []
@@ -331,6 +298,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.send_text(200, start.page())
         if path.rstrip("/") == "/berichte":
             return self.send_text(200, berichte())
+        if path.rstrip("/") == "/modelle":
+            from . import modelle_page
+            return self.send_text(200, modelle_page.page(jobs.live_models()))
         m = re.fullmatch(r"/assets/([a-z0-9-]+\.(webp|png))", path)
         if m:
             f = ui.ASSETS / m.group(1)
@@ -354,6 +324,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.send_text(200, LAUF_PAGE)
         if path.rstrip("/") == "/status":
             return self.send_text(200, STATUS_PAGE)
+        if path.startswith("/api/hf/"):
+            return self.hf_api(path, urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query))
+        if path == "/api/import/schreibbar":
+            return self.send_json(200, jobs.import_schreibbar())
         if path == "/api/status":
             return self.send_json(200, jobs.status())
         if path == "/api/assistent":
@@ -378,6 +352,27 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.send_text(200, ui.inject(f.read_text(encoding="utf-8", errors="replace"), "berichte"))
         return super().do_GET()
 
+    def hf_api(self, path, q):
+        from . import hf_import, modelle
+        arg = {k: (v or [""])[0] for k, v in q.items()}
+        repo = arg.get("repo", "")
+        try:
+            if path != "/api/hf/suche" and not REPO_RE.fullmatch(repo):
+                raise ValueError("Ungültiges Repo")
+            if path == "/api/hf/suche":
+                return self.send_json(200, hf_import.suche(arg.get("q", "")[:100]))
+            if path == "/api/hf/quants":
+                return self.send_json(200, hf_import.quantisierungen(repo))
+            if path == "/api/hf/vorschlag":
+                vorhanden = [e["model"] for e in modelle.alle(modelle.ini_namen(), jobs.live_models())]
+                v = hf_import.vorschlag(repo, arg.get("quant", ""), vorhanden)
+                return self.send_json(200, dict(v, text=hf_import.abschnitt(v["name"], v["zeilen"])))
+            return self.send_json(404, {"error": "unbekannt"})
+        except ValueError as e:
+            return self.send_json(400, {"error": str(e)})
+        except Exception as e:  # unerwartete Antwort von Hugging Face: lesbare Meldung statt leerer Antwort
+            return self.send_json(502, {"error": f"Antwort von Hugging Face nicht verwertbar ({type(e).__name__})"})
+
     def do_POST(self):
         if self.path in ("/api/job", "/api/job/stop", "/api/job/move", "/api/queue/pause"):
             try:
@@ -391,6 +386,23 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 else:
                     jobs.pause(bool(p.get("an")))
                 return self.send_json(200, jobs.queue_view())
+            except (ValueError, json.JSONDecodeError) as e:
+                return self.send_json(400, {"error": str(e)})
+        if self.path == "/api/import":
+            try:
+                p = self.read_json()
+                return self.send_json(200, jobs.enqueue_import(str(p.get("text", "")), bool(p.get("vorladen"))))
+            except (ValueError, json.JSONDecodeError) as e:
+                return self.send_json(400, {"error": str(e)})
+        if self.path == "/api/modelle/auswahl":
+            try:
+                from . import modelle
+                p = self.read_json()
+                model = str(p.get("model", ""))
+                if model not in {e["model"] for e in modelle.alle(modelle.ini_namen(), jobs.live_models())}:
+                    raise ValueError("Unbekanntes Modell")
+                modelle.setzen(model, bool(p.get("an")))
+                return self.send_json(200, {"ok": True})
             except (ValueError, json.JSONDecodeError) as e:
                 return self.send_json(400, {"error": str(e)})
         if self.path == "/api/modellinfo":

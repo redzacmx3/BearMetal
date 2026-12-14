@@ -121,9 +121,21 @@ def plan() -> dict:
     unv_s, pb_s = list(R.UNVOLLSTAENDIG), dict(R.PROFIL_BEREICHE)
     entries = R.collect(profil=None)  # alle Kombinationen, die überhaupt Daten haben
     combos = sorted({(e["model"], e["backend"]) for e in entries} | {(m, b) for m, b, _ in unv_s})
+    from . import modelle as MO
+    auswahl = MO.testauswahl(jobs.live_models())  # None: models.ini und llama nicht lesbar -> nicht filtern
+    erlaubt = set(auswahl or [])
+    neu = sorted(erlaubt - {m for m, _ in combos})  # in der Testauswahl, aber noch ohne jedes Ergebnis
+    combos = sorted(set(combos) | {(m, b) for m in neu for b in ("vulkan", "rocm")})
     modelle = sorted({m for m, _ in combos})
 
     luecken = defaultdict(list)
+    for m in neu:  # Schnell-Rangliste: alle Bereiche, je mit dem Profil, das sie dort wertet
+        for b in ("vulkan", "rocm"):
+            for prof in ("schnell", "voll"):
+                rest = [x for x in (A.BEREICHE if not pb_s else [x for x in pb_s if pb_s[x] == prof])
+                        if (pb_s.get(x, "schnell") == prof) and ("aufgaben", prof, m, b, x) not in gedeckt]
+                if rest:
+                    luecken["schnell"].append((m, b, rest, prof))
     # Schnell: genau das, was der Rangliste fehlt, je Bereich mit dem Profil, das die Rangliste dort wertet
     for m, b, fehlt in unv_s:
         for prof in ("schnell", "voll"):
@@ -158,6 +170,10 @@ def plan() -> dict:
             bewertung.append({"test": kind, "anzahl": sum(offen.values()), "link": link,
                               "eintraege": [f"{m} | {b}" for m, b in sorted(offen)]})
 
+    if auswahl is not None:
+        luecken = {k: [x for x in v if x[0] in erlaubt] for k, v in luecken.items()}
+        bewertung = [dict(x, eintraege=[e for e in x["eintraege"] if e.split(" | ")[0] in erlaubt]) for x in bewertung]
+        bewertung = [dict(x, anzahl=len(x["eintraege"])) for x in bewertung if x["eintraege"]]
     kategorien = []
     for key, titel, text, empfohlen in KATEGORIEN:
         lk = luecken.get(key, [])
@@ -212,9 +228,10 @@ def _korrektheit() -> set:
     return out
 
 
-def karten() -> list:
+def karten(modelle=None) -> list:
     """Je Modell: welche Tests je Backend gelaufen, teilweise, offen, eingereiht oder noch zu bewerten sind.
-    Zellen: {"s": ok|teil|offen|wartet|bewerten|geteilt, "info": Text}."""
+    Zellen: {"s": ok|teil|offen|wartet|bewerten|geteilt, "info": Text}. `modelle`: diese Modelle bekommen auch
+    ohne Ergebnisse eine Karte (beide Backends, alles offen)."""
     gedeckt = _gedeckt()
     stand = _aufgaben_stand()
     R.collect(profil="schnell")
@@ -229,7 +246,7 @@ def karten() -> list:
     pc, ko = _parcours(), _korrektheit()
 
     def aufgaben(m, b, profil):
-        soll = noetig[profil]
+        soll = noetig[profil] or {x: profil for x in A.BEREICHE}  # noch gar keine Aufgaben-Ergebnisse
         have = [x for x, p in soll.items() if (m, b, x, p) in stand]
         fehlt = [x for x in soll if x not in have]
         if not fehlt:
@@ -248,8 +265,8 @@ def karten() -> list:
         return {"s": "offen", "info": "noch nicht gelaufen"}
 
     out = []
-    for m in sorted({m for m, _ in combos}, key=str.lower):
-        bs = [b for b in ("vulkan", "rocm") if (m, b) in combos]
+    for m in sorted({m for m, _ in combos} | set(modelle or []), key=str.lower):
+        bs = [b for b in ("vulkan", "rocm") if (m, b) in combos] or ["vulkan", "rocm"]
         zeilen = []
         for key, titel, wichtig in TESTS:
             zellen = []

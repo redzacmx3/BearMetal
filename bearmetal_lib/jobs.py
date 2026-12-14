@@ -60,6 +60,23 @@ def _docker(*args):
         return 124, "docker antwortet nicht"
 
 
+_live = (0.0, [])
+
+
+def live_models() -> list:
+    """Modellnamen aus /v1/models (30 s zwischengespeichert); leer, wenn llama-server nicht erreichbar ist."""
+    global _live
+    if time.time() - _live[0] < 30:
+        return _live[1]
+    try:
+        _, body = _get(f"http://127.0.0.1:{CONFIG['llama_port']}/v1/models")
+        ids = [m["id"] for m in json.loads(body).get("data", []) if "id" in m]
+    except Exception:
+        ids = []
+    _live = (time.time(), ids)
+    return ids
+
+
 def status() -> dict:
     base = f"http://127.0.0.1:{CONFIG['llama_port']}"
     s = {"version": __version__, "llama": {"url": base}, "docker": {}, "gpu": {}, "sandbox": {}, "models": []}
@@ -105,7 +122,10 @@ def status() -> dict:
         s["gpu"] = {"ok": True, "text": f"VRAM {used / 1024:.1f} / {total / 1024:.1f} GB belegt"}
     except (SystemExit, OSError) as e:
         s["gpu"] = {"ok": False, "text": f"keine AMD-GPU lesbar ({e})"}
-    known = list(dict.fromkeys(s["models"] + DEFAULT_MODELS))
+    from . import modelle
+    known = modelle.testauswahl(s["models"])
+    if known is None:  # weder models.ini noch llama-server lesbar
+        known = list(dict.fromkeys(s["models"] + DEFAULT_MODELS))
     s["auswahl"] = {"models": known, "backends": ["vulkan", "rocm"], "profile": list(A.PROFILES),
                     "bereiche": A.bereiche_alle(), "standard": A.BEREICHE, "befehle": BEFEHLE, "saetze": SAETZE, "max_tokens": MAX_TOKENS,
                     "versionen": A.VERSIONEN}
@@ -293,16 +313,52 @@ def start_worker():
     threading.Thread(target=_worker, daemon=True, name="warteschlange").start()
 
 
+_import_lock = threading.Lock()
+
+
+def import_schreibbar() -> dict:
+    """Darf BearMetal die models.ini schreiben? (Im Docker-Betrieb: MODELS_DIR ohne :ro)"""
+    from . import modellinfo
+    try:
+        f = modellinfo.presets(CONFIG["container"])[2]
+    except Exception as e:
+        return {"ok": False, "datei": "", "grund": f"models.ini nicht lesbar ({str(e)[:100]})"}
+    ok = os.access(f, os.W_OK) and os.access(f.parent, os.W_OK)
+    return {"ok": ok, "datei": str(f), "grund": "" if ok else "Die models.ini ist nur lesbar eingebunden. In Dockhand "
+            "beim Modellordner (MODELS_DIR) das :ro entfernen und den Container neu erstellen."}
+
+
+def enqueue_import(text: str, vorladen: bool) -> dict:
+    """Import-Job einreihen: Entwurf prüfen und ablegen; der Job hängt ihn an, wenn kein Test mehr läuft."""
+    from . import hf_import, modelle
+    if not import_schreibbar()["ok"]:
+        raise ValueError(import_schreibbar()["grund"])
+    import uuid
+    vorhanden = [e["model"] for e in modelle.alle(modelle.ini_namen(), live_models())]
+    with _import_lock:  # Prüfen, Ablegen und Einreihen am Stück, sonst rutschen zwei gleiche Namen durch
+        for j in _load()["jobs"]:  # noch wartende Importe zählen als vorhanden
+            if j["argv"][0] == "import" and j["status"] in ("wartet", "läuft"):
+                vorhanden.append(j.get("name", "").removeprefix("import · "))
+        name = hf_import.pruefen(text, vorhanden)
+        f = RESULTS / "modelle" / "import" / f"{datetime.datetime.now():%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:8]}.ini"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text.strip("\n") + "\n", encoding="utf-8")
+        return _einreihen(["import", "--datei", str(f)] + (["--vorladen"] if vorladen else []), f"import · {name}")
+
+
 def enqueue(p: dict) -> dict:
     argv = build_argv(p)
+    return _einreihen(argv, "selbsttest" if p.get("selbsttest") else argv[0])
+
+
+def _einreihen(argv: list, name: str) -> dict:
     with _lock:
         st = _load()
         jid = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
         while any(j["id"] == jid for j in st["jobs"]):
             jid += "x"
-        name = "selbsttest" if p.get("selbsttest") else argv[0]
         j = {"id": jid, "argv": argv, "name": name, "status": "wartet", "erstellt": time.time(),
-             "log": f"{jid}-{name}.log"}
+             "log": f"{jid}-{argv[0] if argv[0] == 'import' else name}.log"}
         st["jobs"].append(j)
         alte = [x for x in st["jobs"] if x["status"] in FERTIG]
         if len(alte) > 50:  # nur die letzten 50 beendeten behalten

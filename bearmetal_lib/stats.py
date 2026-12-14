@@ -171,7 +171,7 @@ def render_text(d) -> str:
                 delta = (f"KLD {r['kld']:.5f}" if "kld" in r else "KLD-Referenz" if r.get("kld_ref") else
                          f"{r['delta_pct']:+.2f} %" if "delta_pct" in r else "Referenz")
                 out.append(f"  {r['model'][:22]:22s} {r['backend']:7s} KV {r['kv']:7s} PPL {r['ppl']:.4f}  {delta}"
-                           + ("  ⚠ auffällig" if r.get("auffaellig") else ""))
+                           + ("  ⚠ auffällig" if r.get("auffaellig") else "  leicht" if r.get("stufe") == "leicht" else ""))
     run, rows = d["parcours"]
     if rows:
         out += ["", f"Parcours (Lauf {run}, Referenz {rows[0].get('reference', '')} = 1000)"]
@@ -215,7 +215,8 @@ def render_html(d) -> str:
             row([r["model"], r["backend"], r["kv"], f"{r['ppl']:.4f}" + (f" ± {r['ppl_err']:.4f}" if r.get("ppl_err") is not None else ""),
                  f"{r['kld']:.5f}" if "kld" in r else "Referenz" if r.get("kld_ref") else "–",
                  f"{r['delta_pct']:+.2f} %" if "delta_pct" in r else "Referenz",
-                 "⚠ auffällig" if r.get("auffaellig") else ""]) for r in rows if "ppl" in r)
+                 "⚠ auffällig" if r.get("auffaellig") else "leicht" if r.get("stufe") == "leicht" else ""])
+            for r in rows if "ppl" in r)
         parts.append(f"<h2>Korrektheit (Lauf {run})</h2><table><tr><th>Modell</th><th>Backend</th><th>KV</th>"
                      f"<th>PPL</th><th>KLD zu Vulkan f16</th><th>PPL Δ zu Vulkan</th><th></th></tr>{body}</table>")
     run, rows = d["parcours"]

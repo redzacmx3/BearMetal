@@ -109,10 +109,18 @@ speichert für jeden Token die Wahrscheinlichkeiten aller Tokens, jeder andere L
 - **ROCm mit f16:** reiner Unterschied der Backends.
 - **ROCm mit KV wie in der models.ini:** beides zusammen, so wie im Alltag.
 
-Gleich nach der Referenz läuft sie ein zweites Mal. Diese Wiederholung zeigt das **Grundrauschen** des Modells:
-Manche Modelle rechnen von Lauf zu Lauf leicht verschieden, etwa durch die Expertenauswahl einer MoE (Qwen4 liegt
-bei rund 0,02, Inkling-2-Mini bei 0,003). Auffällig ist eine mittlere KLD erst ab dem Dreifachen des
-Grundrauschens, mindestens aber ab 0,01. Ältere Läufe ohne Wiederholung gelten ab 0,01 als auffällig.
+Bewertet wird in drei Stufen, angelehnt an die KLD von Quantisierungsstufen (Q4_K_M gegen unquantisiert liegt
+meist bei 0,02 bis 0,03):
+
+| mittlere KLD | Stufe | Beispiel (14.12.2026) |
+|---|---|---|
+| unter 0,01 | unauffällig | Inkling-2-Mini, alle Kombinationen um 0,003 |
+| 0,01 bis 0,05 | leicht, etwa wie eine Quantisierungsstufe | Qwen4, ROCm und q8_0-KV um 0,02 |
+| über 0,05 | deutlich (auffällig) | Gemma 4 31B: q8_0-KV 0,13, ROCm 0,31 |
+
+Gleich nach der Referenz läuft sie ein zweites Mal. Diese Wiederholung prüft, dass die Messung reproduzierbar ist
+(**Grundrauschen**, bisher bei allen Modellen 0). Schwankt ein Modell doch, gelten beide Grenzen mindestens als
+das Dreifache davon. Ältere Läufe ohne Stufe gelten ab 0,01 als auffällig.
 „Top gleich“ zeigt, wie oft beide Läufe denselben wahrscheinlichsten Token haben.
 
 Die Perplexity selbst steht weiter im Bericht. Sie taugt aber nur bei Modellen, die Rohtext gut fortsetzen.
