@@ -238,6 +238,22 @@ def berichte() -> str:
                 f"{len(runs) - KURZ} ältere anzeigen</button>") if len(runs) > KURZ else ""
         parts.append(f"<details class=card><summary><h2>{title}</h2><small>{len(runs)} Läufe · zuletzt "
                      f"{_run_label(runs[0].name)}</small></summary><ul>{''.join(items)}</ul>{mehr}</details>")
+    from . import vergleich
+    vgl = vergleich.liste()
+    if vgl:
+        items = []
+        for i, b in enumerate(vgl):
+            titel = vergleich.EINSTELLUNGEN.get(b.get("einstellung"), {}).get("titel", b.get("einstellung"))
+            grund = (b.get("sieger") or {}).get("grund", "")
+            items.append(f"<li{' class=alt' if i >= KURZ else ''}><a href='/vergleich/{html.escape(b['ordner'])}/index.html'>"
+                         f"{_run_label(b['ordner'][:13])}</a><small>{html.escape(str(b.get('model')))} · "
+                         f"{html.escape(str(titel))}{' · gestoppt' if b.get('gestoppt') else ''} · "
+                         f"{html.escape(grund)}</small></li>")
+        mehr = (f"<button class=mehr onclick=\"const u=this.previousElementSibling;u.classList.toggle('zeige-alle');"
+                f"this.textContent=u.classList.contains('zeige-alle')?'weniger anzeigen':'{len(vgl) - KURZ} ältere anzeigen'\">"
+                f"{len(vgl) - KURZ} ältere anzeigen</button>") if len(vgl) > KURZ else ""
+        parts.append(f"<details class=card><summary><h2>Vergleiche</h2><small>{len(vgl)} Vergleiche · zuletzt "
+                     f"{_run_label(vgl[0]['ordner'][:13])}</small></summary><ul>{''.join(items)}</ul>{mehr}</details>")
     parts.append("</div>")
     return ui.page("BearMetal · Berichte", "".join(parts), "berichte", SERVE_CSS)
 

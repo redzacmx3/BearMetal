@@ -1,5 +1,26 @@
 # Änderungen
 
+## 0.5.0 · unveröffentlicht
+
+**Einstellungen vergleichen (Stufe 3):** Auf der Modellseite „Einstellungen vergleichen…“ misst mehrere Werte einer
+Einstellung gegen die jetzige, in einem einzigen Job.
+
+- **Einstellungen:** Batch-Größe (`ubatch-size` und `batch-size` gemeinsam), Kontext, MTP an/aus und Entwurfslänge
+  (nur mit `spec-type`) messen nur Tempo und Speicher (kurzer Parcours); KV-Cache, temp, top-p, top-k, Denkaufwand und
+  Thinking an/aus zusätzlich Aufgaben „schnell“ (Code auf Wunsch). 1–4 Werte, BearMetal schlägt passende vor; beim
+  Kontext nur Größen, die laut VRAM-Hochrechnung passen.
+- **Ablauf:** Die jetzige Einstellung läuft als Referenz mit. Jede Variante bekommt vorübergehend einen Eintrag
+  `<Modell> · Test N` in der models.ini (mit Sicherung und llama-Neustart), danach ist die Datei wieder wie vorher.
+  Varianten, die doppelt so lange brauchen wie die Referenz (mindestens 15 Minuten), werden abgebrochen; Stopp räumt
+  auf und schreibt den Bericht mit den fertigen Varianten. Liegengebliebene Testeinträge (etwa nach Stromausfall)
+  entfernt ein Aufräum-Job beim nächsten Start.
+- **Auswertung:** Tabelle je Backend mit Tempo, Einlesen, Antwortzeit, VRAM, Energie und Sternen. Unter 5 % Abstand
+  (bei Sternen innerhalb der Streuung) gilt als gleichauf; ein Sieger muss auf allen Backends klar besser sein, sonst
+  rät BearMetal, die jetzige Einstellung zu behalten. Beim Kontext gewinnt der größte, der ohne Abbruch passt.
+- **Bericht:** Liste „Vergleiche“ im Reiter Berichte, „Letzte Vergleiche“ auf der Modellseite mit „Übernehmen“ für
+  den Sieger. Die Messungen der Testvarianten erscheinen nie in Rangliste oder Statistik.
+- **Befehl:** `bearmetal.py vergleichen` (siehe README).
+
 ## 0.4.4 · 15.12.2026
 
 Befunde aus einem Review der Module, die Dateien schreiben oder löschen und llama neu starten:

@@ -39,6 +39,43 @@ function kopieren(btn){
     ()=>{const r=document.createRange();r.selectNodeContents(btn.previousElementSibling);
          const s=getSelection();s.removeAllRanges();s.addRange(r);btn.textContent='markiert, Strg+C'});
 }
+let vgModel='';
+async function vgLaden(einstellung){
+  const q=new URLSearchParams({model:vgModel}); if(einstellung) q.set('einstellung',einstellung);
+  const r=await fetch('/api/vergleich/plan?'+q); const p=await r.json().catch(()=>({error:r.statusText}));
+  if(!r.ok){alert(p.error||'Fehler');return}
+  const sel=document.getElementById('vg-einst');
+  sel.innerHTML=p.verfuegbar.map(v=>`<option value="${v.key}"${v.key===p.einstellung?' selected':''}>${v.titel}${v.art==='qualitaet'?' (Qualität)':''}</option>`).join('');
+  document.getElementById('vg-werte').value=p.werte.join(', ');
+  document.getElementById('vg-jetzt').textContent=p.jetzt==null?'nicht gesetzt':p.jetzt;
+  document.getElementById('vg-code-zeile').hidden=p.art!=='qualitaet';
+  document.getElementById('vg-messung').textContent=p.art==='qualitaet'
+    ?'Je Variante kurzer Parcours und Aufgaben „schnell“ (Agent, Anweisungen, Extraktion, Kontext, Werkstatt).'
+    :'Je Variante ein kurzer Parcours.';
+  document.getElementById('vg-dauer').textContent=p.dauer_s?('etwa '+Math.round(p.dauer_s/60)+' Minuten auf beiden Backends')
+    :'unbekannt (noch kein Parcours bzw. keine Aufgaben für dieses Modell)';
+}
+async function vgOeffnen(btn){vgModel=btn.dataset.model;await vgLaden(null);document.getElementById('vergleich-dialog').showModal()}
+async function vgEinreihen(btn){
+  const werte=document.getElementById('vg-werte').value.split(',').map(s=>s.trim()).filter(Boolean);
+  const backends=[...document.querySelectorAll('.vg-be:checked')].map(c=>c.value);
+  btn.disabled=true;
+  const r=await fetch('/api/vergleich',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({model:vgModel,einstellung:document.getElementById('vg-einst').value,werte,backends,
+      code:document.getElementById('vg-code').checked})});
+  const j=await r.json().catch(()=>({error:r.statusText})); btn.disabled=false;
+  if(!r.ok){alert(j.error||'Fehler');return}
+  document.getElementById('vergleich-dialog').close(); location.href='/lauf';
+}
+async function vgUebernehmen(btn){
+  btn.disabled=true;
+  const r=await fetch('/api/vergleich/uebernehmen',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({ordner:btn.dataset.ordner})});
+  const j=await r.json().catch(()=>({error:r.statusText}));
+  if(!r.ok){btn.disabled=false;alert(j.error||'Fehler');return}
+  btn.textContent='eingereiht';
+  btn.insertAdjacentHTML('afterend',' <a href="/lauf">Fortschritt auf der Lauf-Seite →</a>');
+}
 </script>"""
 
 
@@ -172,6 +209,45 @@ def _vorschlaege_html(model, info):
             f"{teile}</div>")
 
 
+def _vergleich_html(model):
+    """Knopf „Einstellungen vergleichen…“, Dialog und die letzten Vergleiche dieses Modells."""
+    from . import vergleich
+    _, eigen = modellinfo.preset_von(model, jobs.CONFIG["container"])
+    schreibbar = jobs.import_schreibbar()
+    if not eigen:
+        knopf = "<button disabled>Einstellungen vergleichen…</button> <small>Nur für eigene Einträge: erst über Import anlegen.</small>"
+    elif not schreibbar["ok"]:
+        knopf = f"<button disabled title='{_e(schreibbar['grund'])}'>Einstellungen vergleichen…</button>"
+    else:
+        knopf = f"<button class=primary data-model='{_e(model)}' onclick='vgOeffnen(this)'>Einstellungen vergleichen…</button>"
+    zeilen = []
+    for b in vergleich.liste(model)[:5]:
+        s = b.get("sieger") or {}
+        v = next((x for x in b.get("varianten", []) if x.get("nr") == s.get("nr")), None) if s.get("nr") else None
+        titel = vergleich.EINSTELLUNGEN.get(b.get("einstellung"), {}).get("titel", b.get("einstellung"))
+        ueb = ""
+        if v and v.get("werte") and all(w is not None for w in v["werte"].values()) and eigen and schreibbar["ok"]:
+            ueb = (f" <button class=primary data-ordner='{_e(b['ordner'])}' onclick='vgUebernehmen(this)'>"
+                   f"Übernehmen ({_e(vergleich._werte_text(v['werte']))})</button>")
+        zeilen.append(f"<li><a href='/vergleich/{_e(b['ordner'])}/index.html'>{_e(b['ordner'][:13])} · {_e(titel)}</a>"
+                      f"{' (gestoppt)' if b.get('gestoppt') else ''} <small>{_e(s.get('grund', ''))}</small>{ueb}</li>")
+    liste = f"<h3>Letzte Vergleiche</h3><ul>{''.join(zeilen)}</ul>" if zeilen else ""
+    dialog = ("<dialog id=vergleich-dialog><h2>Einstellungen vergleichen</h2>"
+              "<p><label>Einstellung <select id=vg-einst onchange='vgLaden(this.value)'></select></label> "
+              "<small>jetzt: <span id=vg-jetzt></span></small></p>"
+              "<p><label>Werte (1–4, mit Komma) <input id=vg-werte size=30></label></p>"
+              "<p>Backends <label><input type=checkbox class=vg-be value=vulkan checked> Vulkan</label> "
+              "<label><input type=checkbox class=vg-be value=rocm checked> ROCm</label></p>"
+              "<p id=vg-code-zeile hidden><label><input type=checkbox id=vg-code> Code mitmessen (dauert länger)</label></p>"
+              "<p><small id=vg-messung></small><br><small>Die jetzige Einstellung läuft als Referenz mit. "
+              "Dauer: <span id=vg-dauer></span>.</small></p>"
+              "<p><button class=primary onclick='vgEinreihen(this)'>Einreihen</button> "
+              "<button onclick=\"this.closest('dialog').close()\">Abbrechen</button></p></dialog>")
+    return (f"<div class=card><h2>Einstellungen vergleichen</h2><p><small>Misst mehrere Werte einer Einstellung "
+            f"gegen die jetzige, in einem Job; die models.ini ist danach wieder wie vorher.</small></p>"
+            f"{knopf}{liste}{dialog}</div>")
+
+
 def page(model):
     from .modelle_page import ZEICHEN  # Zeichen der Modellkarten
     karte = next((k for k in assistent.karten(bekannte_modelle()) if k["model"] == model), None)
@@ -188,7 +264,8 @@ def page(model):
              f"<table class=tst><tr><th></th>{kopf}</tr>{zeilen}</table></div>")
     info = modellinfo.gespeichert(model)
     body = (f"<p><a href='/modelle'>← Modelle</a></p><h1>{_e(model)}</h1>"
-            + stand + _info_html(model, info) + _vorschlaege_html(model, info) + _preset_html(model) + SCRIPT)
+            + stand + _info_html(model, info) + _vorschlaege_html(model, info) + _vergleich_html(model)
+            + _preset_html(model) + SCRIPT)
     from .serve import SERVE_CSS
     return ui.page(f"BearMetal · {model}", body, "modelle",
                    SERVE_CSS + CSS + ".tst{width:100%;font-size:.86rem}.tst td{text-align:left;padding:.2rem .4rem}")
