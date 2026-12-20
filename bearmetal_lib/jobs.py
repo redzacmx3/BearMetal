@@ -8,6 +8,7 @@ import datetime
 import itertools
 import json
 import os
+import pathlib
 import re
 import signal
 import subprocess
@@ -260,7 +261,7 @@ def _ergebnis(j):
     except OSError:
         return None
     for ln in reversed(lines):
-        m = re.search(r"results[/\\](\w+)[/\\](\d{8}-[\d-]+)", ln)
+        m = re.search(r"results[/\\](\w+)[/\\](\d{8}-[\w.-]+)", ln)  # Vergleiche: <Zeit>-<Modell>
         if m:
             return f"/{m.group(1)}/{m.group(2)}/" + ("" if m.group(1) in ("lachsfang", "giraffe", "schreiben") else "index.html")
     return None
@@ -313,7 +314,68 @@ def _worker():
 
 
 def start_worker():
+    try:
+        reste_pruefen()
+    except Exception as e:  # noqa: BLE001 – der Server soll trotzdem starten
+        print("Testeinträge prüfen:", e, file=sys.stderr)
     threading.Thread(target=_worker, daemon=True, name="warteschlange").start()
+
+
+def reste_pruefen():
+    """Liegengebliebene Testeinträge eines Vergleichs (etwa nach Stromausfall): Aufräum-Job einreihen."""
+    from . import modellinfo, vergleich
+    ini = modellinfo.presets(CONFIG["container"])[2]
+    if not vergleich.reste(pathlib.Path(ini).read_text(encoding="utf-8")):
+        return
+    if any(j["argv"][:1] == ["vergleichen"] and j["status"] in ("wartet", "läuft") for j in _load()["jobs"]):
+        return
+    _einreihen(["vergleichen", "--aufraeumen"], "vergleichen · aufräumen")
+
+
+def enqueue_vergleich(model: str, einstellung: str, werte: list, backends: list, code: bool) -> dict:
+    """Vergleich einreihen; Werte und Backends werden vorher geprüft."""
+    from . import modellinfo, vergleich
+    if not import_schreibbar()["ok"]:
+        raise ValueError(import_schreibbar()["grund"])
+    preset, eigen = modellinfo.preset_von(model, CONFIG["container"])
+    if not eigen:
+        raise ValueError("Kein eigener Eintrag in der models.ini; erst über Import anlegen")
+    if not backends or any(b not in ("vulkan", "rocm") for b in backends):
+        raise ValueError("Backends: vulkan und/oder rocm")
+    vergleich.varianten(einstellung, [str(w) for w in werte], preset)  # ValueError bei ungültigen Werten
+    with _import_lock:
+        for j in _load()["jobs"]:
+            if j["argv"][:2] == ["vergleichen", f"--model={model}"] and j["status"] in ("wartet", "läuft"):
+                raise ValueError(f"Für {model} ist schon ein Vergleich eingereiht")
+        argv = ["vergleichen", f"--model={model}", f"--einstellung={einstellung}", "--werte",
+                *[str(w).strip() for w in werte], "--backends", *backends]
+        if code and vergleich.EINSTELLUNGEN[einstellung]["art"] == "qualitaet":
+            argv.append("--code")
+        return _einreihen(argv, f"vergleichen · {model}")
+
+
+def enqueue_vergleich_uebernehmen(ordner: str) -> dict:
+    """Sieger eines Vergleichs übernehmen; die Werte stammen aus dem gespeicherten Bericht."""
+    from . import modellinfo, vergleich
+    b = vergleich.bericht_laden(ordner)
+    nr = (b.get("sieger") or {}).get("nr")
+    v = next((x for x in b.get("varianten", []) if x.get("nr") == nr), None) if nr else None
+    if not v or not v.get("werte"):
+        raise ValueError("Dieser Vergleich hat keinen Sieger")
+    if any(w is None for w in v["werte"].values()):
+        raise ValueError("Der Sieger entfernt Zeilen (" + ", ".join(k for k, w in v["werte"].items() if w is None)
+                         + "); bitte von Hand aus der models.ini löschen")
+    model = b["model"]
+    if not import_schreibbar()["ok"]:
+        raise ValueError(import_schreibbar()["grund"])
+    if not modellinfo.preset_von(model, CONFIG["container"])[1]:
+        raise ValueError("Kein eigener Eintrag in der models.ini mehr")
+    with _import_lock:
+        for j in _load()["jobs"]:
+            if j["argv"][:2] == ["anpassen", f"--model={model}"] and j["status"] in ("wartet", "läuft"):
+                raise ValueError(f"Für {model} ist schon eine Änderung eingereiht")
+        return _einreihen(["anpassen", f"--model={model}"] + [f"--setzen={k}={w}" for k, w in v["werte"].items()],
+                          f"anpassen · {model}")
 
 
 _import_lock = threading.Lock()

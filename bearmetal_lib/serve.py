@@ -333,6 +333,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return self.send_json(200, jobs.loeschen_plan((q.get("model") or [""])[0]))
             except ValueError as e:
                 return self.send_json(400, {"error": str(e)})
+        if path == "/api/vergleich/plan":
+            try:
+                from . import vergleich
+                q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                return self.send_json(200, vergleich.plan((q.get("model") or [""])[0],
+                                                          (q.get("einstellung") or [None])[0]))
+            except ValueError as e:
+                return self.send_json(400, {"error": str(e)})
         if path == "/api/import/schreibbar":
             return self.send_json(200, jobs.import_schreibbar())
         if path == "/api/status":
@@ -414,6 +422,23 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 p = self.read_json()
                 return self.send_json(200, jobs.enqueue_anpassen(str(p.get("model", "")), str(p.get("art", "")),
                                                                  str(p.get("titel", ""))))
+            except (ValueError, json.JSONDecodeError) as e:
+                return self.send_json(400, {"error": str(e)})
+        if self.path == "/api/vergleich":
+            try:
+                p = self.read_json()
+                werte, backends = p.get("werte"), p.get("backends")
+                if not isinstance(werte, list) or not isinstance(backends, list):
+                    raise ValueError("werte und backends als Listen angeben")
+                return self.send_json(200, jobs.enqueue_vergleich(
+                    str(p.get("model", "")), str(p.get("einstellung", "")), [str(w) for w in werte],
+                    [str(b) for b in backends], bool(p.get("code"))))
+            except (ValueError, json.JSONDecodeError) as e:
+                return self.send_json(400, {"error": str(e)})
+        if self.path == "/api/vergleich/uebernehmen":
+            try:
+                p = self.read_json()
+                return self.send_json(200, jobs.enqueue_vergleich_uebernehmen(str(p.get("ordner", ""))))
             except (ValueError, json.JSONDecodeError) as e:
                 return self.send_json(400, {"error": str(e)})
         if self.path == "/api/papierkorb/wiederherstellen":

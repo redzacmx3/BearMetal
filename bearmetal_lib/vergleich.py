@@ -557,3 +557,69 @@ def bericht_html(b: dict) -> str:
     teile.append("<p>Grau: weniger als 5 % Abstand zur Referenz (bei Sternen innerhalb der Streuung).</p>")
     css = ".gleich{color:var(--muted)} .ab{color:#c0392b} .sieger{font-weight:600}"
     return ui.page(f"Vergleich {b['model']}", "".join(teile), extra_css=css)
+
+
+# ---------- Abfragen für Server und Seiten ----------
+
+ORDNER_RE = re.compile(r"\d{8}-\d{4}-[\w.-]+")
+
+
+def ctx_passt(model: str, kandidaten: list, aktuell) -> list:
+    """Kontextgrößen, die laut VRAM-Hochrechnung auf allen gemessenen Backends passen; kleinere als die jetzige
+    passen immer, größere nur mit Hochrechnung."""
+    from . import modellinfo
+    gesamt = modellinfo._vram_gesamt()
+    punkte = (modellinfo._messungen(model).get("vram") or {}) if gesamt else {}
+    aktuell = int(_zahl(aktuell) or 0)
+    aus = []
+    for c in kandidaten:
+        if aktuell and c <= aktuell:
+            aus.append(c)
+            continue
+        schaetz = [modellinfo._hochrechnen(p, c) for p in punkte.values()]
+        if punkte and all(s is not None and s <= gesamt - RESERVE_GB for s in schaetz):
+            aus.append(c)
+    return aus
+
+
+def bericht_laden(ordner: str) -> dict:
+    """vergleich.json eines Vergleichs; nur bloße Ordnernamen unter results/vergleich."""
+    if not isinstance(ordner, str) or not ORDNER_RE.fullmatch(ordner):
+        raise ValueError("Unbekannter Vergleich")
+    try:
+        return json.loads((RESULTS / "vergleich" / ordner / "vergleich.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise ValueError("Unbekannter Vergleich") from None
+
+
+def liste(model: str = None) -> list:
+    """Vergleichsberichte, neueste zuerst; mit Ordnername."""
+    aus = []
+    for f in sorted((RESULTS / "vergleich").glob("*/vergleich.json"), reverse=True):
+        try:
+            b = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if model is None or b.get("model") == model:
+            aus.append(dict(b, ordner=f.parent.name))
+    return aus
+
+
+def plan(model: str, einstellung: str = None) -> dict:
+    """Angaben für den Dialog: verfügbare Einstellungen, vorgeschlagene Werte, Art, geschätzte Dauer."""
+    from . import modellinfo
+    preset, eigen = modellinfo.preset_von(model)
+    if not eigen:
+        raise ValueError("Kein eigener Eintrag in der models.ini; erst über Import anlegen")
+    verf = verfuegbar(preset)
+    e = einstellung if einstellung in verf else verf[0]
+    passt = None
+    if e == "ctx":
+        c = int(_zahl(preset.get("ctx-size")) or 0)
+        passt = ctx_passt(model, [x for x in (c // 2, c * 2) if x > 0], c)
+    werte = werte_vorschlag(e, preset, passt)
+    art = EINSTELLUNGEN[e]["art"]
+    return {"verfuegbar": [{"key": k, "titel": EINSTELLUNGEN[k]["titel"], "art": EINSTELLUNGEN[k]["art"]}
+                           for k in verf],
+            "einstellung": e, "werte": werte, "art": art, "jetzt": _jetzt(e, preset),
+            "dauer_s": dauer_schaetzung(model, art, ["vulkan", "rocm"], len(werte) + 1, False)}
