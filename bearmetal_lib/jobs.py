@@ -327,7 +327,11 @@ def reste_pruefen():
     ini = modellinfo.presets(CONFIG["container"])[2]
     if not vergleich.reste(pathlib.Path(ini).read_text(encoding="utf-8")):
         return
-    if any(j["argv"][:1] == ["vergleichen"] and j["status"] in ("wartet", "läuft") for j in _load()["jobs"]):
+    # Ein noch lebender Vergleich räumt selbst auf; ein „läuft“ ohne Prozess (Stromausfall) zählt nicht.
+    # Wartende Vergleiche entfernen alte Testeinträge vor dem Start selbst, blockieren hier also auch nicht.
+    if any(j["argv"][:2] == ["vergleichen", "--aufraeumen"] and j["status"] == "wartet" for j in _load()["jobs"]):
+        return
+    if any(j["argv"][:1] == ["vergleichen"] and j["status"] == "läuft" and _alive(j) for j in _load()["jobs"]):
         return
     _einreihen(["vergleichen", "--aufraeumen"], "vergleichen · aufräumen")
 

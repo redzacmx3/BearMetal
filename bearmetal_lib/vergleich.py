@@ -170,8 +170,7 @@ def messwerte(parcours_summary, aufgaben_rows, karte_gb=None) -> dict:
         ab = "Laden fehlgeschlagen"
     elif fehler and karte_gb and w["vram_gb"] and w["vram_gb"] >= karte_gb - VOLL_GB:
         ab = "VRAM voll"
-    elif fehler:
-        ab = str(fehler[0])[:120]
+    # andere Fehler einzelner Disziplinen oder Bereiche stehen in „fehler“, verhindern aber keinen Vergleich
     w["fehler"], w["abgebrochen"] = fehler, ab
     return w
 
@@ -189,8 +188,10 @@ def gleichauf(mass: str, a: dict, b: dict) -> bool:
 
 
 def _besser(mass, a, b) -> bool:
-    """a klar besser als b."""
+    """a klar besser als b; ein Messwert 0 (nichts gemessen) ist nicht vergleichbar."""
     if a.get(mass) is None or b.get(mass) is None or gleichauf(mass, a, b):
+        return False
+    if mass != "sterne" and (a[mass] <= 0 or b[mass] <= 0):
         return False
     return (a[mass] > b[mass]) == _HOEHER_BESSER[mass]
 
@@ -199,13 +200,23 @@ def _ok(erg: dict) -> bool:
     return bool(erg) and all(not m.get("abgebrochen") for m in erg.values())
 
 
-def sieger(einstellung: str, ergebnisse: dict, karte_gb: float) -> dict:
-    """Variante, die die Referenz auf allen Backends klar schlägt; sonst nr None."""
+def sieger(einstellung: str, ergebnisse: dict, karte_gb: float, backends=None, ctx_werte=None) -> dict:
+    """Variante, die die Referenz auf allen Backends klar schlägt; sonst nr None.
+    backends: nur Varianten (und Referenz) mit Ergebnissen auf allen diesen Backends zählen.
+    ctx_werte: eingestellte Kontextgröße je Variante (sonst die gemessene)."""
     behalten = {"nr": None, "grund": "Kein klarer Sieger, jetzige Einstellung behalten."}
     mass = EINSTELLUNGEN[einstellung]["haupt"]
+    alle = set(backends) if backends else None
+    if alle:
+        ergebnisse = {nr: erg for nr, erg in ergebnisse.items() if set(erg) == alle}
     if mass == "ctx":
-        passt = [(min(m.get("ctx") or 0 for m in erg.values()), nr) for nr, erg in ergebnisse.items()
+        def groesse(nr, erg):
+            if ctx_werte and ctx_werte.get(nr):
+                return ctx_werte[nr]
+            return min((m.get("ctx") or 0) for m in erg.values())
+        passt = [(groesse(nr, erg), nr) for nr, erg in ergebnisse.items()
                  if _ok(erg) and all((m.get("vram_gb") or 0) <= karte_gb - RESERVE_GB for m in erg.values())]
+        passt = [p for p in passt if p[0] > 0]
         if not passt:
             return {"nr": None, "grund": "Keine Variante passt ohne Abbruch in den VRAM."}
         ctx, nr = max(passt)
@@ -214,7 +225,8 @@ def sieger(einstellung: str, ergebnisse: dict, karte_gb: float) -> dict:
         return {"nr": nr, "grund": f"Größter Kontext, der passt: {ctx}"}
     ref = ergebnisse.get(0)
     if not _ok(ref):
-        return {"nr": None, "grund": "Die Referenz ist abgebrochen; kein Vergleich möglich."}
+        return {"nr": None, "grund": "Die Referenz ist abgebrochen oder nicht auf allen Backends gemessen; "
+                                     "kein Vergleich möglich."}
     kandidaten = []
     for nr, erg in ergebnisse.items():
         if nr == 0 or not _ok(erg) or set(erg) != set(ref):
@@ -375,8 +387,8 @@ def _neuester(out: pathlib.Path, datei: str):
 def _messen(name, backend, art, code, ordner, a, grenze, karte):
     t0 = time.monotonic()
     gemeinsam = ["--models", name, "--backends", backend, "--container", a.container, "--port", str(a.port)]
-    rc, zeit = _teillauf("parcours", gemeinsam + ["--pp", "4096", "16384", "--out", str(ordner / "parcours")],
-                         grenze)
+    rc, zeit = _teillauf("parcours", gemeinsam + ["--pp", "4096", "16384", "--only", "chat", "pp4096", "pp16384",
+                                                   "agent", "gen", "--out", str(ordner / "parcours")], grenze)
     if art == "qualitaet" and not zeit:
         rest = None if grenze is None else max(grenze - (time.monotonic() - t0), 60)
         bereiche = BEREICHE_SCHNELL + (["code"] if code else [])
@@ -455,6 +467,13 @@ def main(argv=None):
     print(f"Vergleich {EINSTELLUNGEN[a.einstellung]['titel']} für {a.model}: {len(vs) - 1} Werte plus Referenz, "
           f"Backends {', '.join(a.backends)}", flush=True)
     angehaengt, je_angehaengt, refdauer = None, False, {}
+    alt = reste(ini.read_bytes().decode("utf-8"))
+    if alt:  # liegengebliebene Testeinträge (wir halten die Sperre, also stammen sie aus einem abgebrochenen Lauf)
+        H.sicherung(ini)
+        for n in alt:
+            _entfernen(ini, n)
+            print(f"Alter Testeintrag [{n}] entfernt.", flush=True)
+        je_angehaengt = True
     try:
         for v, eintrag in zip(vs, bericht["varianten"]):
             name = a.model if v["nr"] == 0 else testname(a.model, v["nr"])
@@ -489,12 +508,20 @@ def main(argv=None):
         bericht["gestoppt"] = True
         raise
     finally:
-        if angehaengt:
+        if hasattr(signal, "SIGINT"):
             try:
-                _entfernen(ini, angehaengt)
-            except Exception as e:  # noqa: BLE001
-                print(f"Testeintrag [{angehaengt}] nicht entfernt ({e}); wird beim nächsten Start aufgeräumt.",
-                      flush=True)
+                signal.signal(signal.SIGINT, signal.SIG_IGN)  # ein zweiter Stopp darf das Aufräumen nicht abbrechen
+            except ValueError:
+                pass  # nicht im Hauptthread (Tests)
+        if angehaengt:
+            for versuch in (1, 2):  # auch ein zweiter Stopp (KeyboardInterrupt) bricht das Entfernen nicht ab
+                try:
+                    _entfernen(ini, angehaengt)
+                    break
+                except BaseException as e:  # noqa: BLE001
+                    if versuch == 2:
+                        print(f"Testeintrag [{angehaengt}] nicht entfernt ({e!r}); wird beim nächsten Start "
+                              "aufgeräumt.", flush=True)
         if je_angehaengt:
             try:
                 H._neu_starten(cargs)
@@ -502,8 +529,15 @@ def main(argv=None):
                 print(f"llama-Neustart fehlgeschlagen ({e}); Container von Hand starten.", flush=True)
         bericht["ende"] = time.time()
         erg = {e["nr"]: e["ergebnisse"] for e in bericht["varianten"] if e["ergebnisse"]}
-        bericht["sieger"] = sieger(a.einstellung, erg, karte or 32.0) if 0 in erg else \
-            {"nr": None, "grund": "Abgebrochen, bevor die Referenz gemessen war."}
+        ctx_werte = None
+        if a.einstellung == "ctx":
+            ctx_werte = {v["nr"]: int(_zahl(v["werte"].get("ctx-size") if v["nr"] else
+                                           presets[a.model].get("ctx-size")) or 0) for v in vs}
+        try:
+            bericht["sieger"] = sieger(a.einstellung, erg, karte or 32.0, a.backends, ctx_werte) if 0 in erg else \
+                {"nr": None, "grund": "Abgebrochen, bevor die Referenz gemessen war."}
+        except Exception as e:  # noqa: BLE001 – der Bericht wird trotzdem geschrieben
+            bericht["sieger"] = {"nr": None, "grund": f"Auswertung fehlgeschlagen: {e}"}
         (ordner / "vergleich.json").write_text(json.dumps(bericht, indent=2, ensure_ascii=False), encoding="utf-8")
         (ordner / "index.html").write_text(bericht_html(bericht), encoding="utf-8")
         print(f"\n{bericht['sieger']['grund']}\nBericht: results/vergleich/{ordner.name}/", flush=True)
