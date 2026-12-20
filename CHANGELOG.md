@@ -1,6 +1,6 @@
 # Änderungen
 
-## 0.5.0 · unveröffentlicht
+## 0.5.0 · 20.12.2026
 
 **Einstellungen vergleichen (Stufe 3):** Auf der Modellseite „Einstellungen vergleichen…“ misst mehrere Werte einer
 Einstellung gegen die jetzige, in einem einzigen Job.
