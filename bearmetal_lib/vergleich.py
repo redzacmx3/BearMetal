@@ -4,7 +4,18 @@ Je Variante ein vorübergehender Abschnitt „<Modell> · Test <N>“ in der mod
 Aufgaben „schnell“) schreiben in den Vergleichsordner, nicht nach results/parcours oder results/aufgaben, und
 erscheinen deshalb nie in Rangliste oder Modellseiten.
 """
+import datetime
+import html
+import json
+import os
+import pathlib
 import re
+import signal
+import subprocess
+import sys
+import time
+
+from .common import RESULTS, ROOT, bench_lock, slug
 
 MAX_WERTE = 4
 TEST_RE = re.compile(r"^(.+) · Test (\d+)$")
@@ -261,3 +272,288 @@ def reste(ini_text: str) -> list:
     """Namen liegengebliebener Testabschnitte."""
     return [m.group(1) for z in ini_text.replace("\r\n", "\n").split("\n")
             if (m := _KOPF.match(z.strip())) and ist_testname(m.group(1))]
+
+
+# ---------- Dauer ----------
+
+MIN_GRENZE_S = 900
+BEREICHE_SCHNELL = ["agent", "anweisungen", "extraktion", "kontext", "werkstatt"]
+
+
+def _parcours_s(model, backend):
+    """Dauer je Modell und Backend aus dem letzten fertigen Parcours-Job dieses Modells."""
+    try:
+        q = json.loads((RESULTS / "jobs" / "queue.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    for j in reversed(q.get("jobs", [])):
+        a = j.get("argv") or []
+        if not a or a[0] != "parcours" or j.get("status") != "fertig" or not j.get("start") or not j.get("ende"):
+            continue
+        modelle = _liste(a, "--models")
+        backends = _liste(a, "--backends") or ["vulkan", "rocm"]
+        if model in modelle and backend in backends:
+            return (j["ende"] - j["start"]) / (len(modelle) * len(backends))
+    return None
+
+
+def _liste(argv, opt):
+    if opt not in argv:
+        return []
+    aus = []
+    for x in argv[argv.index(opt) + 1:]:
+        if x.startswith("--"):
+            break
+        aus.append(x)
+    return aus
+
+
+def _aufgaben_s(model, backend, code):
+    for res in sorted((RESULTS / "aufgaben").glob("*/results.json"), reverse=True):
+        try:
+            rows = [r for r in json.loads(res.read_text(encoding="utf-8"))
+                    if r.get("model") == model and r.get("backend") == backend
+                    and (code or r.get("bereich") != "code")]
+        except (OSError, ValueError):
+            continue
+        if rows:
+            return sum(r.get("wall_s") or 0 for r in rows) + max(r.get("modell_load_s") or 0 for r in rows)
+    return None
+
+
+def dauer_schaetzung(model: str, art: str, backends: list, anzahl: int, code: bool):
+    """Geschätzte Sekunden für anzahl Varianten (einschließlich Referenz); None ohne Vorlauf."""
+    gesamt = 0.0
+    for b in backends:
+        p = _parcours_s(model, b)
+        if p is None:
+            return None
+        a = 0.0
+        if art == "qualitaet":
+            a = _aufgaben_s(model, b, code)
+            if a is None:
+                return None
+        gesamt += p + a
+    return gesamt * anzahl
+
+
+# ---------- Job ----------
+
+def _teillauf(art: str, argv: list, grenze_s):
+    """bearmetal.py <art> … als Unterprozess; bei Überschreitung der Grenze SIGINT, nach 60 s SIGKILL.
+    Ein Stopp des Jobs (SIGINT an die Prozessgruppe) trifft auch den Teillauf; dann wird auf ihn gewartet."""
+    env = dict(os.environ, BEARMETAL_LOCK_GEERBT="1")
+    p = subprocess.Popen([sys.executable, str(ROOT / "bearmetal.py"), art, *argv], env=env)
+    ende = time.monotonic() + grenze_s if grenze_s else None
+    try:
+        while p.poll() is None:
+            if ende and time.monotonic() > ende:
+                p.send_signal(signal.SIGINT)
+                try:
+                    p.wait(60)
+                except subprocess.TimeoutExpired:
+                    p.kill()
+                    p.wait()
+                return p.returncode, True
+            time.sleep(2)
+        return p.returncode, False
+    except KeyboardInterrupt:
+        try:
+            p.wait(120)
+        except subprocess.TimeoutExpired:
+            p.kill()
+        raise
+
+
+def _neuester(out: pathlib.Path, datei: str):
+    try:
+        return json.loads(sorted(out.glob(f"*/{datei}"))[-1].read_text(encoding="utf-8"))
+    except (IndexError, OSError, ValueError):
+        return None
+
+
+def _messen(name, backend, art, code, ordner, a, grenze, karte):
+    t0 = time.monotonic()
+    gemeinsam = ["--models", name, "--backends", backend, "--container", a.container, "--port", str(a.port)]
+    rc, zeit = _teillauf("parcours", gemeinsam + ["--pp", "4096", "16384", "--out", str(ordner / "parcours")],
+                         grenze)
+    if art == "qualitaet" and not zeit:
+        rest = None if grenze is None else max(grenze - (time.monotonic() - t0), 60)
+        bereiche = BEREICHE_SCHNELL + (["code"] if code else [])
+        rc2, zeit = _teillauf("aufgaben", gemeinsam + ["--profil", "schnell", "--bereiche", *bereiche,
+                                                        "--out", str(ordner / "aufgaben")], rest)
+        rc = rc or rc2
+    summary = next((r for r in (_neuester(ordner / "parcours", "summary.json") or [])
+                    if r.get("model") == name and r.get("backend") == backend), None)
+    rows = [r for r in (_neuester(ordner / "aufgaben", "results.json") or [])
+            if r.get("model") == name and r.get("backend") == backend]
+    m = messwerte(summary, rows or None, karte)
+    if zeit:
+        m["abgebrochen"] = "Zeit überschritten"
+    elif summary is None and not m["abgebrochen"]:
+        m["abgebrochen"] = f"Teillauf endete mit {rc}"
+    return m, time.monotonic() - t0
+
+
+def _entfernen(ini, name):
+    from .hf_import import schreiben
+    from .loeschen import abschnitt_entfernen
+    text = ini.read_bytes().decode("utf-8")
+    if f"[{name}]" in text:
+        schreiben(ini, abschnitt_entfernen(text, name).encode("utf-8"))
+
+
+def _aufraeumen(a):
+    from . import hf_import as H
+    ini = H._ini_pfad(a.container)
+    namen = reste(ini.read_bytes().decode("utf-8"))
+    if not namen:
+        print("Keine liegengebliebenen Testeinträge.", flush=True)
+        return
+    cargs = H._compose_args(a.container)
+    bak = H.sicherung(ini)
+    for n in namen:
+        _entfernen(ini, n)
+        print(f"[{n}] entfernt (Sicherung {bak.name})", flush=True)
+    H._neu_starten(cargs)
+
+
+def main(argv=None):
+    import argparse
+    from . import hf_import as H, modellinfo
+    ap = argparse.ArgumentParser(prog="bearmetal.py vergleichen", description="Werte einer Einstellung vergleichen")
+    ap.add_argument("--model")
+    ap.add_argument("--einstellung", choices=list(EINSTELLUNGEN))
+    ap.add_argument("--werte", nargs="+", default=[])
+    ap.add_argument("--backends", nargs="+", default=["vulkan", "rocm"], choices=["vulkan", "rocm"])
+    ap.add_argument("--code", action="store_true", help="bei Qualitäts-Einstellungen auch Code messen")
+    ap.add_argument("--aufraeumen", action="store_true", help="liegengebliebene Testeinträge entfernen")
+    ap.add_argument("--container", default="llamav2")
+    ap.add_argument("--port", type=int, default=8080)
+    a = ap.parse_args(argv)
+    if a.aufraeumen:
+        return _aufraeumen(a)
+    if not (a.model and a.einstellung and a.werte):
+        sys.exit("--model, --einstellung und --werte sind nötig")
+    bench_lock()
+    try:
+        presets, _, ini = modellinfo.presets(a.container)
+        if a.model not in presets:
+            raise ValueError(f"[{a.model}] steht nicht in der models.ini; erst über Import anlegen")
+        vs = varianten(a.einstellung, a.werte, presets[a.model])
+        cargs = H._compose_args(a.container)
+    except (ValueError, OSError) as e:
+        print(f"Abgebrochen, nichts geändert: {e}", flush=True)
+        sys.exit(1)
+    art = EINSTELLUNGEN[a.einstellung]["art"]
+    karte = modellinfo._vram_gesamt() or None
+    ordner = RESULTS / "vergleich" / f"{datetime.datetime.now():%Y%m%d-%H%M}-{slug(a.model)}"
+    ordner.mkdir(parents=True, exist_ok=True)
+    bericht = {"model": a.model, "einstellung": a.einstellung, "backends": a.backends, "code": a.code,
+               "karte_gb": karte, "start": time.time(), "ende": None, "gestoppt": False,
+               "varianten": [{"nr": v["nr"], "werte": v["werte"], "ergebnisse": {}} for v in vs]}
+    print(f"Vergleich {EINSTELLUNGEN[a.einstellung]['titel']} für {a.model}: {len(vs) - 1} Werte plus Referenz, "
+          f"Backends {', '.join(a.backends)}", flush=True)
+    angehaengt, je_angehaengt, refdauer = None, False, {}
+    try:
+        for v, eintrag in zip(vs, bericht["varianten"]):
+            name = a.model if v["nr"] == 0 else testname(a.model, v["nr"])
+            print(f"\n=== Variante {v['nr']}: {name} {v['werte'] or '(jetzige Einstellung)'} ===", flush=True)
+            if v["nr"]:
+                text = ini.read_bytes().decode("utf-8")
+                bak = H.sicherung(ini)
+                H.anhaengen(ini, testabschnitt(text, a.model, v["nr"], v["werte"]), bak)
+                angehaengt, je_angehaengt = name, True
+                H._neu_starten(cargs)
+                if not H._warte_auf(name, a.port):
+                    print(f"{name} erscheint nicht in /v1/models; Variante übersprungen.", flush=True)
+                    for b in a.backends:
+                        eintrag["ergebnisse"][b] = messwerte({"errors": ["load: nicht in /v1/models"]}, None)
+                    _entfernen(ini, name)
+                    angehaengt = None
+                    continue
+            for b in a.backends:
+                if v["nr"] == 0:
+                    s = dauer_schaetzung(a.model, art, [b], 1, a.code)
+                    grenze = max(2 * s, MIN_GRENZE_S) if s else None
+                else:
+                    grenze = max(2 * refdauer[b], MIN_GRENZE_S) if refdauer.get(b) else None
+                m, dauer = _messen(name, b, art, a.code, ordner / f"v{v['nr']}", a, grenze, karte)
+                if v["nr"] == 0:
+                    refdauer[b] = dauer
+                eintrag["ergebnisse"][b] = m
+            if angehaengt:
+                _entfernen(ini, angehaengt)
+                angehaengt = None
+    except KeyboardInterrupt:
+        bericht["gestoppt"] = True
+        raise
+    finally:
+        if angehaengt:
+            try:
+                _entfernen(ini, angehaengt)
+            except Exception as e:  # noqa: BLE001
+                print(f"Testeintrag [{angehaengt}] nicht entfernt ({e}); wird beim nächsten Start aufgeräumt.",
+                      flush=True)
+        if je_angehaengt:
+            try:
+                H._neu_starten(cargs)
+            except BaseException as e:  # noqa: BLE001
+                print(f"llama-Neustart fehlgeschlagen ({e}); Container von Hand starten.", flush=True)
+        bericht["ende"] = time.time()
+        erg = {e["nr"]: e["ergebnisse"] for e in bericht["varianten"] if e["ergebnisse"]}
+        bericht["sieger"] = sieger(a.einstellung, erg, karte or 32.0) if 0 in erg else \
+            {"nr": None, "grund": "Abgebrochen, bevor die Referenz gemessen war."}
+        (ordner / "vergleich.json").write_text(json.dumps(bericht, indent=2, ensure_ascii=False), encoding="utf-8")
+        (ordner / "index.html").write_text(bericht_html(bericht), encoding="utf-8")
+        print(f"\n{bericht['sieger']['grund']}\nBericht: results/vergleich/{ordner.name}/", flush=True)
+
+
+# ---------- Bericht ----------
+
+_SPALTEN = [("gen", "Generieren tok/s"), ("pp", "Einlesen 16k tok/s"), ("antwort_s", "Agent s"),
+            ("vram_gb", "VRAM GB"), ("energie_wh", "Energie Wh")]
+
+
+def _werte_text(werte: dict) -> str:
+    if not werte:
+        return "jetzige Einstellung"
+    return ", ".join(f"{k} = {v}" if v is not None else f"{k} entfernt" for k, v in werte.items())
+
+
+def bericht_html(b: dict) -> str:
+    from . import ui
+    e = html.escape
+    spalten = _SPALTEN + ([("sterne", "Sterne")] if EINSTELLUNGEN[b["einstellung"]]["art"] == "qualitaet" else [])
+    if b["einstellung"] == "ctx":
+        spalten = [("ctx", "Kontext")] + spalten
+    sieger_nr = (b.get("sieger") or {}).get("nr")
+    teile = [f"<h1>Vergleich: {e(EINSTELLUNGEN[b['einstellung']]['titel'])} · {e(b['model'])}</h1>",
+             f"<p class=sieger>{e((b.get('sieger') or {}).get('grund', ''))}</p>"]
+    if b.get("gestoppt"):
+        teile.append("<p>Gestoppt; die Tabelle zeigt die bis dahin fertigen Varianten.</p>")
+    ref = next((v for v in b["varianten"] if v["nr"] == 0), {"ergebnisse": {}})
+    for be in b["backends"]:
+        kopf = "".join(f"<th>{e(t)}</th>" for _, t in spalten)
+        zeilen = []
+        for v in b["varianten"]:
+            m = v["ergebnisse"].get(be)
+            if not m:
+                continue
+            r = ref["ergebnisse"].get(be) or {}
+            zellen = []
+            for k, _ in spalten:
+                x = m.get(k)
+                txt = "–" if x is None else (f"{x:.2f}" if isinstance(x, float) else str(x))
+                if k == "sterne" and m.get("sterne_pm") is not None and x is not None:
+                    txt += f" ± {m['sterne_pm']:.2f}"
+                gl = v["nr"] and k not in ("ctx",) and r and gleichauf(k, m, r)
+                zellen.append(f"<td{' class=gleich title=gleichauf' if gl else ''}>{e(txt)}</td>")
+            hinweis = f" <span class=ab>{e(m['abgebrochen'])}</span>" if m.get("abgebrochen") else ""
+            stern = " ★" if v["nr"] == sieger_nr else ""
+            zeilen.append(f"<tr><td>{v['nr']}{stern}</td><td>{e(_werte_text(v['werte']))}{hinweis}</td>"
+                          + "".join(zellen) + "</tr>")
+        teile.append(f"<h2>{e(be)}</h2><table><tr><th>Nr.</th><th>Werte</th>{kopf}</tr>{''.join(zeilen)}</table>")
+    teile.append("<p>Grau: weniger als 5 % Abstand zur Referenz (bei Sternen innerhalb der Streuung).</p>")
+    css = ".gleich{color:var(--muted)} .ab{color:#c0392b} .sieger{font-weight:600}"
+    return ui.page(f"Vergleich {b['model']}", "".join(teile), extra_css=css)

@@ -184,8 +184,11 @@ def lock_holder():
 
 def bench_lock():
     """Sicherstellen, dass nur ein Benchmark zur Zeit die GPU und den Container benutzt.
-    Die Sperre hält, bis der Prozess endet (auch bei Absturz)."""
+    Die Sperre hält, bis der Prozess endet (auch bei Absturz). Teilläufe eines Vergleichs erben die Sperre des
+    Vergleichs (BEARMETAL_LOCK_GEERBT) und verlangen sie nicht neu."""
     global _lock_fh
+    if os.environ.get("BEARMETAL_LOCK_GEERBT"):
+        return
     try:
         import fcntl
     except ImportError:

@@ -30,11 +30,12 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
-from bearmetal_lib import __version__, abgleich, aufgabenlauf, hf_import, korrektheit, loeschen, parcours, rangliste, ratings, schreiben, serve, stats, szene  # noqa: E402
+from bearmetal_lib import __version__, abgleich, aufgabenlauf, hf_import, korrektheit, loeschen, parcours, rangliste, ratings, schreiben, serve, stats, szene, vergleich  # noqa: E402
 
 COMMANDS = {"lachsfang": szene.main, "schreiben": schreiben.main, "parcours": parcours.main, "aufgaben": aufgabenlauf.main, "korrektheit": korrektheit.main,
             "rate": ratings.main, "rangliste": rangliste.main, "stats": stats.main, "serve": serve.main,
-            "abgleich": abgleich.main, "import": hf_import.main, "loeschen": loeschen.main, "anpassen": hf_import.anpassen_main}
+            "abgleich": abgleich.main, "import": hf_import.main, "loeschen": loeschen.main, "anpassen": hf_import.anpassen_main,
+            "vergleichen": vergleich.main}
 
 
 def main():
