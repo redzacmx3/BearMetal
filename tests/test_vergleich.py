@@ -1,7 +1,7 @@
 """Stufe 3: Einstellungen vergleichen (reine Funktionen)."""
 import unittest
 
-from bearmetal_lib import vergleich as V
+from bearmetal_lib import loeschen as L, vergleich as V
 
 P = {"hf": "a/b:Q4", "ubatch-size": "2048", "batch-size": "2048", "ctx-size": "65536",
      "spec-type": "draft-mtp", "cache-type-k": "q8_0", "cache-type-v": "q8_0"}
@@ -125,6 +125,44 @@ class Auswertung(unittest.TestCase):
     def test_referenz_abgebrochen_kein_vergleich(self):
         e = {0: {"vulkan": m(ab="Laden fehlgeschlagen")}, 1: {"vulkan": m(pp=1200)}}
         self.assertIsNone(V.sieger("ubatch", e, 32)["nr"])
+
+
+INI = ("[*]\nctx-size = 8192\n\n[Qwen4 - Fast]\nhf = a/b:Q4\nspec-type = draft-mtp\ntemp = 0.7\n\n"
+       "# Kommentar\n[Andere]\nmodel = /m/a.gguf\n")
+
+
+class Testeintrag(unittest.TestCase):
+    def test_kopie_mit_werten(self):
+        t = V.testabschnitt(INI, "Qwen4 - Fast", 1, {"temp": "1.0", "spec-type": None})
+        self.assertTrue(t.startswith("[Qwen4 - Fast · Test 1]\n"))
+        self.assertIn("temp = 1.0", t)
+        self.assertNotIn("spec-type", t)
+        self.assertIn("hf = a/b:Q4", t)
+        self.assertNotIn("Kommentar", t)
+        self.assertNotIn("Andere", t)
+
+    def test_neuer_schluessel_wird_ergaenzt(self):
+        self.assertIn("top-k = 40", V.testabschnitt(INI, "Qwen4 - Fast", 1, {"top-k": "40"}))
+
+    def test_crlf(self):
+        t = V.testabschnitt(INI.replace("\n", "\r\n"), "Qwen4 - Fast", 2, {"temp": "1.0"})
+        self.assertTrue(t.startswith("[Qwen4 - Fast · Test 2]\n"))
+        self.assertNotIn("\r", t)
+
+    def test_unbekanntes_modell(self):
+        with self.assertRaises(ValueError):
+            V.testabschnitt(INI, "Fehlt", 1, {"temp": "1"})
+
+    def test_reste(self):
+        text = INI + "\n[Qwen4 - Fast · Test 3]\nhf = a/b:Q4\n"
+        self.assertEqual(V.reste(text), ["Qwen4 - Fast · Test 3"])
+
+    def test_entfernen_trifft_nur_testabschnitt(self):
+        text = INI + "\n[Qwen4 - Fast · Test 1]\nhf = a/b:Q4\n"
+        self.assertEqual(L.abschnitt_entfernen(text, "Qwen4 - Fast · Test 1").strip(), INI.strip())
+
+    def test_vergleich_ordner_wird_beim_loeschen_nicht_durchsucht(self):
+        self.assertIn("vergleich", L.NICHT_DURCHSUCHEN)
 
 
 if __name__ == "__main__":

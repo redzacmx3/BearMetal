@@ -219,3 +219,45 @@ def sieger(einstellung: str, ergebnisse: dict, karte_gb: float) -> dict:
         x, y = ergebnisse[nr][b][mass], ref[b][mass]
         teile.append(f"{b} {x:.2f} statt {y:.2f}" if mass == "sterne" else f"{b} {(x - y) / y * 100:+.0f} %")
     return {"nr": nr, "grund": f"{_MASS_NAME[mass]}: " + ", ".join(teile)}
+
+
+# ---------- Testeintrag ----------
+
+_KOPF = re.compile(r"^\[([^\[\]\n]+)\]\s*$")
+
+
+def _abschnitt_zeilen(ini_text: str, model: str) -> list:
+    """Einstellungszeilen des Abschnitts [model] ohne Kommentare und Leerzeilen."""
+    zeilen = ini_text.replace("\r\n", "\n").split("\n")
+    drin, aus, gefunden = False, [], False
+    for z in zeilen:
+        m = _KOPF.match(z.strip())
+        if m:
+            drin = m.group(1) == model
+            gefunden = gefunden or drin
+            continue
+        if drin and z.strip() and not z.lstrip().startswith(("#", ";")):
+            aus.append(z.strip())
+    if not gefunden:
+        raise ValueError(f"[{model}] steht nicht in der models.ini")
+    return aus
+
+
+def testabschnitt(ini_text: str, model: str, nr: int, werte: dict) -> str:
+    """Kopie des Abschnitts [model] als [<model> · Test <nr>]; None-Werte entfernen die Zeile."""
+    from .hf_import import pruefen, werte_setzen
+    name = testname(model, nr)
+    zeilen = [z for z in _abschnitt_zeilen(ini_text, model)
+              if not (werte.get(z.split("=", 1)[0].strip(), "") is None)]
+    text = "\n".join([f"[{name}]"] + zeilen) + "\n"
+    setzen = {k: v for k, v in werte.items() if v is not None}
+    if setzen:
+        text = werte_setzen(text, name, setzen)
+    pruefen(text, [])
+    return text
+
+
+def reste(ini_text: str) -> list:
+    """Namen liegengebliebener Testabschnitte."""
+    return [m.group(1) for z in ini_text.replace("\r\n", "\n").split("\n")
+            if (m := _KOPF.match(z.strip())) and ist_testname(m.group(1))]

@@ -14,7 +14,7 @@ import re
 from .common import RESULTS, slug
 
 ZEILEN_DATEIEN = ("results.json", "summary.json", "attempts.json")
-NICHT_DURCHSUCHEN = {"jobs", "modelle", "papierkorb"}
+NICHT_DURCHSUCHEN = {"jobs", "modelle", "papierkorb", "vergleich"}
 _KOPF = re.compile(r"^\[(.*)\]\s*$")
 
 
