@@ -53,5 +53,79 @@ class Varianten(unittest.TestCase):
             V.varianten("ngl", ["1"], P)
 
 
+def m(gen=40, pp=900, sterne=None, pm=None, vram=20, fehler=(), ab=None, ctx=65536):
+    return {"gen": gen, "pp": pp, "antwort_s": 30, "vram_gb": vram, "energie_wh": 10, "sterne": sterne,
+            "sterne_pm": pm, "ctx": ctx, "fehler": list(fehler), "abgebrochen": ab}
+
+
+class Auswertung(unittest.TestCase):
+    def test_messwerte_aus_parcours(self):
+        s = {"chat": {"tg_tok_s": 40}, "gen": {"tg_tok_s": 41.5}, "pp16384": {"pp_tok_s": 950},
+             "agent": {"total_s": 12}, "vram_peak_mib": 20480, "energy_wh": 3.2, "ctx": 65536, "errors": []}
+        w = V.messwerte(s, None)
+        self.assertEqual((w["gen"], w["pp"], w["vram_gb"], w["antwort_s"]), (41.5, 950, 20.0, 12))
+        self.assertIsNone(w["abgebrochen"])
+
+    def test_messwerte_sterne_gewichtet(self):
+        rows = [{"bereich": "agent", "stars_auto": 5.0, "ci95": 0.2},
+                {"bereich": "kontext", "stars_auto": 4.0, "ci95": 0.4}]
+        w = V.messwerte(None, rows)
+        self.assertAlmostEqual(w["sterne_pm"], 0.3)
+        self.assertTrue(4.0 < w["sterne"] < 5.0)
+
+    def test_messwerte_laden_fehlgeschlagen(self):
+        w = V.messwerte({"errors": ["load: HTTP Error 500"], "vram_peak_mib": 18000}, None)
+        self.assertEqual(w["abgebrochen"], "Laden fehlgeschlagen")
+
+    def test_messwerte_vram_voll(self):
+        w = V.messwerte({"errors": ["agent: proxy error"], "vram_peak_mib": 32200, "gen": {"tg_tok_s": 30}},
+                        None, karte_gb=32)
+        self.assertEqual(w["abgebrochen"], "VRAM voll")
+
+    def test_gleichauf_tempo_fuenf_prozent(self):
+        self.assertTrue(V.gleichauf("gen", m(gen=40), m(gen=41.9)))
+        self.assertFalse(V.gleichauf("gen", m(gen=40), m(gen=42.1)))
+
+    def test_gleichauf_sterne_mit_streuung(self):
+        self.assertTrue(V.gleichauf("sterne", m(sterne=4.5, pm=0.3), m(sterne=4.7, pm=0.1)))
+        self.assertFalse(V.gleichauf("sterne", m(sterne=4.2, pm=0.1), m(sterne=4.7, pm=0.1)))
+
+    def test_vram_nie_gleichauf(self):
+        self.assertFalse(V.gleichauf("vram_gb", m(vram=20), m(vram=20.1)))
+
+    def test_sieger_muss_alle_backends_schlagen(self):
+        e = {0: {"vulkan": m(pp=900), "rocm": m(pp=900)}, 1: {"vulkan": m(pp=1200), "rocm": m(pp=910)}}
+        self.assertIsNone(V.sieger("ubatch", e, 32)["nr"])
+
+    def test_sieger_klar(self):
+        e = {0: {"vulkan": m(pp=900)}, 1: {"vulkan": m(pp=1200)}, 2: {"vulkan": m(pp=1000)}}
+        self.assertEqual(V.sieger("ubatch", e, 32)["nr"], 1)
+
+    def test_abgebrochen_nie_sieger(self):
+        e = {0: {"vulkan": m(pp=900)}, 1: {"vulkan": m(pp=1200, ab="VRAM voll")}}
+        self.assertIsNone(V.sieger("ubatch", e, 32)["nr"])
+
+    def test_kein_sieger_heisst_behalten(self):
+        e = {0: {"vulkan": m(gen=40)}, 1: {"vulkan": m(gen=40.5)}}
+        self.assertIn("behalten", V.sieger("draft", e, 32)["grund"])
+
+    def test_ctx_groesster_der_passt(self):
+        e = {0: {"vulkan": m(ctx=65536, vram=22)}, 1: {"vulkan": m(ctx=131072, vram=26)},
+             2: {"vulkan": m(ctx=262144, vram=31)}}
+        self.assertEqual(V.sieger("ctx", e, 32)["nr"], 1)
+
+    def test_qualitaet_sterne_klar_schlechter_verliert(self):
+        e = {0: {"vulkan": m(sterne=4.8, pm=0.1)}, 1: {"vulkan": m(sterne=4.2, pm=0.1)}}
+        self.assertIsNone(V.sieger("kv", e, 32)["nr"])
+
+    def test_qualitaet_sterne_klar_besser_gewinnt(self):
+        e = {0: {"vulkan": m(sterne=4.2, pm=0.1)}, 1: {"vulkan": m(sterne=4.8, pm=0.1)}}
+        self.assertEqual(V.sieger("kv", e, 32)["nr"], 1)
+
+    def test_referenz_abgebrochen_kein_vergleich(self):
+        e = {0: {"vulkan": m(ab="Laden fehlgeschlagen")}, 1: {"vulkan": m(pp=1200)}}
+        self.assertIsNone(V.sieger("ubatch", e, 32)["nr"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -126,3 +126,96 @@ def werte_vorschlag(einstellung: str, preset: dict, ctx_passt=None) -> list:
         if not (jetzt is not None and _gleich(k, jetzt)) and not any(_gleich(k, a) for a in aus):
             aus.append(k)
     return aus[:MAX_WERTE]
+
+
+# ---------- Auswertung ----------
+
+GLEICHAUF_PROZENT = 5.0
+RESERVE_GB = 1.5  # wie modellinfo.RESERVE_GB: so viel VRAM bleibt beim Kontext-Sieger frei
+VOLL_GB = 1.0  # wie modellinfo.VOLL_GB
+_HOEHER_BESSER = {"gen": True, "pp": True, "sterne": True, "antwort_s": False, "energie_wh": False}
+_MASS_NAME = {"gen": "Generieren", "pp": "Einlesen", "sterne": "Sterne", "ctx": "Kontext"}
+
+
+def messwerte(parcours_summary, aufgaben_rows, karte_gb=None) -> dict:
+    """Kennzahlen einer Variante auf einem Backend aus Parcours-summary und Aufgaben-results."""
+    s = parcours_summary or {}
+    fehler = list(s.get("errors") or [])
+    vram = s.get("vram_peak_mib")
+    w = {"gen": (s.get("gen") or {}).get("tg_tok_s"), "pp": (s.get("pp16384") or {}).get("pp_tok_s"),
+         "antwort_s": (s.get("agent") or {}).get("total_s"),
+         "vram_gb": round(vram / 1024, 2) if vram else None, "energie_wh": s.get("energy_wh"),
+         "ctx": s.get("ctx"), "sterne": None, "sterne_pm": None}
+    if aufgaben_rows:
+        from .rangliste import _gewichtet
+        ok = [r for r in aufgaben_rows if r.get("stars_auto") is not None and not r.get("error")]
+        fehler += [f"{r.get('bereich')}: {r['error']}" for r in aufgaben_rows if r.get("error")]
+        if ok:
+            w["sterne"] = round(_gewichtet({r["bereich"]: r["stars_auto"] for r in ok}), 2)
+            ci = [r["ci95"] for r in ok if r.get("ci95") is not None]
+            w["sterne_pm"] = round(sum(ci) / len(ci), 3) if ci else None
+    ab = None
+    if any(str(f).startswith("load:") for f in fehler):
+        ab = "Laden fehlgeschlagen"
+    elif fehler and karte_gb and w["vram_gb"] and w["vram_gb"] >= karte_gb - VOLL_GB:
+        ab = "VRAM voll"
+    elif fehler:
+        ab = str(fehler[0])[:120]
+    w["fehler"], w["abgebrochen"] = fehler, ab
+    return w
+
+
+def gleichauf(mass: str, a: dict, b: dict) -> bool:
+    if mass == "vram_gb":
+        return False
+    x, y = a.get(mass), b.get(mass)
+    if x is None or y is None:
+        return True  # nichts zu vergleichen: kein echter Unterschied
+    if mass == "sterne":
+        return abs(x - y) <= max(a.get("sterne_pm") or 0, b.get("sterne_pm") or 0)
+    basis = min(abs(x), abs(y))  # Abstand bezogen auf den kleineren Wert: 40 → 42,1 sind 5,25 %
+    return x == y if basis == 0 else abs(x - y) / basis * 100 < GLEICHAUF_PROZENT
+
+
+def _besser(mass, a, b) -> bool:
+    """a klar besser als b."""
+    if a.get(mass) is None or b.get(mass) is None or gleichauf(mass, a, b):
+        return False
+    return (a[mass] > b[mass]) == _HOEHER_BESSER[mass]
+
+
+def _ok(erg: dict) -> bool:
+    return bool(erg) and all(not m.get("abgebrochen") for m in erg.values())
+
+
+def sieger(einstellung: str, ergebnisse: dict, karte_gb: float) -> dict:
+    """Variante, die die Referenz auf allen Backends klar schlägt; sonst nr None."""
+    behalten = {"nr": None, "grund": "Kein klarer Sieger, jetzige Einstellung behalten."}
+    mass = EINSTELLUNGEN[einstellung]["haupt"]
+    if mass == "ctx":
+        passt = [(min(m.get("ctx") or 0 for m in erg.values()), nr) for nr, erg in ergebnisse.items()
+                 if _ok(erg) and all((m.get("vram_gb") or 0) <= karte_gb - RESERVE_GB for m in erg.values())]
+        if not passt:
+            return {"nr": None, "grund": "Keine Variante passt ohne Abbruch in den VRAM."}
+        ctx, nr = max(passt)
+        if nr == 0:
+            return behalten
+        return {"nr": nr, "grund": f"Größter Kontext, der passt: {ctx}"}
+    ref = ergebnisse.get(0)
+    if not _ok(ref):
+        return {"nr": None, "grund": "Die Referenz ist abgebrochen; kein Vergleich möglich."}
+    kandidaten = []
+    for nr, erg in ergebnisse.items():
+        if nr == 0 or not _ok(erg) or set(erg) != set(ref):
+            continue
+        if all(_besser(mass, erg[b], ref[b]) for b in ref):
+            mittel = sum(erg[b][mass] for b in ref) / len(ref)
+            kandidaten.append((mittel if _HOEHER_BESSER[mass] else -mittel, nr))
+    if not kandidaten:
+        return behalten
+    nr = max(kandidaten)[1]
+    teile = []
+    for b in ref:
+        x, y = ergebnisse[nr][b][mass], ref[b][mass]
+        teile.append(f"{b} {x:.2f} statt {y:.2f}" if mass == "sterne" else f"{b} {(x - y) / y * 100:+.0f} %")
+    return {"nr": nr, "grund": f"{_MASS_NAME[mass]}: " + ", ".join(teile)}
