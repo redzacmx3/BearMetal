@@ -112,7 +112,9 @@ Backend oder unsere Aufgaben einen Unterschied machen. Der Abgleich steht auch u
   (Programmieren = code ×2 + werkstatt ×2 + lachsfang, Agenten = agent, Büro = extraktion ×2 + anweisungen,
   lange Texte = kontext, Kreativ = schreiben + lachsfang),
   ab 3 Sternen; dazu eine Alternative, die höchstens 0,5 Sterne schlechter und mindestens 20 % schneller ist.
-  Hinweise warnen bei dünner Datenlage (wenige Kandidaten, Gleichstand innerhalb der Schwankung).
+  Hinweise warnen bei dünner Datenlage (wenige Kandidaten oder Aufgaben, Gleichstand innerhalb der Schwankung).
+  Schneller Chat = kürzeste Zeit bis zur fertigen Antwort (Aufgabe anweisungen, samt Nachdenken) ab 3,5 Sternen;
+  Sparsam = Effizienz, mit Hinweis auf den kleinsten Verbrauch.
 - **Gesamt**: Qualität 50 %, Tempo 30 %, Effizienz 20 % (`--gewichte`). Unter 3,5 Sternen zählt die
   Effizienz als 0, damit ein schnelles Modell mit schlechten Ergebnissen nicht nach oben rutscht.
 

@@ -66,6 +66,7 @@ PERF = [("gen_tg", "Generierung", "tok/s", True), ("pp", "Prompt", "tok/s", True
         ("agent_s", "Agent", "s", False), ("chat_ttft", "Antwortzeit", "s", False),
         ("vision_ttft", "Vision", "s", False)]
 DISCIPLINES = {"chat": "chat_ttft", "pp": "pp", "agent": "agent_s", "gen": "gen_tg", "vision": "vision_ttft"}
+ANTWORT_AUFGABE = "anweisungen"  # kurze Anfragen, an ihnen misst „Schneller Chat“ die ganze Antwortzeit
 TEMPO_KEYS = ["gen_tg", "pp", "agent_s", "chat_ttft"]
 # darunter merkt man keinen Unterschied; sonst zählt 0,1 gegen 0,2 s wie doppeltes Tempo
 TEMPO_BODEN = {"chat_ttft": 0.5}
@@ -185,7 +186,8 @@ def collect(results=None, satz=None, profil="auto") -> list:
         return E.setdefault((m, b), {"model": m, "backend": b, "stars": defaultdict(list),
                                      "wh": defaultdict(list), "dauer": defaultdict(list), "tg": [],
                                      "tok_wh": [], "vram": [], "perf": {}, "ppl_delta": None, "unrated": 0,
-                                     "profil": {}, "ci": defaultdict(list), "konstant": defaultdict(list)})
+                                     "profil": {}, "ci": defaultdict(list), "konstant": defaultdict(list),
+                                     "faelle": defaultdict(int), "antwort": []})
 
     # Qualitätsaufgaben: jeder Ergebnisordner außer parcours/korrektheit, in dem results.json liegt
     items = []
@@ -227,6 +229,10 @@ def collect(results=None, satz=None, profil="auto") -> list:
                 x["tok_wh"].append(r["gen_tok"] / r["energy_wh"])
         if r.get("wall_s") is not None and r.get("load_s") is not None:
             x["dauer"][task].append((r["wall_s"] - r["load_s"]) / 60)
+            if task == ANTWORT_AUFGABE and r.get("n"):  # kurze Anfragen: ganze Antwort samt Nachdenken
+                x["antwort"].append((r["wall_s"] - r["load_s"]) / r["n"])
+        if r.get("n") and stars is not None:
+            x["faelle"][task] += int(r["n"])
         if r.get("tg_tok_s"):
             x["tg"].append(r["tg_tok_s"])
         if r.get("vram_peak_mib"):
@@ -284,6 +290,7 @@ def collect(results=None, satz=None, profil="auto") -> list:
             "model": x["model"], "backend": x["backend"],
             "aufgaben": per_task,
             "n_aufgaben": {t: len(v) for t, v in x["stars"].items()},
+            "n_faelle": dict(x["faelle"]), "antwort_s": _mean(x["antwort"]),
             "profil": x["profil"],
             # mehrere Läufe derselben Aufgabe: Mittel der Bereiche, durch Wurzel n kleiner
             "ci": {t: statistics.mean(v) / math.sqrt(len(v)) for t, v in x["ci"].items()},
@@ -504,11 +511,17 @@ EINSATZ = [
 _DUENN = "Qualität beruht auf weniger als der Hälfte der Bereiche, noch unsicher"
 ABSTAND = 0.5   # Sterne, um die eine schnellere Alternative schlechter sein darf
 MIN_EMPF = 3.0  # darunter wird nichts empfohlen
+WENIG_FAELLE = 5  # so wenige Aufgaben je Modell: ein Unterschied kann Zufall sein
+KNAPP = 0.05  # Sterne, die in der Anzeige gleich aussehen
 
 
 def _score(e, gewichte):
     have = [(w, e["aufgaben"][t]) for t, w in gewichte.items() if e["aufgaben"].get(t) is not None]
     return sum(w * v for w, v in have) / sum(w for w, _ in have) if have else None
+
+
+def _anderes_backend(entries, best):
+    return next((e for e in entries if e["model"] == best["model"] and e["backend"] != best["backend"]), None)
 
 
 def _name(e):
@@ -576,37 +589,52 @@ def empfehlungen(entries, per_model=False) -> list:
             notes.append(f"ohne {', '.join(fehlend)}")
         if len(cands) < 3:
             notes.append(f"nur {len(cands)} Kandidat(en) gemessen")
-        zweit = next((e for e in order[1:] if e["model"] != best["model"]), None)
-        if zweit is not None:
-            spanne = math.sqrt(best["ci"].get(kern, 0) ** 2 + zweit["ci"].get(kern, 0) ** 2)
-            if spanne and sc[id(best)] - sc[id(zweit)] <= spanne:
-                notes.append(f"gleichauf mit {_name(zweit)} ({sc[id(zweit)]:.1f} ★, Unterschied innerhalb der Schwankung)")
+
+        def knapp(e):
+            spanne = math.sqrt(best["ci"].get(kern, 0) ** 2 + e["ci"].get(kern, 0) ** 2)
+            return sc[id(best)] - sc[id(e)] <= min(max(spanne, KNAPP), ABSTAND)
+        gleich = {}
+        for e in order[1:]:
+            if e["model"] != best["model"] and knapp(e):
+                gleich.setdefault(e["model"], e)
+        if gleich:
+            z = next(iter(gleich.values()))
+            notes.append(f"gleichauf mit {_name(z)} ({sc[id(z)]:.1f} ★, Unterschied innerhalb der Schwankung)"
+                         if len(gleich) == 1 else
+                         f"gleichauf mit {len(gleich)} weiteren Modellen, z. B. {_name(z)} ({sc[id(z)]:.1f} ★); bei "
+                         "gleichen Sternen steht das schnellste vorn")
+        faelle = best.get("n_faelle", {}).get(kern)
+        wenig = bool(faelle) and faelle <= WENIG_FAELLE
+        ab = _anderes_backend([e for e, _ in cands], best)
+        if ab is not None and sc[id(best)] - sc[id(ab)] > KNAPP and (wenig or knapp(ab)):
+            notes.append(f"dasselbe Modell auf {ab['backend']} {sc[id(ab)]:.1f} ★, der Unterschied zwischen den Backends "
+                         "ist vermutlich Zufall")
+        if wenig:
+            notes.append(f"nur {faelle} Aufgaben je Modell gemessen")
         rec["hinweis"] = "; ".join(notes)
         out.append(rec)
 
     # schneller Chat: Tempo bei ordentlicher Qualität
     rec = {"key": "chat", "titel": "Schneller Chat", "frage": "kurze Antworten ohne Wartezeit",
-           "basis": f"Tempo-Index bei mindestens {MIN_EMPF + 0.5:g} Ø Sternen", "best": None, "alt": None, "hinweis": ""}
-    ok = one_per_model(sorted([e for e in entries if e["tempo"] is not None and (e["qualitaet"] or 0) >= MIN_EMPF + 0.5],
-                              key=lambda e: (wenig_daten(e), -e["tempo"])))
+           "basis": f"Zeit bis zur fertigen Antwort auf kurze Anfragen, samt Nachdenken, bei mindestens {MIN_EMPF + 0.5:g} Ø Sternen", "best": None, "alt": None, "hinweis": ""}
+    ok = one_per_model(sorted([e for e in entries if e.get("antwort_s") and (e["qualitaet"] or 0) >= MIN_EMPF + 0.5],
+                              key=lambda e: (wenig_daten(e), e["antwort_s"])))
     if ok:
-        rec.update(best=ok[0], wert=f"Tempo {ok[0]['tempo']:.0f}, {ok[0]['qualitaet']:.1f} ★")
+        rec.update(best=ok[0], wert=f"{ok[0]['antwort_s']:.1f} s je Antwort, {ok[0]['qualitaet']:.1f} ★")
         better = [e for e in ok[1:] if e["model"] != ok[0]["model"] and e["qualitaet"] > ok[0]["qualitaet"] + 0.3]
         if better:
             b = better[0]
-            rec.update(alt=b, alt_label="klüger", alt_grund=f"{b['qualitaet']:.1f} ★ bei Tempo {b['tempo']:.0f}")
+            rec.update(alt=b, alt_label="klüger", alt_grund=f"{b['qualitaet']:.1f} ★ bei {b['antwort_s']:.0f} s je Antwort")
         notes = []
-        if ok[0]["perf"].get("_tg_aus_aufgaben"):
-            notes.append("Tempo nur aus tok/s der Aufgaben, Parcours fehlt")
         if wenig_daten(ok[0]):
             notes.append(_DUENN)
         rec["hinweis"] = "; ".join(notes)
     else:
-        rec["hinweis"] = "Kein Modell mit genug Qualität und Tempo-Messung."
+        rec["hinweis"] = "Kein Modell mit genug Qualität und gemessenen Aufgaben „Anweisungen“."
     out.append(rec)
 
     for key, titel, frage, crit, basis in [
-            ("sparsam", "Sparsam", "wenig Strom je Aufgabe", "effizienz", "Energie je Aufgabe, ab Mindest-Sternen"),
+            ("sparsam", "Sparsam", "wenig Strom je Aufgabe", "effizienz", "Energie je Aufgabe, gewichtet mit den Sternen"),
             ("allrounder", "Allrounder", "ein Modell für alles", "gesamt", "Gesamtwertung Qualität/Tempo/Effizienz")]:
         rec = {"key": key, "titel": titel, "frage": frage, "basis": basis, "best": None, "alt": None, "hinweis": ""}
         _, fmt, have, _ = rank(entries, crit, per_model)
@@ -615,8 +643,22 @@ def empfehlungen(entries, per_model=False) -> list:
             rec.update(best=have[0], wert=f"{fmt.format(v)} ({have[0]['qualitaet'] or 0:.1f} ★)")
             if len(have) > 1:
                 rec.update(alt=have[1], alt_label="Zweiter", alt_grund=f"{fmt.format(criteria(entries)[crit][1](have[1]))}")
-            if wenig_daten(have[0]):
-                rec["hinweis"] = _DUENN
+            notes = [_DUENN] if wenig_daten(have[0]) else []
+            best = have[0]
+            if key == "sparsam":
+                klein = min((e for e in entries if e["wh_avg"] and (e["qualitaet"] or 0) >= MIN_EMPF + 0.5),
+                            key=lambda e: e["wh_avg"], default=None)
+                if klein is not None and klein is not best and klein["wh_avg"] < best["wh_avg"]:
+                    notes.append(f"am wenigsten Strom braucht {_name(klein)}: {klein['wh_avg']:.1f} Wh je Aufgabe bei "
+                                 f"{klein['qualitaet']:.1f} ★, hier {best['wh_avg']:.1f} Wh")
+            ab = _anderes_backend(entries, best)
+            if key == "allrounder" and ab is not None and ab["qualitaet"] is not None and best["qualitaet"] is not None:
+                spanne = math.hypot(best["qualitaet_ci"] or 0, ab["qualitaet_ci"] or 0)
+                if abs(best["qualitaet"] - ab["qualitaet"]) <= max(spanne, KNAPP):
+                    rec["backend_egal"] = True
+                    notes.append(f"Backend: {ab['backend']} ist in der Qualität gleichauf (Unterschied innerhalb der "
+                                 "Schwankung)")
+            rec["hinweis"] = "; ".join(notes)
         else:
             rec["hinweis"] = "Noch zu wenig Daten (Energie wird nur mit GPU-Sensor gemessen)."
         out.append(rec)

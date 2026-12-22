@@ -24,7 +24,7 @@ TEST_RE = re.compile(r"^(.+) · Test (\d+)$")
 EINSTELLUNGEN = {
     "ubatch": {"titel": "Batch-Größe", "art": "tempo", "schluessel": ["ubatch-size", "batch-size"], "haupt": "pp"},
     "ctx": {"titel": "Kontext", "art": "tempo", "schluessel": ["ctx-size"], "haupt": "ctx"},
-    "mtp": {"titel": "MTP", "art": "tempo", "schluessel": ["spec-type", "spec-draft-n-max"], "haupt": "gen"},
+    "mtp": {"titel": "Speculative Decoding", "art": "tempo", "schluessel": ["spec-type", "spec-draft-n-max"], "haupt": "gen"},
     "draft": {"titel": "Entwurfslänge", "art": "tempo", "schluessel": ["spec-draft-n-max"], "haupt": "gen"},
     "kv": {"titel": "KV-Cache", "art": "qualitaet", "schluessel": ["cache-type-k", "cache-type-v"], "haupt": "sterne"},
     "temp": {"titel": "Temperatur", "art": "qualitaet", "schluessel": ["temp"], "haupt": "sterne"},
@@ -46,9 +46,11 @@ def ist_testname(name: str) -> bool:
     return bool(TEST_RE.match(name or ""))
 
 
-def verfuegbar(preset: dict) -> list:
-    """Einstellungen, die für diesen Eintrag Sinn ergeben (MTP und Entwurfslänge nur mit spec-type)."""
-    return [k for k in EINSTELLUNGEN if k not in ("mtp", "draft") or preset.get("spec-type")]
+def verfuegbar(preset: dict, drafter: dict = None) -> list:
+    """Einstellungen, die für diesen Eintrag Sinn ergeben: Entwurfslänge nur mit spec-type, Speculative Decoding
+    auch, wenn im Repo ein Drafter liegt (drafter: Zeilen aus modellinfo.drafter)."""
+    return [k for k in EINSTELLUNGEN if k not in ("mtp", "draft") or preset.get("spec-type")
+            or (k == "mtp" and drafter and preset.get("hf"))]
 
 
 def _zahl(s):
@@ -81,10 +83,12 @@ def _pruefen(einstellung: str, wert: str) -> str:
     return w
 
 
-def _werte_fuer(einstellung: str, wert: str, preset: dict) -> dict:
+def _werte_fuer(einstellung: str, wert: str, preset: dict, drafter: dict = None) -> dict:
     if einstellung == "mtp":
         if wert == "aus":
             return {"spec-type": None, "spec-draft-n-max": None}
+        if not preset.get("spec-type") and drafter:
+            return dict(drafter)
         return {"spec-type": preset.get("spec-type") or "draft-mtp"}
     return {k: wert for k in EINSTELLUNGEN[einstellung]["schluessel"]}
 
@@ -96,11 +100,11 @@ def _jetzt(einstellung: str, preset: dict):
     return preset.get(EINSTELLUNGEN[einstellung]["schluessel"][0])
 
 
-def varianten(einstellung: str, werte: list, preset: dict) -> list:
+def varianten(einstellung: str, werte: list, preset: dict, drafter: dict = None) -> list:
     """Variante 0 ist der jetzige Eintrag; Werte gleich dem jetzigen und Doppelte fallen weg."""
     if einstellung not in EINSTELLUNGEN:
         raise ValueError(f"Unbekannte Einstellung „{einstellung}“")
-    if einstellung not in verfuegbar(preset):
+    if einstellung not in verfuegbar(preset, drafter):
         raise ValueError(f"{EINSTELLUNGEN[einstellung]['titel']} gibt es für diesen Eintrag nicht")
     jetzt = _jetzt(einstellung, preset)
     gewaehlt = []
@@ -113,7 +117,7 @@ def varianten(einstellung: str, werte: list, preset: dict) -> list:
         raise ValueError("Kein Wert, der sich vom jetzigen unterscheidet")
     if len(gewaehlt) > MAX_WERTE:
         raise ValueError(f"Höchstens {MAX_WERTE} Werte")
-    return [{"nr": 0, "werte": {}}] + [{"nr": i, "werte": _werte_fuer(einstellung, w, preset)}
+    return [{"nr": 0, "werte": {}}] + [{"nr": i, "werte": _werte_fuer(einstellung, w, preset, drafter)}
                                        for i, w in enumerate(gewaehlt, 1)]
 
 
@@ -142,10 +146,16 @@ def werte_vorschlag(einstellung: str, preset: dict, ctx_passt=None) -> list:
 # ---------- Auswertung ----------
 
 GLEICHAUF_PROZENT = 5.0
+VRAM_GEWINN_GB = 1.0  # ab so viel weniger VRAM gewinnt bei gleichem Tempo die sparsamere Variante
 RESERVE_GB = 1.5  # wie modellinfo.RESERVE_GB: so viel VRAM bleibt beim Kontext-Sieger frei
 VOLL_GB = 1.0  # wie modellinfo.VOLL_GB
 _HOEHER_BESSER = {"gen": True, "pp": True, "sterne": True, "antwort_s": False, "energie_wh": False}
 _MASS_NAME = {"gen": "Generieren", "pp": "Einlesen", "sterne": "Sterne", "ctx": "Kontext"}
+
+
+def _bereich(r: dict):
+    """results.json nennt den Bereich einer Zeile „aufgabe“."""
+    return r.get("aufgabe") or r.get("bereich")
 
 
 def messwerte(parcours_summary, aufgaben_rows, karte_gb=None) -> dict:
@@ -160,9 +170,9 @@ def messwerte(parcours_summary, aufgaben_rows, karte_gb=None) -> dict:
     if aufgaben_rows:
         from .rangliste import _gewichtet
         ok = [r for r in aufgaben_rows if r.get("stars_auto") is not None and not r.get("error")]
-        fehler += [f"{r.get('bereich')}: {r['error']}" for r in aufgaben_rows if r.get("error")]
+        fehler += [f"{_bereich(r)}: {r['error']}" for r in aufgaben_rows if r.get("error")]
         if ok:
-            w["sterne"] = round(_gewichtet({r["bereich"]: r["stars_auto"] for r in ok}), 2)
+            w["sterne"] = round(_gewichtet({_bereich(r): r["stars_auto"] for r in ok}), 2)
             ci = [r["ci95"] for r in ok if r.get("ci95") is not None]
             w["sterne_pm"] = round(sum(ci) / len(ci), 3) if ci else None
     ab = None
@@ -200,6 +210,31 @@ def _ok(erg: dict) -> bool:
     return bool(erg) and all(not m.get("abgebrochen") for m in erg.values())
 
 
+def _weniger_vram(ergebnisse: dict, ref: dict, art: str) -> dict:
+    """Kein Tempo-Sieger: die schnellste Variante, die nirgends klar langsamer ist, aber mindestens auf einem
+    Backend VRAM_GEWINN_GB spart und auf keinem mehr braucht. Nur für Tempo-Einstellungen."""
+    if art != "tempo":
+        return None
+    kandidaten = []
+    for nr, erg in ergebnisse.items():
+        if nr == 0 or not _ok(erg) or set(erg) != set(ref):
+            continue
+        spart = [(ref[b].get("vram_gb") or 0) - (erg[b].get("vram_gb") or 99) for b in ref]
+        if min(spart) < 0 or max(spart) < VRAM_GEWINN_GB:
+            continue
+        if any(_besser(m, ref[b], erg[b]) for b in ref for m in ("gen", "pp", "antwort_s")):
+            continue
+        # Verhältnis zur Referenz statt Mittel der tok/s: ein Backend soll nicht den Ausschlag geben
+        tempo = sum((erg[b].get("pp") or 0) / (ref[b].get("pp") or 1) + (erg[b].get("gen") or 0) / (ref[b].get("gen") or 1)
+                    for b in ref)
+        kandidaten.append((tempo, nr))
+    if not kandidaten:
+        return None
+    nr = max(kandidaten)[1]
+    return {"nr": nr, "grund": "Gleich schnell, aber weniger VRAM: " + ", ".join(
+        f"{b} {ergebnisse[nr][b]['vram_gb']:.1f} statt {ref[b]['vram_gb']:.1f} GB" for b in ref)}
+
+
 def sieger(einstellung: str, ergebnisse: dict, karte_gb: float, backends=None, ctx_werte=None) -> dict:
     """Variante, die die Referenz auf allen Backends klar schlägt; sonst nr None.
     backends: nur Varianten (und Referenz) mit Ergebnissen auf allen diesen Backends zählen.
@@ -235,7 +270,7 @@ def sieger(einstellung: str, ergebnisse: dict, karte_gb: float, backends=None, c
             mittel = sum(erg[b][mass] for b in ref) / len(ref)
             kandidaten.append((mittel if _HOEHER_BESSER[mass] else -mittel, nr))
     if not kandidaten:
-        return behalten
+        return _weniger_vram(ergebnisse, ref, EINSTELLUNGEN[einstellung]["art"]) or behalten
     nr = max(kandidaten)[1]
     teile = []
     for b in ref:
@@ -325,7 +360,7 @@ def _aufgaben_s(model, backend, code):
         try:
             rows = [r for r in json.loads(res.read_text(encoding="utf-8"))
                     if r.get("model") == model and r.get("backend") == backend
-                    and (code or r.get("bereich") != "code")]
+                    and (code or _bereich(r) != "code")]
         except (OSError, ValueError):
             continue
         if rows:
@@ -452,7 +487,7 @@ def main(argv=None):
         presets, _, ini = modellinfo.presets(a.container)
         if a.model not in presets:
             raise ValueError(f"[{a.model}] steht nicht in der models.ini; erst über Import anlegen")
-        vs = varianten(a.einstellung, a.werte, presets[a.model])
+        vs = varianten(a.einstellung, a.werte, presets[a.model], modellinfo.drafter_fuer(a.model))
         cargs = H._compose_args(a.container)
     except (ValueError, OSError) as e:
         print(f"Abgebrochen, nichts geändert: {e}", flush=True)
@@ -645,7 +680,7 @@ def plan(model: str, einstellung: str = None) -> dict:
     preset, eigen = modellinfo.preset_von(model)
     if not eigen:
         raise ValueError("Kein eigener Eintrag in der models.ini; erst über Import anlegen")
-    verf = verfuegbar(preset)
+    verf = verfuegbar(preset, modellinfo.drafter_fuer(model))
     e = einstellung if einstellung in verf else verf[0]
     passt = None
     if e == "ctx":

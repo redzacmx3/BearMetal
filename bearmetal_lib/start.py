@@ -17,8 +17,8 @@ SAGT = {
     "buero": "Liest Rechnungen und E-Mails fehlerfrei aus und hält Formvorgaben ein.",
     "lange_texte": "Findet und verknüpft Fakten auch in sehr langen Dokumenten.",
     "kreativ": "Schreibt die Texte, die ich am liebsten lese, und baut den besten Lachsfang am Wasserfall.",
-    "chat": "Antwortet fast ohne Wartezeit und bleibt dabei ordentlich.",
-    "sparsam": "Braucht am wenigsten Strom je Aufgabe.",
+    "chat": "Ist mit der ganzen Antwort schnell fertig, Nachdenken eingerechnet, und bleibt dabei ordentlich.",
+    "sparsam": "Gute Antworten für wenig Strom: Energie und Qualität zählen zusammen.",
 }
 REIHENFOLGE = ["allrounder", "programmieren", "agenten", "buero", "lange_texte", "chat", "sparsam", "kreativ"]
 KURZ = {"allrounder": "Allrounder", "programmieren": "Programmieren", "agenten": "Agenten", "buero": "Büro & Dokumente",
@@ -51,8 +51,8 @@ def _held(emp):
         b = by.get(key, {}).get("best")
         if b and b["model"] != a["model"]:
             andere[b["model"]].append(KURZ[key])
-    titel = (f"Für fast alles empfehle ich dir <em>{html.escape(a['model'])}</em> "
-             f"auf {html.escape(a['backend'].capitalize())}.")
+    titel = (f"Für fast alles empfehle ich dir <em>{html.escape(a['model'])}</em>"
+             + ("." if by["allrounder"].get("backend_egal") else f" auf {html.escape(a['backend'].capitalize())}."))
     saetze = []
     for m, gebiete in andere.items():
         liste = " und ".join([", ".join(gebiete[:-1]), gebiete[-1]] if len(gebiete) > 1 else gebiete)

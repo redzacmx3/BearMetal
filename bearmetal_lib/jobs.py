@@ -346,7 +346,7 @@ def enqueue_vergleich(model: str, einstellung: str, werte: list, backends: list,
         raise ValueError("Kein eigener Eintrag in der models.ini; erst über Import anlegen")
     if not backends or any(b not in ("vulkan", "rocm") for b in backends):
         raise ValueError("Backends: vulkan und/oder rocm")
-    vergleich.varianten(einstellung, [str(w) for w in werte], preset)  # ValueError bei ungültigen Werten
+    vergleich.varianten(einstellung, [str(w) for w in werte], preset, modellinfo.drafter_fuer(model))  # ValueError bei ungültigen Werten
     with _import_lock:
         for j in _load()["jobs"]:
             if j["argv"][:2] == ["vergleichen", f"--model={model}"] and j["status"] in ("wartet", "läuft"):

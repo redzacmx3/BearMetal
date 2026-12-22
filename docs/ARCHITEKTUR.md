@@ -152,7 +152,8 @@ spielt er die Sicherung zurück. Optional lädt er das Modell einmal (Download i
 
 **Modell-Info** (`modellinfo.py`, Seite `modell_page.py`): liest den Kopf der GGUF-Datei (eigener kleiner Leser,
 ohne Abhängigkeiten) und fragt huggingface.co nach Repo-Daten, Modellkarte und `generation_config.json` des
-Basismodells. Das Ergebnis liegt in `modellinfo/<Modell>.json` im Datenordner und wird nur auf Knopfdruck neu
+Basismodells. Bei Unsloth-Repos liest er dazu die in der Modellkarte verlinkte Anleitung auf unsloth.ai (Sampling und
+die Optionen in `DOKU_OPTIONEN`, nie Pfade oder Ports). Das Ergebnis liegt in `modellinfo/<Modell>.json` im Datenordner und wird nur auf Knopfdruck neu
 geholt. `vorschlaege()` vergleicht Preset, Info und eigene Messungen (Korrektheit, Token-Abbrüche, VRAM aus dem
 Parcours) nach festen Regeln; die Seite zeigt Grund, Quelle und Zeilen zum Kopieren. Die models.ini wird nur
 gelesen.

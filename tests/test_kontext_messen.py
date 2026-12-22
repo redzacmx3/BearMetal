@@ -19,8 +19,8 @@ class KontextRegel(unittest.TestCase):
         self.assertIn("rocm", vs[0]["text"])
         self.assertNotIn("vulkan etwa", vs[0]["text"])
 
-    def test_inkling_256k_kein_weiterer_vorschlag(self):
-        self.assertEqual(M._kontext_regel(262144, 1048576, INKLING, GESAMT), [])
+    def test_inkling_256k_kein_groesserer_kontext(self):  # 30,9 von 31,9 GB: nur die Warnung „fast voll“
+        self.assertEqual(arten(M._kontext_regel(262144, 1048576, INKLING, GESAMT)), [("kontext", ["ctx-size = 131072"])])
 
     def test_nur_vulkan_rechnet_hoch(self):
         vs = M._kontext_regel(262144, 1048576, {"vulkan": INKLING["vulkan"]}, GESAMT)
@@ -91,11 +91,11 @@ class VramVoll(unittest.TestCase):
 
     def test_fehler_ohne_vollen_vram_zaehlt_nicht(self):
         abbruch = {"rocm": {"ctx": 65536, "vram": 25.0, "zeit": 2, "fehler": ["agent: timeout"]}}
-        self.assertEqual(M._kontext_regel(65536, 262144, self.vram, GESAMT, abbruch), [])
+        self.assertEqual(M._kontext_regel(65536, 262144, {"vulkan": {65536: 29.0}}, GESAMT, abbruch), [])
 
     def test_alter_kontext_zaehlt_nicht(self):
         abbruch = {"rocm": {**self.abbruch["rocm"], "ctx": 131072}}
-        self.assertEqual(M._kontext_regel(65536, 262144, self.vram, GESAMT, abbruch), [])
+        self.assertEqual(M._kontext_regel(65536, 262144, {"vulkan": {65536: 29.0}}, GESAMT, abbruch), [])
 
     def test_messungen_merkt_abbruch(self):
         d = M.RESULTS / "parcours" / "20990101-0001"

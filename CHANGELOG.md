@@ -1,5 +1,35 @@
 # Änderungen
 
+## 0.5.1 · 23.12.2026
+
+**Empfehlungen ehrlicher:**
+
+- **Gleichstand:** Die Startseite sagt, wie viele Modelle gleichauf liegen (auch bei lauter 5,0 ★), dass dann das
+  schnellste vorn steht, und wenn nur wenige Aufgaben dahinterstehen. Unterschiede zwischen Vulkan und ROCm, die auf
+  wenigen Aufgaben beruhen, heißen „vermutlich Zufall“.
+- **Schneller Chat** misst die Zeit bis zur fertigen Antwort auf kurze Anfragen, Nachdenken eingerechnet. Bisher zählte
+  das Nachdenken nicht mit.
+- **Sparsam** behauptet nicht mehr, am wenigsten Strom zu brauchen: Es wertet Energie und Qualität zusammen und nennt
+  das Modell mit dem kleinsten Verbrauch dazu.
+
+**VRAM:**
+
+- **Vergleich:** Ist keine Variante schneller, gewinnt bei Tempo-Einstellungen die gleich schnelle mit mindestens 1 GB
+  weniger VRAM.
+- **Warnung „VRAM fast voll“**, wenn ein Parcours fehlerfrei lief, aber weniger als 1,5 GB frei ließ.
+
+**Speculative Decoding und Unsloth-Anleitung:**
+
+- **Drafter erkennen:** DFlash- und DSpark-Dateien im Repo werden gemeldet, nicht nur MTP. „MTP“ im Vergleich heißt jetzt
+  „Speculative Decoding“ und geht auch bei Einträgen ohne `spec-type`, wenn es einen Drafter gibt und der Eintrag `hf`
+  nutzt.
+- **Unsloth-Anleitung lesen:** Bei Unsloth-Repos liest „Aktualisieren“ (Modell-Info) die in der Modellkarte verlinkte Anleitung
+  (Sampling und ausgewählte llama.cpp-Optionen). Es sind Vorschläge mit Quelle, übernommen wird nichts von selbst.
+- Sampling-Tabellen mit einer Zeile je Wert werden gelesen; Prozentwerte aus Genauigkeitstabellen nicht mehr.
+
+**Behoben:** Vergleiche von Qualitäts-Einstellungen (KV-Cache, Temperatur …) wären bei der Auswertung der Aufgaben
+abgestürzt.
+
 ## 0.5.0 · 20.12.2026
 
 **Einstellungen vergleichen (Stufe 3):** Auf der Modellseite „Einstellungen vergleichen…“ misst mehrere Werte einer

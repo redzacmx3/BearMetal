@@ -205,6 +205,62 @@ def repo_fuer(model, preset, gguf):
     return None, basis, "unbekannt"
 
 
+def drafter(dateien, doku=None) -> dict:
+    """Zeilen für die models.ini, wenn es zum Modell einen Drafter für Speculative Decoding gibt; sonst None. Was die
+    Unsloth-Anleitung nennt (doku_optionen), geht der Dateiliste vor. llama.cpp lädt die Datei bei „hf = …“ selbst."""
+    if (doku or {}).get("spec-type"):
+        return {k: doku[k] for k in ("spec-type", "spec-draft-n-max") if k in doku}
+    namen = [d.lower().rsplit("/", 1)[-1] for d in dateien or [] if d.lower().endswith(".gguf")]
+    if any(n.startswith("dspark") for n in namen):
+        return {"spec-type": "draft-dspark", "spec-draft-n-max": "2"}
+    if any(n.startswith("dflash") for n in namen):
+        return {"spec-type": "draft-dflash2", "spec-draft-n-max": "7"}
+    if any(n.startswith("mtp") for n in namen):
+        return {"spec-type": "draft-mtp", "spec-draft-n-max": "2"}
+    return None
+
+
+def drafter_fuer(model) -> dict:
+    """Drafter laut zuletzt gespeicherter Modellinfo."""
+    hf = (gespeichert(model) or {}).get("hf") or {}
+    return drafter(hf.get("dateien"), hf.get("doku_optionen"))
+
+
+# ---------- Unsloth-Doku ----------
+
+DOKU = "https://unsloth.ai/docs/models/"
+# Nur Optionen, die das Verhalten oder Tempo des Modells betreffen; Pfade, Ports und Aliasse nie
+DOKU_OPTIONEN = {"spec-type": "spec-type", "spec-draft-n-max": "spec-draft-n-max", "load-mode": "load-mode",
+                 "lazy-mode": "lazy-mode", "override-tensor": "override-tensor", "ot": "override-tensor",
+                 "reasoning-effort": "reasoning-effort"}
+
+
+def doku_link(karte: str) -> str:
+    """Unsloth-Anleitung, auf die die Modellkarte am häufigsten verweist (ohne Unterseiten zum Training)."""
+    links = [u.rstrip("/.") for u in re.findall(r"https://unsloth\.ai/docs/models/[A-Za-z0-9._/-]+", karte or "")]
+    links = [u for u in links if u != DOKU.rstrip("/") and not re.search(r"train|fine-tun", u.rsplit("/", 1)[-1])
+             and "/.." not in u]
+    return max(dict.fromkeys(links), key=links.count) if links else None
+
+
+def doku_optionen(text: str) -> dict:
+    """llama.cpp-Optionen aus den Befehlen der Anleitung (erste Nennung zählt)."""
+    aus = {}
+    for block in re.findall(r"```[^\n]*\n(.*?)```", text or "", re.S):
+        for befehl in re.sub(r"\\\s*\n", " ", block).splitlines():
+            if not re.search(r"llama-(cli|server)\b", befehl):
+                continue
+            for k, v in re.findall(r"(?<!\S)--?([a-z][a-z-]*)[ =]([A-Za-z0-9._=,*|-]+)", befehl):
+                if k in DOKU_OPTIONEN and not v.startswith("-"):
+                    aus.setdefault(DOKU_OPTIONEN[k], v)
+    return aus
+
+
+# Was kein plausibler Sampling-Wert ist (z. B. „Top-P 66,3 %“ aus einer Genauigkeitstabelle), zählt nicht
+SAMPLING_BEREICH = {"temperature": (0, 2), "top_p": (0, 1), "min_p": (0, 1), "top_k": (0, 1000),
+                    "presence_penalty": (-2, 2), "repetition_penalty": (0.5, 2)}
+
+
 def _sampling_aus_text(text):
     """Sampling-Angaben aus einer Modellkarte: erste Angabe je Wert und alle verschiedenen Werte."""
     funde = {}
@@ -213,20 +269,26 @@ def _sampling_aus_text(text):
         k = re.sub(r"[ -]", "_", m.group(1).lower())
         funde.setdefault(k, []).append(float(m.group(2)))
     # Tabellen: | Szenario | Temperature | Top_p | … | mit einer Zeile je Einsatz
-    kopf = None
+    kopf, tabelle = None, {}
     for zeile in text.splitlines():
         zellen = [z.strip().strip("`*") for z in zeile.strip().strip("|").split("|")] if "|" in zeile else None
         if not zellen:
             kopf = None
             continue
         namen = [re.sub(r"[ -]", "_", z.lower()) for z in zellen]
+        zahlen = [m.group(0) for z in zellen[1:] if (m := re.match(r"-?[0-9]+(?:\.[0-9]+)?(?=\s*(?:\(|$))", z))]
+        if namen[0] in SAMPLING and zahlen:  # eine Zeile je Wert, Spalten sind die Modi
+            tabelle.setdefault(namen[0], []).extend(float(z) for z in zahlen)
+            continue
         if any(n in SAMPLING for n in namen):
             kopf = namen
         elif kopf and not all(re.fullmatch(r":?-+:?", z) for z in zellen if z):
             for n, z in zip(kopf, zellen):
                 if n in SAMPLING and re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", z):
                     funde.setdefault(n, []).append(float(z))
-    return {k: {"erste": v[0], "alle": sorted(set(v))} for k, v in funde.items()}
+    alle = {k: tabelle.get(k, []) + funde.get(k, []) for k in [*funde, *(t for t in tabelle if t not in funde)]}
+    alle = {k: [x for x in v if SAMPLING_BEREICH[k][0] <= x <= SAMPLING_BEREICH[k][1]] for k, v in alle.items()}
+    return {k: {"erste": v[0], "alle": sorted(set(v))} for k, v in alle.items() if v}
 
 
 def hf_info(repo, basis):
@@ -245,9 +307,18 @@ def hf_info(repo, basis):
         except (OSError, ValueError, urllib.error.URLError) as e:
             fehler.append(f"Repo {repo}: {e}")
         try:
-            out["karte_sampling"] = _sampling_aus_text(_hole(f"{HF}/{repo}/raw/main/README.md", False))
+            karte = _hole(f"{HF}/{repo}/raw/main/README.md", False)
+            out["karte_sampling"] = _sampling_aus_text(karte)
+            out["doku_quelle"] = doku_link(karte) if repo.lower().startswith("unsloth/") else None
         except (OSError, urllib.error.URLError) as e:
             fehler.append(f"Modellkarte {repo}: {e}")
+    if out.get("doku_quelle"):
+        try:
+            doku = _hole(out["doku_quelle"] + ".md", False)
+            out["doku_optionen"] = doku_optionen(doku)
+            out["doku_sampling"] = _sampling_aus_text(doku)
+        except (OSError, urllib.error.URLError) as e:
+            fehler.append(f"Unsloth-Anleitung {out['doku_quelle']}: {e}")
     basis = out.get("basis")
     if basis:
         try:
@@ -476,7 +547,7 @@ def _gb(x):
 VOLL_GB = 1.0  # VRAM-Spitze so nah am Maximum: ein Abbruch kam vermutlich vom vollen Speicher
 
 
-def _kontext_regel(ctx, train, vram, gesamt, abbruch=None):
+def _kontext_regel(ctx, train, vram, gesamt, abbruch=None, ubatch=None):
     """Kontext-Vorschläge aus den VRAM-Spitzen je Backend ({backend: {ctx: GB}}) und abgebrochenen Läufen."""
     if not ctx or not gesamt:
         return []
@@ -506,6 +577,22 @@ def _kontext_regel(ctx, train, vram, gesamt, abbruch=None):
                          f"{gesamt:.0f} GB. Die models.ini gilt für beide Backends; dort würde das Modell nicht laden."
                          + (f" Zuletzt passend gemessen: {passt}." if passt else ""),
                  "zeilen": [f"ctx-size = {passt}"] if passt else [], "quelle": "Parcours, hochgerechnet"}]
+    # Gemessen und ohne Fehler, aber fast voll: der nächste lange Chat oder ein Bild kann llama abstürzen lassen
+    knapp = {b: p[ctx] for b, p in vram.items() if ctx in p and p[ctx] > grenze}
+    if knapp:
+        was = ", ".join(f"{b} {_gb(v)} GB" for b, v in sorted(knapp.items()))
+        kleiner = sorted({c for p in vram.values() for c in p if c < ctx}, reverse=True)
+        passt = next((c for c in kleiner if all(p.get(c, _hochrechnen(p, c) or 0) <= grenze for p in vram.values())), None)
+        if ubatch and ubatch > 1024:
+            rat, zeilen = ("Eine kleinere Batch-Größe spart Speicher, oft ohne Tempo zu kosten.",
+                           ["ubatch-size = 1024", "batch-size = 1024"])
+        else:
+            rat = f"Mit {passt} Tokens war genug frei." if passt else "Weniger Kontext schafft Luft."
+            zeilen = [f"ctx-size = {passt or ctx // 2}"]
+        return [{"art": "kontext", "titel": "VRAM fast voll",
+                 "text": f"Der Parcours lief durch, belegte aber {was} von {_gb(gesamt)} GB. Weniger als {_gb(RESERVE_GB)} GB "
+                         f"Reserve sind riskant. {rat} Danach neu messen.",
+                 "zeilen": zeilen, "quelle": "Parcours"}]
     # 2. Fehlt eine Messung mit der jetzigen Einstellung?
     fehlt = sorted(set(vram) - gemessen)
     if fehlt:
@@ -556,6 +643,12 @@ def vorschlaege(model, info, container="llamav2") -> list:
             quelle[SAMPLING[k]] = ("Modellkarte " + (hf.get("karte_quelle") or hf.get("repo") or "")
                                    + (f" (dort auch {', '.join(f'{x:g}' for x in v['alle'] if x != v['erste'])})"
                                       if len(v["alle"]) > 1 else ""))
+    for k, v in (hf.get("doku_sampling") or {}).items():
+        if k in SAMPLING:
+            if SAMPLING[k] not in empf:
+                empf[SAMPLING[k]] = v["erste"]
+                quelle[SAMPLING[k]] = f"Unsloth-Anleitung {hf.get('doku_quelle')}"
+            erlaubt.setdefault(SAMPLING[k], set()).update(v["alle"])
     for k, v in (hf.get("generation_config") or {}).items():
         if k in SAMPLING and _zahl(v) is not None:
             empf[SAMPLING[k]] = float(v)
@@ -588,7 +681,7 @@ def vorschlaege(model, info, container="llamav2") -> list:
                             "alte VRAM-Spitze gilt nicht mehr. Erst einen Parcours laufen lassen.",
                     "zeilen": [], "quelle": "Warteschlange, Parcours"})
     out += _kontext_regel(int(ctx) if ctx else None, int(train) if train else None, mess.get("vram") or {},
-                          _vram_gesamt(), mess.get("abbruch"))
+                          _vram_gesamt(), mess.get("abbruch"), int(_zahl(preset.get("ubatch-size")) or 0))
 
     # KV-Cache laut Korrektheit
     for b, kv in mess["kv"].items():
@@ -612,11 +705,28 @@ def vorschlaege(model, info, container="llamav2") -> list:
 
     # MTP und Bildeingabe
     dateien = [d.lower() for d in hf.get("dateien") or []]
-    if any(d.rsplit("/", 1)[-1].startswith("mtp") and d.endswith(".gguf") for d in dateien) and "spec-type" not in preset:
-        out.append({"art": "mtp", "titel": "MTP-Datei vorhanden, wird nicht genutzt",
-                    "text": "Das Repo enthält eine MTP-Datei für Speculative Decoding. Das kann die Generierung "
-                            "deutlich beschleunigen; vorher mit einem Parcours-Lauf vergleichen.",
-                    "zeilen": ["spec-type = draft-mtp", "spec-draft-n-max = 2"], "quelle": f"Dateien von {hf.get('repo')}"})
+    dr = drafter(hf.get("dateien"), hf.get("doku_optionen"))
+    if dr and "spec-type" not in preset:
+        name = {"draft-mtp": "MTP", "draft-dspark": "DSpark", "draft-dflash2": "DFlash"}.get(dr["spec-type"], dr["spec-type"])
+        text = ("Speculative Decoding kann die Generierung deutlich beschleunigen, braucht aber zusätzlich VRAM. ")
+        if preset.get("hf"):
+            text += "Mit „Einstellungen vergleichen“ → „Speculative Decoding“ misst BearMetal beides gegeneinander."
+        else:  # feste Datei: llama.cpp findet den Drafter nicht von selbst
+            text += (f"Dein Eintrag nutzt eine feste Datei. Dafür die Drafter-Datei aus dem Repo laden und von Hand eintragen: "
+                     f"model-draft = <Pfad>, {', '.join(f'{k} = {v}' for k, v in dr.items())}.")
+        out.append({"art": "mtp", "titel": f"{name}-Drafter vorhanden, wird nicht genutzt", "text": text,
+                    "zeilen": [f"{k} = {v}" for k, v in dr.items()] if preset.get("hf") else [],
+                    "quelle": f"{'Unsloth-Anleitung' if (hf.get('doku_optionen') or {}).get('spec-type') else 'Dateien'} "
+                              f"zu {hf.get('repo')}"})
+    # Optionen aus der Unsloth-Anleitung: nur was fehlt; Drafter-Zeilen nicht doppelt vorschlagen
+    fehlt = {k: v for k, v in (hf.get("doku_optionen") or {}).items()
+             if k not in preset and not (dr and k.startswith("spec-"))}
+    if fehlt:
+        out.append({"art": "doku", "titel": "Unsloth nennt weitere Optionen",
+                    "text": "Die Befehle in der Unsloth-Anleitung setzen Optionen, die in deinem Eintrag fehlen. Sie sind "
+                            "oft für NVIDIA oder wenig Speicher gedacht; nach dem Übernehmen einen Parcours laufen lassen.",
+                    "zeilen": [f"{k} = {fehlt[k]}" for k in sorted(fehlt, key=lambda k: (k == "spec-draft-n-max", k))],
+                    "quelle": f"Unsloth-Anleitung {hf.get('doku_quelle')}"})
     if any("mmproj" in d for d in dateien) and "mmproj" not in preset and not preset.get("hf"):
         out.append({"art": "vision", "titel": "Bildeingabe möglich",
                     "text": "Das Repo enthält eine mmproj-Datei; mit ihr versteht das Modell Bilder.",
