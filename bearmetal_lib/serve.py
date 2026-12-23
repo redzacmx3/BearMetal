@@ -243,7 +243,7 @@ def berichte() -> str:
     if vgl:
         items = []
         for i, b in enumerate(vgl):
-            titel = vergleich.EINSTELLUNGEN.get(b.get("einstellung"), {}).get("titel", b.get("einstellung"))
+            titel = vergleich.titel(b.get("einstellung"))
             grund = (b.get("sieger") or {}).get("grund", "")
             items.append(f"<li{' class=alt' if i >= KURZ else ''}><a href='/vergleich/{html.escape(b['ordner'])}/index.html'>"
                          f"{_run_label(b['ordner'][:13])}</a><small>{html.escape(str(b.get('model')))} · "
@@ -357,6 +357,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                                                           (q.get("einstellung") or [None])[0]))
             except ValueError as e:
                 return self.send_json(400, {"error": str(e)})
+        if path == "/api/autotuning/plan":
+            try:
+                from . import autotuning
+                q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                return self.send_json(200, autotuning.plan((q.get("model") or [""])[0]))
+            except Exception as e:  # noqa: BLE001 – auch Docker oder models.ini nicht lesbar: im Dialog melden
+                return self.send_json(400, {"error": str(e)})
         if path == "/api/import/schreibbar":
             return self.send_json(200, jobs.import_schreibbar())
         if path == "/api/status":
@@ -449,6 +456,16 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return self.send_json(200, jobs.enqueue_vergleich(
                     str(p.get("model", "")), str(p.get("einstellung", "")), [str(w) for w in werte],
                     [str(b) for b in backends], bool(p.get("code"))))
+            except (ValueError, json.JSONDecodeError) as e:
+                return self.send_json(400, {"error": str(e)})
+        if self.path == "/api/autotuning":
+            try:
+                p = self.read_json()
+                if not isinstance(p.get("schritte"), list) or not isinstance(p.get("backends"), list):
+                    raise ValueError("schritte und backends als Listen angeben")
+                return self.send_json(200, jobs.enqueue_autotuning(
+                    str(p.get("model", "")), [str(s) for s in p["schritte"]], [str(b) for b in p["backends"]],
+                    str(p.get("ki") or "")))
             except (ValueError, json.JSONDecodeError) as e:
                 return self.send_json(400, {"error": str(e)})
         if self.path == "/api/vergleich/uebernehmen":

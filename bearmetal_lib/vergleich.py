@@ -26,6 +26,9 @@ EINSTELLUNGEN = {
     "ctx": {"titel": "Kontext", "art": "tempo", "schluessel": ["ctx-size"], "haupt": "ctx"},
     "mtp": {"titel": "Speculative Decoding", "art": "tempo", "schluessel": ["spec-type", "spec-draft-n-max"], "haupt": "gen"},
     "draft": {"titel": "Entwurfslänge", "art": "tempo", "schluessel": ["spec-draft-n-max"], "haupt": "gen"},
+    "draft-art": {"titel": "Entwurfsmodus", "art": "tempo", "schluessel": ["spec-draft-sampling"], "haupt": "gen"},
+    "p-min": {"titel": "Entwurf: Mindestwahrscheinlichkeit", "art": "tempo", "schluessel": ["spec-draft-p-min"],
+              "haupt": "gen"},
     "kv": {"titel": "KV-Cache", "art": "qualitaet", "schluessel": ["cache-type-k", "cache-type-v"], "haupt": "sterne"},
     "temp": {"titel": "Temperatur", "art": "qualitaet", "schluessel": ["temp"], "haupt": "sterne"},
     "top-p": {"titel": "top-p", "art": "qualitaet", "schluessel": ["top-p"], "haupt": "sterne"},
@@ -35,7 +38,16 @@ EINSTELLUNGEN = {
 }
 
 _AUSWAHL = {"kv": ("f16", "q8_0", "q4_0"), "effort": ("low", "medium", "high", "xhigh"),
-            "reasoning": ("on", "off"), "mtp": ("an", "aus")}
+            "reasoning": ("on", "off"), "mtp": ("an", "aus"),
+            "draft-art": ("greedy", "probabilistic")}
+# nur mit spec-type sinnvoll; das Tempo hängt vom Text ab und schwankt stärker, deshalb mehr Wiederholungen
+_ENTWURF = ("mtp", "draft", "draft-art", "p-min")
+_STANDARD = {"draft-art": "greedy", "p-min": "0"}  # Standard von llama.cpp, wenn die Zeile fehlt
+
+
+def titel(einstellung: str) -> str:
+    """Anzeigename; „auto“ sind die Berichte des Auto-Tunings (autotuning.py)."""
+    return "Auto-Tuning" if einstellung == "auto" else EINSTELLUNGEN.get(einstellung, {}).get("titel", str(einstellung))
 
 
 def testname(model: str, nr: int) -> str:
@@ -49,7 +61,7 @@ def ist_testname(name: str) -> bool:
 def verfuegbar(preset: dict, drafter: dict = None) -> list:
     """Einstellungen, die für diesen Eintrag Sinn ergeben: Entwurfslänge nur mit spec-type, Speculative Decoding
     auch, wenn im Repo ein Drafter liegt (drafter: Zeilen aus modellinfo.drafter)."""
-    return [k for k in EINSTELLUNGEN if k not in ("mtp", "draft") or preset.get("spec-type")
+    return [k for k in EINSTELLUNGEN if k not in _ENTWURF or preset.get("spec-type")
             or (k == "mtp" and drafter and preset.get("hf"))]
 
 
@@ -97,7 +109,7 @@ def _jetzt(einstellung: str, preset: dict):
     """Wert der Einstellung im jetzigen Eintrag, in der Schreibweise der Werte."""
     if einstellung == "mtp":
         return "an" if preset.get("spec-type") else "aus"
-    return preset.get(EINSTELLUNGEN[einstellung]["schluessel"][0])
+    return preset.get(EINSTELLUNGEN[einstellung]["schluessel"][0], _STANDARD.get(einstellung))
 
 
 def varianten(einstellung: str, werte: list, preset: dict, drafter: dict = None) -> list:
@@ -133,7 +145,7 @@ def werte_vorschlag(einstellung: str, preset: dict, ctx_passt=None) -> list:
         t = _zahl(jetzt) if _zahl(jetzt) is not None else 0.8
         kandidaten = [f"{min(2.0, max(0.0, t + d)):g}" for d in (-0.3, 0.3)]
     else:
-        kandidaten = {"ubatch": ["512", "1024", "2048", "4096"], "draft": ["1", "2", "3", "4"],
+        kandidaten = {"ubatch": ["512", "1024", "2048", "4096"], "draft": ["1", "2", "3", "4"], "p-min": ["0.2", "0.4", "0.6"],
                       "top-p": ["0.8", "0.95", "1.0"], "top-k": ["20", "40", "64"]}.get(einstellung) \
             or list(_AUSWAHL.get(einstellung, ()))
     aus = []
@@ -419,11 +431,12 @@ def _neuester(out: pathlib.Path, datei: str):
         return None
 
 
-def _messen(name, backend, art, code, ordner, a, grenze, karte):
+def _messen(name, backend, art, code, ordner, a, grenze, karte, runs=3):
     t0 = time.monotonic()
     gemeinsam = ["--models", name, "--backends", backend, "--container", a.container, "--port", str(a.port)]
     rc, zeit = _teillauf("parcours", gemeinsam + ["--pp", "4096", "16384", "--only", "chat", "pp4096", "pp16384",
-                                                   "agent", "gen", "--out", str(ordner / "parcours")], grenze)
+                                                   "agent", "gen", "--runs", str(runs),
+                                                   "--out", str(ordner / "parcours")], grenze)
     if art == "qualitaet" and not zeit:
         rest = None if grenze is None else max(grenze - (time.monotonic() - t0), 60)
         bereiche = BEREICHE_SCHNELL + (["code"] if code else [])
@@ -448,6 +461,43 @@ def _entfernen(ini, name):
     text = ini.read_bytes().decode("utf-8")
     if f"[{name}]" in text:
         schreiben(ini, abschnitt_entfernen(text, name).encode("utf-8"))
+
+
+def abschliessen(ini, angehaengt, je_angehaengt, cargs):
+    """Am Ende eines Jobs (auch nach Stopp): Testeintrag entfernen und llama mit der alten models.ini starten."""
+    from . import hf_import as H
+    if hasattr(signal, "SIGINT"):
+        try:
+            signal.signal(signal.SIGINT, signal.SIG_IGN)  # ein zweiter Stopp darf das Aufräumen nicht abbrechen
+        except ValueError:
+            pass  # nicht im Hauptthread (Tests)
+    if angehaengt:
+        for versuch in (1, 2):  # auch ein zweiter Stopp (KeyboardInterrupt) bricht das Entfernen nicht ab
+            try:
+                _entfernen(ini, angehaengt)
+                break
+            except BaseException as e:  # noqa: BLE001
+                if versuch == 2:
+                    print(f"Testeintrag [{angehaengt}] nicht entfernt ({e!r}); wird beim nächsten Start "
+                          "aufgeräumt.", flush=True)
+    if je_angehaengt:
+        try:
+            H._neu_starten(cargs)
+        except BaseException as e:  # noqa: BLE001
+            print(f"llama-Neustart fehlgeschlagen ({e}); Container von Hand starten.", flush=True)
+
+
+def alte_reste_entfernen(ini) -> bool:
+    """Liegengebliebene Testeinträge vor einem Lauf entfernen. Der Aufrufer hält die Sperre, also stammen sie aus
+    einem abgebrochenen Lauf."""
+    from . import hf_import as H
+    alt = reste(ini.read_bytes().decode("utf-8"))
+    if alt:
+        H.sicherung(ini)
+        for n in alt:
+            _entfernen(ini, n)
+            print(f"Alter Testeintrag [{n}] entfernt.", flush=True)
+    return bool(alt)
 
 
 def _aufraeumen(a):
@@ -502,13 +552,7 @@ def main(argv=None):
     print(f"Vergleich {EINSTELLUNGEN[a.einstellung]['titel']} für {a.model}: {len(vs) - 1} Werte plus Referenz, "
           f"Backends {', '.join(a.backends)}", flush=True)
     angehaengt, je_angehaengt, refdauer = None, False, {}
-    alt = reste(ini.read_bytes().decode("utf-8"))
-    if alt:  # liegengebliebene Testeinträge (wir halten die Sperre, also stammen sie aus einem abgebrochenen Lauf)
-        H.sicherung(ini)
-        for n in alt:
-            _entfernen(ini, n)
-            print(f"Alter Testeintrag [{n}] entfernt.", flush=True)
-        je_angehaengt = True
+    je_angehaengt = alte_reste_entfernen(ini)
     try:
         for v, eintrag in zip(vs, bericht["varianten"]):
             name = a.model if v["nr"] == 0 else testname(a.model, v["nr"])
@@ -532,7 +576,8 @@ def main(argv=None):
                     grenze = max(2 * s, MIN_GRENZE_S) if s else None
                 else:
                     grenze = max(2 * refdauer[b], MIN_GRENZE_S) if refdauer.get(b) else None
-                m, dauer = _messen(name, b, art, a.code, ordner / f"v{v['nr']}", a, grenze, karte)
+                m, dauer = _messen(name, b, art, a.code, ordner / f"v{v['nr']}", a, grenze, karte,
+                                   5 if a.einstellung in _ENTWURF else 3)
                 if v["nr"] == 0:
                     refdauer[b] = dauer
                 eintrag["ergebnisse"][b] = m
@@ -543,25 +588,7 @@ def main(argv=None):
         bericht["gestoppt"] = True
         raise
     finally:
-        if hasattr(signal, "SIGINT"):
-            try:
-                signal.signal(signal.SIGINT, signal.SIG_IGN)  # ein zweiter Stopp darf das Aufräumen nicht abbrechen
-            except ValueError:
-                pass  # nicht im Hauptthread (Tests)
-        if angehaengt:
-            for versuch in (1, 2):  # auch ein zweiter Stopp (KeyboardInterrupt) bricht das Entfernen nicht ab
-                try:
-                    _entfernen(ini, angehaengt)
-                    break
-                except BaseException as e:  # noqa: BLE001
-                    if versuch == 2:
-                        print(f"Testeintrag [{angehaengt}] nicht entfernt ({e!r}); wird beim nächsten Start "
-                              "aufgeräumt.", flush=True)
-        if je_angehaengt:
-            try:
-                H._neu_starten(cargs)
-            except BaseException as e:  # noqa: BLE001
-                print(f"llama-Neustart fehlgeschlagen ({e}); Container von Hand starten.", flush=True)
+        abschliessen(ini, angehaengt, je_angehaengt, cargs)
         bericht["ende"] = time.time()
         erg = {e["nr"]: e["ergebnisse"] for e in bericht["varianten"] if e["ergebnisse"]}
         ctx_werte = None
@@ -593,11 +620,12 @@ def _werte_text(werte: dict) -> str:
 def bericht_html(b: dict) -> str:
     from . import ui
     e = html.escape
-    spalten = _SPALTEN + ([("sterne", "Sterne")] if EINSTELLUNGEN[b["einstellung"]]["art"] == "qualitaet" else [])
-    if b["einstellung"] == "ctx":
+    spalten = _SPALTEN + ([("sterne", "Sterne")] if b["einstellung"] == "auto" or
+                           EINSTELLUNGEN[b["einstellung"]]["art"] == "qualitaet" else [])
+    if b["einstellung"] in ("ctx", "auto"):
         spalten = [("ctx", "Kontext")] + spalten
     sieger_nr = (b.get("sieger") or {}).get("nr")
-    teile = [f"<h1>Vergleich: {e(EINSTELLUNGEN[b['einstellung']]['titel'])} · {e(b['model'])}</h1>",
+    teile = [f"<h1>{'' if b['einstellung'] == 'auto' else 'Vergleich: '}{e(titel(b['einstellung']))} · {e(b['model'])}</h1>",
              f"<p class=sieger>{e((b.get('sieger') or {}).get('grund', ''))}</p>"]
     if b.get("gestoppt"):
         teile.append("<p>Gestoppt; die Tabelle zeigt die bis dahin fertigen Varianten.</p>")
@@ -623,6 +651,9 @@ def bericht_html(b: dict) -> str:
             zeilen.append(f"<tr><td>{v['nr']}{stern}</td><td>{e(_werte_text(v['werte']))}{hinweis}</td>"
                           + "".join(zellen) + "</tr>")
         teile.append(f"<h2>{e(be)}</h2><table><tr><th>Nr.</th><th>Werte</th>{kopf}</tr>{''.join(zeilen)}</table>")
+    if b["einstellung"] == "auto":
+        from .autotuning import verlauf_html
+        teile.append(verlauf_html(b))
     teile.append("<p>Grau: weniger als 5 % Abstand zur Referenz (bei Sternen innerhalb der Streuung).</p>")
     css = ".gleich{color:var(--muted)} .ab{color:#c0392b} .sieger{font-weight:600}"
     return ui.page(f"Vergleich {b['model']}", "".join(teile), extra_css=css)

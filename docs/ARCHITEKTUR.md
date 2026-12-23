@@ -160,3 +160,11 @@ gelesen.
 
 Läufe aus dem Browser gehen in eine Warteschlange (`jobs.py`). Ein Wächter-Prozess startet immer nur einen
 Job, schreibt Zustand und Log nach `results/jobs/` und arbeitet auch weiter, wenn `serve` neu startet.
+
+## Auto-Tuning
+
+`autotuning.py` sucht Kombinationen, `vergleich.py` liefert Testeinträge, Messung, Regeln für „klar besser“ und den Bericht.
+`schritte()` baut den Plan aus `modellinfo.vorschlaege()`, `suchen()` arbeitet ihn ab und kennt weder Server noch Dateien
+(sie bekommt eine Messfunktion), `_Stand` misst über Testeinträge in der models.ini. Die Quellen für die KI sind fremde
+Texte und können Anweisungen enthalten: `ki_auswerten()` lässt deshalb nur Werte aus `OPTIONEN` mit wörtlichem Zitat durch.
+Neue llama.cpp-Optionen für die KI gehören in diese Liste, nie Pfade, Adressen oder Dateinamen.

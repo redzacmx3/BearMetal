@@ -1,5 +1,24 @@
 # Änderungen
 
+## 0.6.0 · 23.12.2026
+
+**Auto-Tuning:** Auf jeder Modellseite sucht ein neuer Knopf gute Kombinationen von Einstellungen und misst sie in einem
+einzigen Job, Schritt für Schritt:
+
+- **Vorschläge** kommen aus Modellkarte, Unsloth-Anleitung, Dateiliste und eigenen Messungen. Auf Wunsch liest zusätzlich
+  ein Modell auf deinem Server Anleitungen, Diskussionen auf Hugging Face und Issues von llama.cpp. Es darf nur Werte aus
+  einer festen Liste nennen, braucht für jeden ein wörtliches Zitat, und jeder Vorschlag wird gemessen.
+- **Schritte:** Startpaket mit allen Empfehlungen, KI-Vorschläge, Entwurfsmodus, Entwurfslänge, KV-Cache, Kontext. Jeder
+  baut auf dem bisher besten Stand auf und lässt sich abwählen.
+- **Sieger:** mindestens 5 % schneller oder 1 GB weniger VRAM, auf keinem Backend klar langsamer, höchstens 10 % mehr
+  Strom, 1,5 GB VRAM frei. Zum Schluss wird er zusammen mit der jetzigen Einstellung ein zweites Mal gemessen und muss
+  bei den Aufgaben „schnell“ die Sterne halten. Übernommen wird er erst auf Knopfdruck.
+
+**Entwurfs-Optionen vergleichen:** „Einstellungen vergleichen“ kennt jetzt auch den Entwurfsmodus
+(`spec-draft-sampling`: greedy oder probabilistic) und die Mindestwahrscheinlichkeit des Entwurfs (`spec-draft-p-min`),
+für jeden Eintrag mit `spec-type`. Alle Vergleiche zu Speculative Decoding messen fünfmal statt dreimal, weil das Tempo
+dort stärker schwankt.
+
 ## 0.5.1 · 23.12.2026
 
 **Empfehlungen ehrlicher:**

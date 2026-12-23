@@ -331,7 +331,7 @@ def reste_pruefen():
     # Wartende Vergleiche entfernen alte Testeinträge vor dem Start selbst, blockieren hier also auch nicht.
     if any(j["argv"][:2] == ["vergleichen", "--aufraeumen"] and j["status"] == "wartet" for j in _load()["jobs"]):
         return
-    if any(j["argv"][:1] == ["vergleichen"] and j["status"] == "läuft" and _alive(j) for j in _load()["jobs"]):
+    if any(j["argv"][0] in ("vergleichen", "autotuning") and j["status"] == "läuft" and _alive(j) for j in _load()["jobs"]):
         return
     _einreihen(["vergleichen", "--aufraeumen"], "vergleichen · aufräumen")
 
@@ -356,6 +356,27 @@ def enqueue_vergleich(model: str, einstellung: str, werte: list, backends: list,
         if code and vergleich.EINSTELLUNGEN[einstellung]["art"] == "qualitaet":
             argv.append("--code")
         return _einreihen(argv, f"vergleichen · {model}")
+
+
+def enqueue_autotuning(model: str, schritte: list, backends: list, ki: str) -> dict:
+    """Auto-Tuning einreihen; ki: Modell, das die Quellen liest (nur mit dem Schritt „ki“)."""
+    from . import autotuning, modellinfo
+    if not import_schreibbar()["ok"]:
+        raise ValueError(import_schreibbar()["grund"])
+    if not modellinfo.preset_von(model, CONFIG["container"])[1]:
+        raise ValueError("Kein eigener Eintrag in der models.ini; erst über Import anlegen")
+    if not backends or any(b not in ("vulkan", "rocm") for b in backends):
+        raise ValueError("Backends: vulkan und/oder rocm")
+    if not schritte or any(s not in autotuning.SCHRITTE for s in schritte):
+        raise ValueError("Mindestens einen Schritt auswählen")
+    if "ki" in schritte and ki not in autotuning.ki_modelle(CONFIG["container"]):
+        raise ValueError("Für die KI-Vorschläge ein Modell mit genug Kontext wählen")
+    with _import_lock:
+        if any(j["argv"][:2] == ["autotuning", f"--model={model}"] and j["status"] in ("wartet", "läuft")
+               for j in _load()["jobs"]):
+            raise ValueError(f"Für {model} ist schon ein Auto-Tuning eingereiht")
+        argv = ["autotuning", f"--model={model}", "--backends", *backends, "--schritte", *schritte]
+        return _einreihen(argv + ([f"--ki={ki}"] if "ki" in schritte else []), f"autotuning · {model}")
 
 
 def enqueue_vergleich_uebernehmen(ordner: str) -> dict:

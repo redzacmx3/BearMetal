@@ -70,6 +70,13 @@ class Job(unittest.TestCase):
         self.assertIn("nr", j["sieger"])
         self.assertTrue(next(self.results.glob("vergleich/*/index.html")).exists())
 
+    def test_entwurf_wird_oefter_gemessen(self):
+        self.ini.write_text(INI.replace("[Qwen4]", "[Qwen4]\nspec-type = draft-mtp", 1), "utf-8")
+        for einst, wert, soll in (("draft-art", "probabilistic", "5"), ("ubatch", "1024", "3")):
+            self.teil.reset_mock()
+            V.main(["--model=Qwen4", f"--einstellung={einst}", "--werte", wert, "--backends", "vulkan"])
+            self.assertEqual({_wert(c.args[1], "--runs") for c in self.teil.call_args_list}, {soll})
+
     def test_testeintrag_steht_waehrend_der_messung(self):
         gesehen = []
         alt = self._teillauf

@@ -67,6 +67,45 @@ async function vgEinreihen(btn){
   if(!r.ok){alert(j.error||'Fehler');return}
   document.getElementById('vergleich-dialog').close(); location.href='/lauf';
 }
+let atModel='';
+async function atOeffnen(btn){
+  atModel=btn.dataset.model;
+  const r=await fetch('/api/autotuning/plan?'+new URLSearchParams({model:atModel}));
+  const p=await r.json().catch(()=>({error:r.statusText}));
+  if(!r.ok){alert(p.error||'Fehler');return}
+  const box=document.getElementById('at-schritte'); box.textContent='';
+  for(const s of p.schritte){
+    const l=document.createElement('label'), c=document.createElement('input');
+    c.type='checkbox'; c.className='at-s'; c.value=s.key; c.checked=s.key!=='ki'||p.ki_modelle.length>0;
+    c.disabled=s.key==='ki'&&!p.ki_modelle.length;
+    const t=document.createElement('small'); t.textContent=' '+s.text;
+    l.append(c,' '+s.titel,t);
+    const z=document.createElement('p'); z.append(l);
+    if(s.teile){const u=document.createElement('ul');
+      for(const x of s.teile){const li=document.createElement('li'), q=document.createElement('small');
+        li.textContent=x.name+': '+Object.entries(x.werte).map(([k,w])=>k+' = '+w).join(', '); q.textContent=' ('+x.quelle+')';
+        li.append(q); u.append(li)}
+      box.append(z,u)} else box.append(z);
+  }
+  const sel=document.getElementById('at-ki'); sel.textContent='';
+  for(const m of p.ki_modelle){const o=document.createElement('option'); o.value=o.textContent=m; o.selected=m===p.ki; sel.append(o)}
+  document.getElementById('at-info').textContent=p.info_fehlt
+    ?'Die Modell-Infos fehlen oder sind veraltet. Der Job lädt sie nach und misst dann eventuell mehr Empfehlungen, als hier stehen. Für die volle Vorschau erst oben „Aktualisieren“ drücken.':'';
+  document.getElementById('at-dauer').textContent=p.dauer_s
+    ?('grob bis zu '+(p.dauer_s/3600).toFixed(1).replace('.',',')+' Stunden auf beiden Backends')
+    :'unbekannt (noch kein Parcours bzw. keine Aufgaben für dieses Modell)';
+  document.getElementById('autotuning-dialog').showModal();
+}
+async function atEinreihen(btn){
+  const an=k=>[...document.querySelectorAll(k+':checked')].map(c=>c.value);
+  const schritte=an('.at-s'); btn.disabled=true;
+  const r=await fetch('/api/autotuning',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({model:atModel,schritte,backends:an('.at-be'),
+      ki:schritte.includes('ki')?document.getElementById('at-ki').value:''})});
+  const j=await r.json().catch(()=>({error:r.statusText})); btn.disabled=false;
+  if(!r.ok){alert(j.error||'Fehler');return}
+  document.getElementById('autotuning-dialog').close(); location.href='/lauf';
+}
 async function vgUebernehmen(btn){
   btn.disabled=true;
   const r=await fetch('/api/vergleich/uebernehmen',{method:'POST',headers:{'Content-Type':'application/json'},
@@ -209,6 +248,30 @@ def _vorschlaege_html(model, info):
             f"{teile}</div>")
 
 
+def _autotuning_html(model):
+    """Knopf „Auto-Tuning…“ mit Plan-Dialog; die Ergebnisse stehen bei „Letzte Vergleiche“."""
+    _, eigen = modellinfo.preset_von(model, jobs.CONFIG["container"])
+    schreibbar = jobs.import_schreibbar()
+    if not eigen:
+        knopf = "<button disabled>Auto-Tuning…</button> <small>Nur für eigene Einträge: erst über Import anlegen.</small>"
+    elif not schreibbar["ok"]:
+        knopf = f"<button disabled title='{_e(schreibbar['grund'])}'>Auto-Tuning…</button>"
+    else:
+        knopf = f"<button class=primary data-model='{_e(model)}' onclick='atOeffnen(this)'>Auto-Tuning…</button>"
+    dialog = ("<dialog id=autotuning-dialog><h2>Auto-Tuning</h2>"
+              "<p><small id=at-info></small></p><div id=at-schritte></div>"
+              "<p><label>KI, die Anleitungen und Erfahrungsberichte liest <select id=at-ki></select></label></p>"
+              "<p>Backends <label><input type=checkbox class=at-be value=vulkan checked> Vulkan</label> "
+              "<label><input type=checkbox class=at-be value=rocm checked> ROCm</label></p>"
+              "<p><small>Zum Schluss wird der Sieger noch einmal gegen die jetzige Einstellung gemessen, mit den "
+              "Aufgaben „schnell“. Übernommen wird nichts von selbst. Dauer: <span id=at-dauer></span>.</small></p>"
+              "<p><button class=primary onclick='atEinreihen(this)'>Einreihen</button> "
+              "<button onclick=\"this.closest('dialog').close()\">Abbrechen</button></p></dialog>")
+    return ("<div class=card><h2>Auto-Tuning</h2><p><small>Sucht aus Modellkarte, Anleitungen, Erfahrungsberichten und "
+            "eigenen Messungen gute Kombinationen und misst sie Schritt für Schritt. Heraus kommt ein geprüftes Paket "
+            f"zum Übernehmen.</small></p>{knopf}{dialog}</div>")
+
+
 def _vergleich_html(model):
     """Knopf „Einstellungen vergleichen…“, Dialog und die letzten Vergleiche dieses Modells."""
     from . import vergleich
@@ -224,7 +287,7 @@ def _vergleich_html(model):
     for b in vergleich.liste(model)[:5]:
         s = b.get("sieger") or {}
         v = next((x for x in b.get("varianten", []) if x.get("nr") == s.get("nr")), None) if s.get("nr") else None
-        titel = vergleich.EINSTELLUNGEN.get(b.get("einstellung"), {}).get("titel", b.get("einstellung"))
+        titel = vergleich.titel(b.get("einstellung"))
         ueb = ""
         if v and v.get("werte") and all(w is not None for w in v["werte"].values()) and eigen and schreibbar["ok"]:
             ueb = (f" <button class=primary data-ordner='{_e(b['ordner'])}' onclick='vgUebernehmen(this)'>"
@@ -264,7 +327,7 @@ def page(model):
              f"<table class=tst><tr><th></th>{kopf}</tr>{zeilen}</table></div>")
     info = modellinfo.gespeichert(model)
     body = (f"<p><a href='/modelle'>← Modelle</a></p><h1>{_e(model)}</h1>"
-            + stand + _info_html(model, info) + _vorschlaege_html(model, info) + _vergleich_html(model)
+            + stand + _info_html(model, info) + _vorschlaege_html(model, info) + _autotuning_html(model) + _vergleich_html(model)
             + _preset_html(model) + SCRIPT)
     from .serve import SERVE_CSS
     return ui.page(f"BearMetal · {model}", body, "modelle",

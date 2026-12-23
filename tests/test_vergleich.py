@@ -29,6 +29,24 @@ class Varianten(unittest.TestCase):
         self.assertNotIn("mtp", V.verfuegbar({"hf": "a/b:Q4"}))
         self.assertIn("mtp", V.verfuegbar(P))
 
+    def test_entwurfsmodus(self):
+        self.assertEqual(V.varianten("draft-art", ["greedy", "probabilistic"], P)[1:],
+                         [{"nr": 1, "werte": {"spec-draft-sampling": "probabilistic"}}])  # greedy ist der Standard
+        self.assertEqual(V.werte_vorschlag("draft-art", P), ["probabilistic"])
+        with self.assertRaises(ValueError):
+            V.varianten("draft-art", ["zufall"], P)
+
+    def test_entwurf_mindestwahrscheinlichkeit(self):
+        self.assertEqual([v["werte"] for v in V.varianten("p-min", ["0", "0.4"], P)[1:]], [{"spec-draft-p-min": "0.4"}])
+        self.assertEqual(V.werte_vorschlag("p-min", P), ["0.2", "0.4", "0.6"])
+        with self.assertRaises(ValueError):
+            V.varianten("p-min", ["1.5"], P)
+
+    def test_entwurfs_optionen_nur_mit_spec_type(self):
+        for k in ("draft-art", "p-min"):
+            self.assertNotIn(k, V.verfuegbar({"hf": "a/b:Q4"}))
+            self.assertIn(k, V.verfuegbar(P))
+
     def test_kv_setzt_k_und_v(self):
         self.assertEqual(V.varianten("kv", ["f16"], P)[1]["werte"], {"cache-type-k": "f16", "cache-type-v": "f16"})
 
