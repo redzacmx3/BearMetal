@@ -13,13 +13,12 @@ import urllib.error
 import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-# Daten (Ergebnisse, eigene Fälle, Downloads) liegen ohne Docker im Projektordner. Im Container zeigt
-# BEARMETAL_DATA auf ein Volume, das unter demselben Pfad wie auf dem Host eingebunden ist, damit
-# Bind-Mounts für die Sandbox-Container (docker run -v ...) auf dem Host den richtigen Ordner finden.
+# Daten (Ergebnisse, eigene Fälle, Downloads) liegen ohne Docker im Projektordner. Im Container zeigt BEARMETAL_DATA
+# auf das eingebundene Volume (/data); für docker run -v übersetzt pfade.py in den Pfad auf dem Server.
 DATA = pathlib.Path(os.environ.get("BEARMETAL_DATA") or ROOT).resolve()
 RESULTS = DATA / "results"
 if os.environ.get("BEARMETAL_DATA") and not os.environ.get("TMPDIR"):
-    # Arbeitsordner für Sandbox und Werkstatt ebenfalls im Volume, sonst findet docker run -v sie auf dem Host nicht
+    # Arbeitsordner für Sandbox und Werkstatt ebenfalls im Volume, sonst sieht der Docker-Dienst des Servers sie nicht
     (DATA / "tmp").mkdir(parents=True, exist_ok=True)
     os.environ["TMPDIR"] = str(DATA / "tmp")  # gilt auch für Kindprozesse (Jobs)
     tempfile.tempdir = str(DATA / "tmp")

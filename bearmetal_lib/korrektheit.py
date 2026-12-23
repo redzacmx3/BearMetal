@@ -41,6 +41,7 @@ import urllib.request
 import zipfile
 
 from . import ui
+from . import pfade
 from .common import bench_lock, DATA, add_common_args, finish, json_schreiben, resolve_compose, compose
 
 WIKITEXT_URL = "https://huggingface.co/datasets/ggml-org/ci/resolve/main/wikitext-2-raw-v1.zip"
@@ -80,12 +81,15 @@ class ContainerInfo:
                    (inspect(container, "{{json .Config.Cmd}}") or [])
 
     def to_host(self, path: str) -> pathlib.Path:
+        """Pfad im llama-Container → Pfad, unter dem BearMetal die Datei sieht."""
         for src, dst in sorted(self.mounts, key=lambda m: -len(m[1])):
             if path == dst or path.startswith(dst.rstrip("/") + "/"):
-                return pathlib.Path(src) / path[len(dst):].lstrip("/")
+                return pathlib.Path(pfade.nach_innen(pathlib.PurePosixPath(src) / path[len(dst):].lstrip("/")))
         raise FileNotFoundError(f"{path} liegt in keinem Volume des Containers")
 
     def to_container(self, host_path: pathlib.Path) -> str:
+        """Umkehrung von to_host."""
+        host_path = pfade.nach_aussen(host_path.as_posix())
         for src, dst in sorted(self.mounts, key=lambda m: -len(m[0])):
             try:
                 rel = pathlib.Path(host_path).relative_to(pathlib.Path(src))
@@ -255,9 +259,9 @@ def run_ppl(args, info, backend, model_path, preset, kv, text_path, log_path, kl
         cmd += ["--group-add", str(g)]
     for src, dst in info.mounts:
         cmd += ["-v", f"{src}:{dst}:ro"]
-    cmd += ["-v", f"{text_path.parent}:/bearmetal-data:ro"]
+    cmd += ["-v", f"{pfade.fuer_docker(text_path.parent)}:/bearmetal-data:ro"]
     if kld:
-        cmd += ["-v", f"{kld[0]}:/kld"]
+        cmd += ["-v", f"{pfade.fuer_docker(kld[0])}:/kld"]
     cmd += ["--entrypoint", "/app/llama-perplexity", f"ghcr.io/ggml-org/llama.cpp:full-{backend}",
             "-m", model_path, "-f", f"/bearmetal-data/{text_path.name}",
             "-c", str(args.ctx), "-b", "2048", "--chunks", str(args.chunks),

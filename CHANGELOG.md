@@ -1,5 +1,16 @@
 # Änderungen
 
+## 0.7.0 · 23.12.2026
+
+**Feste Ordner im Container:** Daten liegen im Container immer unter `/data`, Modelle unter `/models`. Wo sie auf dem Server
+liegen, steht frei wählbar in der `.env`. BearMetal liest seine eigenen Einbindungen und übersetzt die Pfade, wo Docker den
+Pfad auf dem Server braucht. Nur der Compose-Ordner von llama heißt weiter innen und außen gleich.
+
+- **Bestehende Installationen** laufen unverändert weiter. Zum Umstellen genügt die neue `deploy/compose.yml`, die `.env`
+  bleibt. Ein älteres Image kommt mit der neuen Datei nicht zurecht.
+- Ohne `BEARMETAL_DATA` legt das Image Daten jetzt unter `/data` ab statt unter `/srv/bearmetal`.
+- Ist der Datenordner nicht eingebunden, sagt BearMetal das, statt dass Docker einen leeren Ordner anlegt.
+
 ## 0.6.1 · 23.12.2026
 
 Durchsicht des ganzen Programms: Fehler behoben, auch in der Wertung, und große Funktionen zerlegt. Neu messen muss niemand.

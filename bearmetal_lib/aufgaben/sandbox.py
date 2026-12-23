@@ -12,6 +12,8 @@ import sys
 import tempfile
 import uuid
 
+from .. import pfade
+
 IMAGE = "python:3.12-alpine"
 
 HARNESS = r'''
@@ -89,7 +91,7 @@ class Sandbox:
         try:
             if self.mode == "docker":
                 r = _im_container(["--tmpfs", "/tmp:size=32m", "-e", "HOME=/tmp", "-e", "PYTHONDONTWRITEBYTECODE=1",
-                                   "-v", f"{workdir}:/w"], ["sh", "-c", "umask 000; " + befehl], timeout,
+                                   "-v", f"{pfade.fuer_docker(workdir)}:/w"], ["sh", "-c", "umask 000; " + befehl], timeout,
                                   encoding="utf-8", errors="replace")
             else:  # lokal nur zum Testen: Shell des eigenen Rechners
                 r = subprocess.run(befehl, shell=True, cwd=workdir, capture_output=True, text=True, timeout=timeout,
@@ -117,8 +119,8 @@ class Sandbox:
             p.chmod(0o755)
             try:
                 if self.mode == "docker":
-                    r = _im_container(["--tmpfs", "/tmp:size=16m", "-v", f"{p}:/w:ro"], ["python3", "-I", "harness.py"],
-                                      self.timeout)
+                    r = _im_container(["--tmpfs", "/tmp:size=16m", "-v", f"{pfade.fuer_docker(p)}:/w:ro"],
+                                      ["python3", "-I", "harness.py"], self.timeout)
                 else:
                     r = subprocess.run([sys.executable, "-I", "harness.py"], cwd=p, capture_output=True, text=True,
                                        timeout=self.timeout)

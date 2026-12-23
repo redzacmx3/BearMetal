@@ -64,11 +64,11 @@ In der `.env`:
 
 | Variable | Bedeutung |
 |---|---|
-| `BEARMETAL_DATA` | Datenordner auf dem Host: `results/`, `eigene/`, Downloads, Arbeitsordner der Sandbox |
-| `MODELS_DIR` | Modellordner des llama-Containers (mit `models.ini` und `hf_cache`). Ohne `:ro` einbinden, damit „Modell hinzufügen“ in die `models.ini` schreiben kann |
+| `BEARMETAL_DATA` | Datenordner auf dem Server, frei wählbar: `results/`, `eigene/`, Downloads, Arbeitsordner der Sandbox. Im Container `/data` |
+| `MODELS_DIR` | Modellordner des llama-Containers auf dem Server (mit `models.ini` und `hf_cache`). Im Container `/models`. Ohne `:ro` einbinden, damit „Modell hinzufügen“ in die `models.ini` schreiben kann |
 | `LLAMA_COMPOSE_DIR` | Ordner der Compose-Datei des llama-Containers, siehe unten |
 | `BEARMETAL_UID` / `BEARMETAL_GID` | Besitzer neuer Dateien (`id -u`, `id -g`), damit nichts root gehört |
-| `BEARMETAL_TAG` | `latest` oder ein fester Stand wie `0.2.0` |
+| `BEARMETAL_TAG` | `latest` oder ein fester Stand ab `0.7.0` |
 
 Den Compose-Ordner des llama-Containers verrät Docker:
 
@@ -76,10 +76,11 @@ Den Compose-Ordner des llama-Containers verrät Docker:
 docker inspect llamav2 --format '{{ index .Config.Labels "com.docker.compose.project.working_dir" }}'
 ```
 
-**Warum alles unter demselben Pfad eingebunden wird:** BearMetal steuert über den Docker-Socket des Hosts
-andere Container (`docker compose` für den Backend-Wechsel, `docker run -v …` für die Sandbox und
-`llama-perplexity`). Die Pfade darin wertet der Docker-Dienst auf dem Host aus; sie müssen innen und außen
-gleich heißen. Der Container läuft im Host-Netz, damit der llama-server unter `127.0.0.1:8080` erreichbar ist.
+**Ordner:** Im Container heißen sie immer `/data` und `/models`. BearMetal startet über den Docker-Socket weitere
+Container (Sandbox, `llama-perplexity`), und dafür braucht Docker den Pfad auf dem Server. BearMetal liest deshalb seine
+eigenen Einbindungen und übersetzt die Pfade. Nur `LLAMA_COMPOSE_DIR` muss innen und außen gleich heißen, weil Docker und
+Dokploy das Projekt darüber wiederfinden. Der Container läuft im Host-Netz, damit der llama-server unter
+`127.0.0.1:8080` erreichbar ist.
 
 **Sicherheit:** Wer den Docker-Socket hat, kann auf dem Host praktisch alles. Die Oberfläche hat keine
 Anmeldung und gehört nur ins Heimnetz.
@@ -91,6 +92,17 @@ cd ~/bearmetal && sudo docker compose pull && sudo docker compose up -d
 ```
 
 Ein laufender Benchmark bricht dabei ab. Erst aktualisieren, wenn auf `/lauf` nichts läuft.
+
+### Umstieg auf feste Ordner (ab 0.7.0)
+
+Eine ältere `compose.yml`, in der die Ordner innen und außen gleich heißen, läuft unverändert weiter. Zum Umstellen reicht es,
+sie durch die neue `deploy/compose.yml` zu ersetzen. Die `.env` bleibt, wie sie ist, Daten werden nicht verschoben. Danach
+einmal prüfen:
+
+```bash
+sudo docker compose pull && sudo docker compose up -d
+sudo docker exec bearmetal python3 /app/bearmetal.py aufgaben --selbsttest
+```
 
 ### Befehle im Container
 
@@ -172,7 +184,8 @@ etwa `http://<server>:8090/aufgaben/<lauf>/results.json`.
 | Import-Job „Fehler“: „erscheint nach 180 s nicht in /v1/models“ | llama-server hat den neuen Eintrag nicht angenommen (Tippfehler, unbekannte Option, Datei nicht gefunden). BearMetal hat die Sicherung zurückgespielt und llama neu gestartet; die Sicherungen liegen als `models.ini.bak-…` neben der Datei (die zehn neuesten). |
 | „… ist im BearMetal-Container nicht sichtbar“ | `MODELS_DIR` bindet nur einen Teil des Modellordners ein, etwa nur den Ordner der `models.ini`. Auf den ganzen Ordner mit `hf_cache` und den Modelldateien setzen. |
 | Backend-Wechsel scheitert im Container | `LLAMA_COMPOSE_DIR` fehlt oder zeigt auf den falschen Ordner. |
-| Sandbox-Fehler im Container, Dateien „nicht gefunden“ | `BEARMETAL_DATA` ist nicht unter demselben Pfad eingebunden wie auf dem Host. |
+| Sandbox-Fehler im Container, Dateien „nicht gefunden“ | Neue `compose.yml` mit einem Image vor 0.7.0: `BEARMETAL_TAG` auf `latest` oder mindestens `0.7.0` setzen. |
+| „… ist nicht vom Server eingebunden“ | In der `compose.yml` fehlt der Datenordner unter `volumes`. |
 | Werkzeug-Aufgaben scheitern sofort | `--jinja` fehlt beim llama-server. |
 | „Es läuft schon ein Benchmark (PID …)“ | ein anderer Benchmark hält die Sperre `results/.lauf.lock`. Abwarten oder den Job auf `/lauf` stoppen. |
 | Sandbox-Fehler | Docker-Rechte prüfen; Image `python:3.12-alpine` muss ladbar sein. `aufgaben --selbsttest` hilft. |

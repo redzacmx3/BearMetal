@@ -52,6 +52,17 @@ jobs:
           docker run --rm --entrypoint docker "$image" compose version
           docker run --rm -e BEARMETAL_DATA=/tmp/bm "$image" aufgaben --zeige werkstatt/preise | head -n 5
 
+      - name: Sandbox mit echtem Docker prüfen
+        run: |
+          image="${{ steps.tags.outputs.image }}:latest"
+          docker pull -q python:3.12-alpine
+          neu="$RUNNER_TEMP/bm-neu"; alt="$RUNNER_TEMP/bm-alt"; mkdir -p "$neu" "$alt"
+          sock=/var/run/docker.sock:/var/run/docker.sock
+          # feste Ordner wie in deploy/compose.yml
+          docker run --rm --network host -v "$sock" -v "$neu:/data" "$image" aufgaben --selbsttest
+          # Anordnung vor 0.7.0: innen und außen derselbe Pfad
+          docker run --rm --network host -v "$sock" -v "$alt:$alt" -e BEARMETAL_DATA="$alt" "$image" aufgaben --selbsttest
+
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io

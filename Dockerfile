@@ -15,10 +15,10 @@ WORKDIR /app
 COPY bearmetal.py abgleich.json abgleich.beispiel.json ./
 COPY bearmetal_lib ./bearmetal_lib
 
-# BEARMETAL_DATA muss in compose.yml auf den Host-Pfad des Daten-Volumes zeigen (gleicher Pfad innen und außen).
+# Daten unter /data, Modelle unter /models; wo sie auf dem Server liegen, bestimmt compose.yml.
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
-    BEARMETAL_DATA=/srv/bearmetal
+    BEARMETAL_DATA=/data
 
 EXPOSE 8090
 ENTRYPOINT ["python3", "/app/bearmetal.py"]
