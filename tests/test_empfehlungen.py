@@ -1,4 +1,5 @@
 import unittest
+from unittest import mock
 
 from bearmetal_lib import rangliste as R
 
@@ -36,6 +37,7 @@ class Gleichstand(unittest.TestCase):
         self.assertIn("vulkan 3.0 ★", r["hinweis"])
         self.assertIn("Zufall", r["hinweis"])
 
+    @mock.patch.object(R, "SATZ_AKTIV", ["v3"])  # im aktuellen Satz ist die Qualität beider Backends dieselbe Messung
     def test_allrounder_backend_in_der_schwankung(self):
         r = gebiet([eintrag("A", "rocm", {"agent": 4.8}, gesamt=86, q_ci=0.05),
                     eintrag("A", "vulkan", {"agent": 4.4}, gesamt=80, q_ci=0.57)], "allrounder")
@@ -43,6 +45,7 @@ class Gleichstand(unittest.TestCase):
 
 
 class Ueberschrift(unittest.TestCase):
+    @mock.patch.object(R, "SATZ_AKTIV", ["v3"])
     def test_nennt_kein_backend_bei_gleichstand(self):
         from bearmetal_lib import start
         a = eintrag("A", "rocm", {"agent": 4.8}, gesamt=86, q_ci=0.05)

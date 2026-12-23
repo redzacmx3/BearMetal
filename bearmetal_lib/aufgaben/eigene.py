@@ -3,7 +3,7 @@
 Optional: Der Bereich läuft nur, wenn er ausgewählt ist (--bereiche ... eigene), und ist unsichtbar, solange
 keine Fälle vorhanden sind. Dateien, deren Name mit _ beginnt, sind Beispiele und werden ignoriert.
 
-Die Version des Bereichs ist eine Prüfsumme über alle Fälle: Wer einen Fall ändert, hinzufügt oder löscht,
+Die Version des Bereichs ist eine Prüfsumme über alle Fälle und die Nummer der Prüfer: Wer einen Fall ändert, hinzufügt oder löscht,
 bekommt eine neue Version, und alte Ergebnisse zählen in der Rangliste nicht mehr (sie bleiben gespeichert).
 Format und Prüfarten: siehe eigene/README.md.
 """
@@ -17,6 +17,7 @@ from . import Task, extract_block, extract_json, norm_text, same_number
 
 ORDNER = DATA / "eigene"
 ARTEN = ("enthaelt", "exakt", "zahl", "regex", "json", "python")
+PRUEFER = 2  # erhöhen, wenn sich eine Prüfart ändert: Alte Ergebnisse zählen dann nicht mehr
 ID_RE = re.compile(r"^[\w-]{1,40}$")
 
 
@@ -29,7 +30,7 @@ def vorhanden() -> bool:
 
 
 def version() -> str:
-    h = hashlib.sha1()
+    h = hashlib.sha1(f"pruefer {PRUEFER}\0".encode())
     for f in dateien():
         h.update(f.name.encode() + b"\0" + f.read_bytes() + b"\0")
     return h.hexdigest()[:8]
@@ -71,6 +72,14 @@ def _letzte_zahl(text):
     return nums[-1].rstrip(".,") if nums else None
 
 
+def _gleiche_zahl(erhalten, erwartet, tol=0.011) -> bool:
+    """„1.234“ kann 1234 oder 1,234 heißen. Was gemeint ist, sagt der Fall nicht: Beide Lesarten gelten."""
+    if same_number(erhalten, erwartet, tol):
+        return True
+    s = erhalten.strip() if isinstance(erhalten, str) else ""  # eine JSON-Zahl ist eindeutig
+    return bool(re.fullmatch(r"-?\d{1,3}(\.\d{3})+", s)) and same_number(int(s.replace(".", "")), erwartet, tol)
+
+
 def _ohne_denken(text):
     return re.sub(r"<think>.*?</think>", "", text or "", flags=re.S)
 
@@ -95,7 +104,7 @@ def make_check(p: dict):
         if art == "zahl":
             z = _letzte_zahl(a)
             tol = p.get("toleranz", 0.011)
-            return ((1.0, f"{z} richtig") if z is not None and same_number(z, p["wert"], tol)
+            return ((1.0, f"{z} richtig") if z is not None and _gleiche_zahl(z, p["wert"], tol)
                     else (0.0, f"erwartet {p['wert']}, erhalten {z}"))
         if art == "regex":
             return (1.0, "Muster passt") if re.search(p["muster"], a, re.S | re.I) else (0.0, "Muster passt nicht")
@@ -107,7 +116,7 @@ def make_check(p: dict):
             falsch = []
             for k, v in exp.items():
                 g = got.get(k)
-                same = same_number(g, v) if isinstance(v, (int, float)) and not isinstance(v, bool) else (
+                same = _gleiche_zahl(g, v) if isinstance(v, (int, float)) and not isinstance(v, bool) else (
                     g == v if isinstance(v, (list, dict, bool)) or v is None else norm_text(g) == norm_text(v))
                 if not same:
                     falsch.append(f"{k}: erwartet {v!r}, erhalten {g!r}")

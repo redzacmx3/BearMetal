@@ -2,10 +2,14 @@
 
 Geplante Erweiterungen, noch nicht begonnen. Erledigtes steht im [CHANGELOG](../CHANGELOG.md).
 
-## 0.8.0: schwerere Aufgaben
+## 0.8.0: Probelauf der neuen Aufgaben
 
-Mehrere Modelle erreichen fast überall 5 Sterne, die Qualität unterscheidet sie kaum noch. Umfang und Bereiche werden vorher
-geklärt. Neue Aufgaben heißen: neu messen.
+Die Aufgaben sind gebaut. Als Nächstes laufen Muse-Glimmer, Qwen4 und Qwen3.6 mit `voll` auf Vulkan:
+
+- Lösen alle drei eine Aufgabe in beiden Durchgängen, wird sie schwerer. Löst sie keines, werden die Antworten gelesen.
+- Prüfen, ob llama eine abgebrochene Antwort wirklich beendet (Zeitgrenze).
+- Fertig, wenn das stärkste Modell zwischen 3 und 4,3 Sternen liegt und der Abstand zum schwächsten mindestens 0,7 beträgt.
+- Dauert ein Lauf zu lange, wird zuerst bei `code` gekürzt (sechs auf vier Aufgaben).
 
 ## Danach: Einstellungen vergleichen, Version 2: Quantisierung
 

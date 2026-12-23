@@ -142,7 +142,7 @@ Benchmarks brauchen Docker-Rechte, also `sudo` oder die Gruppe `docker`:
 
 ```bash
 sudo python3 bearmetal.py aufgaben --selbsttest
-sudo python3 bearmetal.py aufgaben --models "Qwen4" --profil schnell --backends vulkan
+sudo python3 bearmetal.py aufgaben --models "Qwen4" --profil voll --backends vulkan
 python3 bearmetal.py rangliste --empfehlung
 sudo python3 bearmetal.py serve
 ```
@@ -160,9 +160,9 @@ tmux attach -t bearmetal     # wieder hinein
 
 1. **Neues Modell** in die `models.ini` eintragen.
 2. Auf `/lauf` zuerst `aufgaben` im Profil `schnell` laufen lassen, um zu sehen, ob alles funktioniert.
-3. Dann Profil `voll` auf einem Backend. Vulkan und ROCm unterscheiden sich in der Qualität bisher nicht
-   messbar, wohl aber im Tempo; dafür reicht `parcours` auf beiden Backends.
-4. Die Box „Lücken“ auf `/lauf` zeigt, welche Bereiche je Modell in der aktuellen Version fehlen.
+3. Dann Profil `voll` auf Vulkan. Nur das zählt in der Rangliste, die Qualität gilt auch für ROCm. Dazu `parcours` auf beiden
+   Backends.
+4. Der Assistent auf `/lauf` zeigt, was je Modell noch fehlt, und reiht es ein.
 5. Die Startseite zeigt Bainchys Empfehlung je Einsatzgebiet, `/rangliste` alle Zahlen.
 
 ## Ergebnisse sichern

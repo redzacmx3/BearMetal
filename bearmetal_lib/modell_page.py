@@ -316,7 +316,7 @@ def _vergleich_html(model):
 
 
 def page(model):
-    from .modelle_page import ZEICHEN  # Zeichen der Modellkarten
+    from .modelle_page import zelle  # Zeichen der Modellkarten
     karte = next((k for k in assistent.karten(_angebotene()) if k["model"] == model), None)
     if karte is None:
         return ui.page("Modell unbekannt", "<h1>Modell unbekannt</h1><p><a href='/modelle'>zurück zu den Modellen</a></p>",
@@ -324,7 +324,7 @@ def page(model):
     kopf = "".join(f"<th>{_e(b)}</th>" for b in karte["backends"])
     zeilen = "".join(
         f"<tr><td>{_e(r['titel'])}{'' if r['wichtig'] else ' <small>(optional)</small>'}</td>"
-        + "".join(f"<td><span class='z {z['s']}'>{ZEICHEN[z['s']]}</span> <small>{_e(z['info'])}</small></td>"
+        + "".join(f"<td>{zelle(z)} <small>{_e(z['info'])}</small></td>"
                   for z in r["zellen"]) + "</tr>" for r in karte["zeilen"])
     stand = (f"<div class=card><h2>Teststand</h2><p><small>{karte['fertig']} von {karte['gesamt']} Pflichttests"
              + (" · <a href='/lauf#assistent'>Lücken füllen →</a>" if karte["luecken"] else "") + "</small></p>"

@@ -43,9 +43,9 @@ BODY = r"""<h1>Lauf starten</h1>
 
 <div class=box id=formbox>
 <fieldset><legend>Test</legend>
-<label><input type=radio name=befehl value=aufgaben checked> Aufgaben <small>(Code, Extraktion, Kontext, Agent, Anweisungen, Werkstatt)</small></label>
-<label><input type=radio name=befehl value=lachsfang> Lachsfang <small>(Szene als Code)</small></label>
-<label><input type=radio name=befehl value=schreiben> Schreiben <small>(Geschichte, Gedicht, Werbetext, Brief; blind von Hand bewerten, ein Backend reicht)</small></label>
+<label><input type=radio name=befehl value=aufgaben checked> Aufgaben <small>(Code, Extraktion, Kontext, Agent, Anweisungen, Werkstatt; Vulkan reicht, gilt auch für ROCm)</small></label>
+<label><input type=radio name=befehl value=lachsfang> Lachsfang <small>(Szene als Code; Vulkan reicht)</small></label>
+<label><input type=radio name=befehl value=schreiben> Schreiben <small>(Geschichte, Gedicht, Werbetext, Brief; blind von Hand bewerten; Vulkan reicht)</small></label>
 <label><input type=radio name=befehl value=parcours> Parcours <small>(Tempo)</small></label>
 <label><input type=radio name=befehl value=korrektheit> Korrektheit <small>(KL-Divergenz)</small></label>
 </fieldset>
@@ -56,8 +56,8 @@ BODY = r"""<h1>Lauf starten</h1>
 <label><input type=checkbox id=ohne_neustart> laufenden Server nutzen, nicht neu starten <small>(nur erstes Backend, nur Aufgaben)</small></label>
 </fieldset>
 <fieldset id=opt_aufgaben><legend>Aufgaben</legend>
-Satz <select id=satz title="aktuell: neueste Version je Bereich · v2: eingefroren, vergleichbar mit alten Läufen"></select>
-Profil <select id=profil></select>
+Satz <select id=satz title="aktuell: die Aufgaben ab 0.8.0 · v2: eingefroren, vergleichbar mit alten Läufen"></select>
+Profil <select id=profil title="voll: zählt in der Rangliste · schnell: kurzer Probelauf, zählt nicht"></select>
 Token-Grenze <select id=maxtok><option value="">aus models.ini (n-predict)</option></select>
 <span id=bereiche></span>
 Seed <input id=seed type=number value=1 min=0 style="width:5rem">
@@ -69,7 +69,7 @@ Wiederholungen <input id=runs type=number value=3 min=1 max=10 style="width:4rem
 <button onclick="startJob(true)">Selbsttest (Prüfer + Sandbox, ohne GPU)</button>
 <span id=msg></span></p>
 <p><small>Jobs kommen in die Warteschlange und starten nacheinander. Benchmarks starten den llama-Container neu (Backend-Wechsel) und brauchen Docker-Rechte.
-Ein Lauf über alle Modelle und beide Backends dauert Stunden; das Fenster darf geschlossen werden.</small></p>
+Ein Lauf über alle Modelle dauert Stunden; das Fenster darf geschlossen werden.</small></p>
 </div>
 
 <div class=box><b>Warteschlange</b> <span id=qstate></span>
@@ -99,7 +99,7 @@ async function loadStatus(){
     const live = new Set(s.models);
     $('#models').innerHTML = s.auswahl.models.map(m =>
       `<label><input type=checkbox name=m value="${esc(m)}"> ${esc(m)}${live.size && !live.has(m) ? ' <small>(nicht in /v1/models)</small>' : ''}</label>`).join('');
-    $('#profil').innerHTML = s.auswahl.profile.map(p => `<option>${p}</option>`).join('');
+    $('#profil').innerHTML = s.auswahl.profile.map(p => `<option${p === 'voll' ? ' selected' : ''}>${p}</option>`).join('');
     $('#satz').innerHTML = s.auswahl.saetze.map(x => `<option>${x}</option>`).join('');
     $('#maxtok').innerHTML += s.auswahl.max_tokens.map(x => `<option>${x}</option>`).join('');
     $('#bereiche').innerHTML = 'Bereiche ' + s.auswahl.bereiche.map(b =>
@@ -109,7 +109,8 @@ async function loadStatus(){
 }
 function showOpts(){ const b = document.querySelector('input[name=befehl]:checked').value;
   $('#opt_aufgaben').classList.toggle('hide', b !== 'aufgaben'); $('#opt_parcours').classList.toggle('hide', b !== 'parcours');
-  if (b === 'schreiben') document.querySelector('input[name=b][value=rocm]').checked = false; }
+  // Qualität zählt von Vulkan für beide Backends; Tempo und Korrektheit misst man auf beiden
+  document.querySelector('input[name=b][value=rocm]').checked = b === 'parcours' || b === 'korrektheit'; }
 document.querySelectorAll('input[name=befehl]').forEach(r => r.onchange = showOpts);
 const vals = n => [...document.querySelectorAll(`input[name=${n}]:checked`)].map(c => c.value);
 async function api(path, body){
@@ -257,7 +258,6 @@ function zeigeAssistent(){
     + `<p><small>Diese ${js.length} Job(s) kommen in die Warteschlange. Jeder startet den llama-Container für sein Backend neu; `
     + 'die Seite darf danach geschlossen werden.</small></p>'
     + '<div>' + js.map(j => `<div class=wjob>${jobText(j)}</div>`).join('') + '</div>'
-    + (gewaehlt.some(k => k.key === 'voll') ? '<p class=warn><small>Deep Dive dauert lange: je Modell und Backend mehrere Stunden.</small></p>' : '')
     + `<p class=row><button onclick="wschritt=1;zeigeAssistent()">Zurück</button>`
     + `<button class=primary onclick="wEinreihen()">${js.length} Job(s) einreihen</button></p>`;
 }

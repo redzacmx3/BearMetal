@@ -40,7 +40,7 @@ nano .env && sudo docker compose up -d      # danach http://<server>:8090
 | `lachsfang` | Ein Prompt (ein Bär fängt am Wasserfall springende Lachse, als Three.js-Szene) pro Modell und Backend. Ergebnis: HTML-Galerie zum Ansehen, dazu Tempo, VRAM, Energie. Ersetzt seit 0.2.0 den Giraffen-Test; dessen Läufe bleiben unter `/giraffe/` als Archiv ansehbar, zählen aber nicht mehr. |
 | `schreiben` | Kreatives Schreiben auf Deutsch: Kurzgeschichte, Akrostichon-Gedicht, Werbetext, persönlicher Brief. Formvorgaben (Länge, Pflicht- und Verbotswörter, Anfang, Schluss) prüft der Code, die Qualität bewertest du **blind** im Browser unter `/schreiben/<lauf>/`: ohne Modellnamen, in zufälliger Reihenfolge, Aufdecken per Knopf. Verfehlte Vorgaben deckeln die Sterne (eine: höchstens 3, mehrere: höchstens 1). Standard nur Vulkan. `--selbsttest` prüft die Prüfer, `--zeige <auftrag>` zeigt einen Prompt. |
 | `parcours` | Performance-Parcours im Stil von 3DMark: Chat, Prompt-Tempo (4k/16k/64k), Agenten-Schleife mit Cache, lange Generierung (MTP), Vision. Median aus mehreren Läufen, Punktwert relativ zu einer Referenz. |
-| `aufgaben` | Automatisch geprüfte Qualitätsaufgaben, Teil B: **Code** (Funktionen schreiben und Fehler beheben, versteckte Unit-Tests in einem Wegwerf-Container ohne Netz), **Extraktion** (Rechnung, Terminmail, Lieferavis, Adressänderung → JSON, mit kleinen Rechenschritten; ab v3 zur Hälfte unordentlich mit Mailverlauf, Fußzeilen und Umbrüchen, und je ein Feld, das oft fehlt: dann ist null richtig, Erfundenes falsch), **Kontext-Leiter** (8k–120k: neuesten Stand finden, Korrekturketten, Fakten verknüpfen, zusammenrechnen; ab v3 eine unbeantwortbare Frage, bei der eine erfundene Zahl einen Punkt kostet), **Werkstatt** (ein Projekt mit elf Modulen und Tests und eine Meldung aus Nutzersicht; ab v2 zwei leichte und vier schwere Fälle: Ursache in einem Helfer, Fehler an zwei Stellen, Falle bei der naheliegenden Korrektur, kleines Feature; das Modell sucht und behebt den Fehler mit `shell` und `datei_schreiben` in der Sandbox ohne Netz; bestanden nur, wenn die versteckten Tests zur Meldung (fail-to-pass) und alle vorhandenen Tests (pass-to-pass) grün sind; wer eine vorhandene Testdatei ändert, bekommt 0; bis 40 Schritte), **Anweisungen** (Kundenmail, Ankündigung, Protokoll, Produkttext, Terminbestätigung mit 3–6 prüfbaren Vorgaben: Aufzählung, Absätze oder Tabelle, Wortzahl, Satzlänge, Pflicht- und verbotene Wörter, Anrede/Gruß, Betreff, Datumsformat; Punkte = Anteil eingehaltener Vorgaben, ohne Pflichtinhalt 0), **Agent** (mehrstufige Szenarien mit Werkzeug-Aufrufen gegen eine Testumgebung: Nachbestellung, Kundenrecherche, Lieferantenausfall, Terminsuche; geprüft wird der Endzustand, braucht `--jinja`; ab v3 auch Kundendienst nach einer Richtlinie: Kulanz-Tickets mit Identitätsprüfung und Gutschriftgrenze, Stornos mit versendeten und fremden Bestellungen und Bestätigung nur an die hinterlegte Adresse; ein Regelverstoß gibt 0, sonst zählt der Anteil erreichter Ziele). Optional **eigene** Fälle aus dem Ordner `eigene/` (siehe `eigene/README.md`): läuft nur auf Wunsch (`--bereiche eigene`) und ist unsichtbar, solange dort keine Fälle liegen. Profile `schnell` und `voll`, Aufgaben aus einem Seed. Jeder Bereich ergibt 0–5 Sterne und zählt in der Rangliste zur Qualität. `--selbsttest` prüft Prüfer und Sandbox ohne Modell, `--zeige <aufgabe>` zeigt einen Prompt. |
+| `aufgaben` | Automatisch geprüfte Qualitätsaufgaben, 28 Stück in sechs Bereichen: **Code** (Funktionen nach genauer Beschreibung, Fehler beheben; versteckte Unit-Tests in einem Wegwerf-Container ohne Netz), **Extraktion** (Mailverläufe, Rechnungen, Lieferscheine → JSON), **Kontext** (Protokoll mit 32k bis 120k Tokens), **Agent** (mehrstufige Aufgaben mit Werkzeugen, geprüft am Endzustand, braucht `--jinja`), **Anweisungen** (Bürotexte mit geänderten und bedingten Vorgaben), **Werkstatt** (Fehler in einem Projekt per Shell beheben). Einzelheiten in [docs/METHODIK.md](docs/METHODIK.md). Optional **eigene** Fälle aus dem Ordner `eigene/` (siehe `eigene/README.md`), nur mit `--bereiche eigene`. Profil `voll` zählt in der Rangliste, `schnell` ist ein Probelauf. `--selbsttest` prüft Prüfer und Sandbox ohne Modell, `--zeige <aufgabe>` zeigt einen Prompt. |
 | `korrektheit` | KL-Divergenz und Perplexity auf wikitext-2 mit `llama-perplexity` (Images `full-vulkan`/`full-rocm`), gleiche GGUF und Einstellungen aus der `models.ini`. Referenz ist Vulkan mit f16-KV-Cache; jede andere Kombination wird Token für Token damit verglichen (Stufen: unter 0,01 unauffällig, bis 0,05 leicht, darüber deutlich; eine Wiederholung der Referenz prüft das Grundrauschen). Zeigt, ob ein Backend oder der quantisierte KV-Cache messbar ungenauer rechnet, auch bei Instruct-Modellen. Die Vergleichsdatei (bei großem Vokabular über 10 GB) wird nach jedem Modell gelöscht; `--ohne-kld` misst nur die Perplexity. |
 | `vergleichen` | Werte einer Einstellung eines Modells gegeneinander messen (Stufe 3): `--model`, `--einstellung` (ubatch, ctx, mtp, draft, draft-art, p-min, kv, temp, top-p, top-k, effort, reasoning), `--werte` (1–4), `--backends`, bei Qualitäts-Einstellungen `--code`. Je Variante ein vorübergehender Eintrag `<Modell> · Test N` in der models.ini, kurzer Parcours und bei Qualitäts-Einstellungen Aufgaben „schnell“; die jetzige Einstellung läuft als Referenz mit. Danach ist die models.ini wieder wie vorher; Bericht unter `results/vergleich/`. `--aufraeumen` entfernt liegengebliebene Testeinträge. Auf der Modellseite: „Einstellungen vergleichen…“. |
 | `autotuning` | Gute Kombinationen von Einstellungen eines Modells suchen, schrittweise messen und als geprüftes Paket vorschlagen: `--model`, `--schritte` (start, ki, modus, laenge, kv, ctx), `--ki` (Modell, das Anleitungen und Berichte liest), `--backends`. Am einfachsten über „Auto-Tuning…“ auf der Modellseite; Bericht unter `results/vergleich/` |
@@ -54,7 +54,7 @@ sudo python3 bearmetal.py lachsfang --models "Qwen4" "Inkling-2-Mini" --backends
 sudo python3 bearmetal.py schreiben --models "Qwen4" "Inkling-2-Mini"
 sudo python3 bearmetal.py parcours --models "Qwen4" "Inkling-2-Mini"
 sudo python3 bearmetal.py aufgaben --selbsttest
-sudo python3 bearmetal.py aufgaben --models "Qwen4" "Inkling-2-Mini" --profil schnell
+sudo python3 bearmetal.py aufgaben --models "Qwen4" "Inkling-2-Mini" --profil voll --backends vulkan
 sudo python3 bearmetal.py korrektheit --models "Qwen4" "Inkling-2-Mini"
 python3 bearmetal.py rate "Qwen4|vulkan=5" "Qwen4|rocm=1"
 python3 bearmetal.py rangliste --nach gesamt --pro-modell
@@ -85,15 +85,11 @@ Backend oder unsere Aufgaben einen Unterschied machen. Der Abgleich steht auch u
   auf wie vielen Bereichen der Wert beruht (für faire Vergleiche nur Modelle mit voller Abdeckung vergleichen).
   Von Hand vergebene Sterne haben Vorrang vor automatischen. Kontext-Stufen, die über die `ctx-size`
   des Modells hinausgehen, zählen nicht mit und stehen im Bericht als „zu lang“.
-  Jeder Bereich hat eine eigene Version. Aus `aufgaben` zählt je Bereich nur die neueste Version. Die Rangliste
-  wertet immer ein Profil, nie gemischt: `--profil schnell` (Standard, alle Modelle), `voll` (Deep Dive, nur
-  Modelle mit vollständigem voll-Lauf) oder `auto` (voll, sobald alle ihn haben; so arbeitet die Startseite).
-  Auf der Seite wählt ein Schalter oben das Profil. Ändert sich ein Bereich, muss
-  nur er neu laufen; die anderen bleiben gültig. Ältere Läufe bleiben gespeichert, verfälschen die Wertung aber
-  nicht. Unter der Rangliste steht, welche Modelle in einem Bereich nur ältere Versionen haben; oben auf `/lauf`
-  erscheint dann ein Assistent, der alle Lücken der Ranglisten (Aufgaben je Profil, Lachsfang, Schreiben,
-  Parcours, offene Bewertungen) zeigt und mit einem Klick einreiht. Für faire Vergleiche alle Modelle mit demselben Profil und
-  Seed laufen lassen.
+  Jeder Bereich hat eine eigene Version. Die Rangliste wertet nur die Versionen aus dem Programm, nur das Profil `voll` und nur
+  Modelle mit allen sechs Bereichen. Ändert sich ein Bereich, muss nur er neu laufen. Gemessen wird auf Vulkan; die Qualität gilt auch
+  für ROCm, Strom und Dauer sind dort aus dem Parcours geschätzt (`≈`). Oben auf `/lauf` zeigt ein Assistent, was der Rangliste fehlt
+  (Aufgaben, Lachsfang, Schreiben, Parcours, offene Bewertungen), und reiht es mit einem Klick ein.
+- **Aufgabensatz v3**: der Stand bis 0.7.0, nur zum Ansehen: `rangliste --satz v3` (dazu `--profil schnell` oder `voll`).
 - **Aufgabensatz v2**: eingefroren (Stand 06.12.2026, `bearmetal_lib/aufgaben_v2`). `aufgaben --satz v2` misst
   genau wie damals (Token-Grenze 16384), `rangliste --satz v2` bzw. das Feld „Aufgabensatz“ wertet nur v2.
   So bleiben neue Modelle mit alten Läufen vergleichbar, ohne alles neu zu messen.
@@ -159,8 +155,7 @@ Ansehen: `python3 bearmetal.py serve`, dann `http://<server>:8090`. Ohne Anmeldu
 
 ## Geplant
 
-- Messung (der Aufgabensatz v3 selbst ist fertig und läuft): Shortlist im Profil `voll` mit den v3-Bereichen
-  messen, damit die Empfehlungen nicht mehr teilweise auf v2 beruhen; danach Abgleich wiederholen.
+- Aufgabensatz v4 messen: zuerst Probelauf mit drei Modellen, dann die stärksten, danach den Abgleich wiederholen.
 - Weitere Bereiche für `aufgaben`: Rechnen/Logik, Vision mit selbst
   erzeugten Bildern.
 - Grenzen: Schwierigkeits-Leiter, Agenten-Ausdauer (30–50 Schritte), Denk-Budget.

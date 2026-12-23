@@ -427,7 +427,7 @@ def ki_modelle(container="llamav2") -> list:
              if (V._zahl(p.get("ctx-size")) or 0) >= KI_KONTEXT and not V.ist_testname(n)]
     try:
         guete = {}
-        for e in rangliste.collect():
+        for e in rangliste.collect() or rangliste.collect(satz="v3"):
             guete[e["model"]] = max(guete.get(e["model"], 0), e.get("qualitaet") or 0)
     except Exception:  # noqa: BLE001 – ohne Rangliste gilt die Reihenfolge der models.ini
         guete = {}
@@ -603,7 +603,7 @@ class _Stand:
                 rc, zeit = V._teillauf("aufgaben", [
                     "--models", name, "--backends", b, "--container", self.a.container, "--port", str(self.a.port),
                     "--profil", "schnell", "--bereiche", *V.BEREICHE_SCHNELL, "--out", str(ordner / "aufgaben")],
-                    max(3 * s, V.MIN_GRENZE_S) if s else None)
+                    max(3 * s, V.MIN_GRENZE_S) if s else V.AUFGABEN_GRENZE_S)
                 rows = [r for r in (V._neuester(ordner / "aufgaben", "results.json") or [])
                         if r.get("model") == name and r.get("backend") == b]
                 m = V.messwerte({}, rows)

@@ -13,31 +13,32 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 SATZ = "aktuell"
-SUITE_VERSION = "3"  # Bezeichnung des ganzen Satzes; für die Wertung zählt die Version je Bereich
+SUITE_VERSION = "4"  # Bezeichnung des ganzen Satzes; für die Wertung zählt die Version je Bereich
 # Version je Bereich: steigt nur, wenn sich Aufgaben oder Bewertung dieses Bereichs ändern. Ergebnisse
 # unveränderter Bereiche bleiben dadurch gültig und müssen nicht neu gemessen werden.
-VERSIONEN = {"code": "2", "extraktion": "3", "kontext": "3", "agent": "3", "anweisungen": "1", "werkstatt": "2"}
-# v2: Extraktion streng (ein Dokument zählt nur ganz richtig), schwere Varianten, harte Code-Aufgaben,
-#     Kontext mit Korrekturketten und vier Fragen, neuer Bereich agent (Werkzeug-Aufrufe)
-# v3: Extraktion mit unordentlichen Dokumenten (Mailverlauf, Fußzeilen, Umbrüche) und einem Feld, das manchmal
-#     fehlt (dann null, Erfundenes zählt falsch); Kontext mit einer unbeantwortbaren Frage (Erfinden kostet
-#     einen Punkt); neuer Bereich anweisungen (prüfbare Formvorgaben); Agent mit Richtlinie (kulanz, storno:
-#     Regelverstoß 0, sonst Anteil erreichter Ziele); neuer Bereich werkstatt (Fehler in einem Projekt beheben,
-#     fail-to-pass und pass-to-pass, veränderte Tests geben 0)
-# werkstatt 2 (07.12.2026): elf Module statt fünf, zwei leichte und vier schwere Fälle (Ursache in einem Helfer,
-#     Fehler an zwei Stellen, Falle bei der naheliegenden Korrektur, kleines Feature); v1 war zu leicht
+VERSIONEN = {"code": "3", "extraktion": "4", "kontext": "4", "agent": "4", "anweisungen": "2", "werkstatt": "3"}
+# Der Stand davor (0.7.0): in der Rangliste noch wählbar, aber nicht mehr messbar
+VERSIONEN_V3 = {"code": "2", "extraktion": "3", "kontext": "3", "agent": "3", "anweisungen": "1", "werkstatt": "2"}
 
-# Profile: wie viele Aufgaben je Bereich und wie oft jede läuft
+# Profile: welche Aufgaben je Bereich und wie oft jede läuft (mit Seed, Seed + 1, …). Nur „voll“ zählt in der
+# Rangliste; „schnell“ ist ein Probelauf und dient Vergleichen und Auto-Tuning.
 PROFILES = {
-    "schnell": {"wiederholungen": 1, "code": ["rle", "datum", "ausdruck", "topo"], "extraktion": 4,
-                "kontext": [8, 32], "agent": ["nachbestellung", "kundenrecherche", "kulanz"], "anweisungen": 5,
-                "werkstatt": 2},
-    "voll": {"wiederholungen": 3, "code": ["rle", "intervalle", "datum", "binaersuche", "woerter", "isbn", "spirale",
-                                          "csv", "eindeutig", "dauer", "ausdruck", "topo", "arbeitstage", "lru"],
-             "extraktion": 8, "kontext": [8, 32, 64, 120],
-             "agent": ["nachbestellung", "kundenrecherche", "ausfall", "terminsuche", "kulanz", "storno"],
-             "anweisungen": 10, "werkstatt": 6},
+    "schnell": {"wiederholungen": 1, "code": ["tabelle", "drei_fehler"],
+                "extraktion": ["bestellverlauf", "feststand", "sammelrechnung", "abgleich"], "kontext": [32],
+                "agent": ["kulanz", "nur_nachsehen"], "anweisungen": ["geaendert", "zwei_fassungen", "bedingt"],
+                "werkstatt": ["fehlvermutung"]},
+    "voll": {"wiederholungen": 2,
+             "code": ["ausdruck", "tabelle", "arbeitszeit", "vorlage", "verbindung", "drei_fehler"],
+             "extraktion": ["bestellverlauf", "feststand", "sammelrechnung", "abgleich"], "kontext": [32, 64, 120],
+             "agent": ["nachschub", "terminrunde", "kulanz", "storno_verlauf", "nur_nachsehen", "mahnlauf"],
+             "anweisungen": ["geaendert", "zwei_fassungen", "uebersicht", "bedingt"],
+             "werkstatt": ["fehlvermutung", "zwischenspeicher", "rundung", "teilretoure", "ablage"]},
 }
+
+
+def anzahl(profil: str, bereich: str) -> int:
+    """Aufgaben eines Durchgangs in diesem Bereich."""
+    return len(PROFILES[profil].get(bereich, ()))
 
 
 @dataclass
@@ -55,6 +56,9 @@ class Task:
     tools: list = None
     world_factory: Callable = None
     reference_calls: list = None
+    # typische Fehler, die nicht die volle Punktzahl bekommen dürfen: [(Name, Antwort)], mit Werkzeugen
+    # [(Name, Aufrufe, Antwort)]; eine Antwort darf auch eine Funktion der Testumgebung sein
+    falsche: list = field(default_factory=list)
 
 
 def extract_block(text: str, lang: str):
@@ -98,6 +102,8 @@ def same_number(a, b, tol=0.011) -> bool:
     try:
         if isinstance(a, str):
             a = a.replace("€", "").replace("kg", "").strip()
+            if re.fullmatch(r"-?\d{1,3}(\.\d{3})+", a) and abs(float(a.replace(".", "")) - float(b)) <= tol:
+                return True  # „9.000“ kann neuntausend heißen
             a = a.replace(".", "").replace(",", ".") if re.fullmatch(r"-?[\d.]+,\d+", a) else a
         return abs(float(a) - float(b)) <= tol
     except (TypeError, ValueError):

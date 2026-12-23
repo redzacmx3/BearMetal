@@ -11,10 +11,12 @@ import os
 import pathlib
 import re
 import signal
+import statistics
 import subprocess
 import sys
 import time
 
+from .streuung import _ci
 from .common import RESULTS, ROOT, bench_lock, json_schreiben, slug, stopp_ignorieren
 
 MAX_WERTE = 4
@@ -189,7 +191,12 @@ def messwerte(parcours_summary, aufgaben_rows, karte_gb=None) -> dict:
         from .rangliste import _gewichtet
         ok = [r for r in aufgaben_rows if r.get("stars_auto") is not None and not r.get("error")]
         fehler += [f"{_bereich(r)}: {r['error']}" for r in aufgaben_rows if r.get("error")]
-        if ok:
+        if ok and all(r.get("punkte") for r in ok):
+            # alle Aufgaben zusammen: Bereiche mit einer einzigen Aufgabe entschieden sonst den Vergleich
+            je = [statistics.mean(p) for r in ok for p in r["punkte"].values()]
+            ci = _ci(je)
+            w["sterne"], w["sterne_pm"] = round(5 * statistics.mean(je), 2), None if ci is None else round(5 * ci, 3)
+        elif ok:
             w["sterne"] = round(_gewichtet({_bereich(r): r["stars_auto"] for r in ok}), 2)
             ci = [r["ci95"] for r in ok if r.get("ci95") is not None]
             w["sterne_pm"] = round(sum(ci) / len(ci), 3) if ci else None
@@ -342,6 +349,7 @@ def reste(ini_text: str) -> list:
 # ---------- Dauer ----------
 
 MIN_GRENZE_S = 900
+AUFGABEN_GRENZE_S = 3600  # Obergrenze für die Aufgaben je Backend, solange es keinen Vorlauf gibt
 BEREICHE_SCHNELL = ["agent", "anweisungen", "extraktion", "kontext", "werkstatt"]
 
 
@@ -364,17 +372,20 @@ def _parcours_s(model, backend):
 
 
 def _aufgaben_s(model, backend, code):
-    """Dauer des neuesten Laufs, der alle Bereiche eines Vergleichs mit dem Profil „schnell“ enthält."""
+    """Dauer der Aufgaben eines Vergleichs (Profil „schnell“), umgerechnet je Versuch aus dem neuesten Lauf desselben
+    Aufgabensatzes, der alle Bereiche enthält, gleich mit welchem Profil."""
+    from . import aufgaben as A
     noetig = {*BEREICHE_SCHNELL, *(["code"] if code else [])}
     for res in sorted((RESULTS / "aufgaben").glob("*/results.json"), reverse=True):
         try:
             rows = [r for r in json.loads(res.read_text(encoding="utf-8"))
-                    if r.get("model") == model and r.get("backend") == backend
-                    and r.get("profil") == "schnell" and _bereich(r) in noetig]
+                    if r.get("model") == model and r.get("backend") == backend and _bereich(r) in noetig
+                    and str(r.get("suite")) == A.VERSIONEN[_bereich(r)] and r.get("n") and r.get("wall_s")]
         except (OSError, ValueError):
             continue
         if {_bereich(r) for r in rows} == noetig:
-            return sum(r.get("wall_s") or 0 for r in rows) + max(r.get("modell_load_s") or 0 for r in rows)
+            return (sum(r["wall_s"] / r["n"] * A.anzahl("schnell", _bereich(r)) for r in rows)
+                    + max(r.get("modell_load_s") or 0 for r in rows))
     return None
 
 
@@ -436,7 +447,7 @@ def _messen(name, backend, art, code, ordner, a, grenze, karte, runs=3):
                                                    "agent", "gen", "--runs", str(runs),
                                                    "--out", str(ordner / "parcours")], grenze)
     if art == "qualitaet" and not zeit:
-        rest = None if grenze is None else max(grenze - (time.monotonic() - t0), 60)
+        rest = AUFGABEN_GRENZE_S if grenze is None else max(grenze - (time.monotonic() - t0), 60)
         bereiche = BEREICHE_SCHNELL + (["code"] if code else [])
         rc2, zeit = _teillauf("aufgaben", gemeinsam + ["--profil", "schnell", "--bereiche", *bereiche,
                                                         "--out", str(ordner / "aufgaben")], rest)

@@ -14,16 +14,16 @@ passen auf diesen Server für diese Arbeit?** Darum gilt:
   bewertet (ohne Modellnamen, zufällige Reihenfolge), damit der Name das Urteil nicht färbt.
 - Aufgaben entstehen aus einem **Seed** neu. Kein Modell kann sie aus dem Training kennen.
 
-## Bereiche (Satz v3)
+## Bereiche (Satz v4, seit 0.8.0)
 
 | Bereich | Version | Was geprüft wird | Bewertung |
 |---|---|---|---|
-| `code` | 2 | Funktionen schreiben oder Fehler beheben, 14 Vorlagen (davon 4 schwere) | versteckte Unit-Tests in der Sandbox, Anteil bestanden |
-| `extraktion` | 3 | Rechnung, Terminmail, Lieferavis, Adressänderung → JSON, mit Rechenschritten; zur Hälfte unordentlich | ein Dokument zählt nur ganz richtig; fehlt ein Feld, ist `null` richtig und Erfundenes falsch |
-| `kontext` | 3 | Leiter 8k / 32k / 64k / 120k Tokens: neuester Stand, Korrekturketten, Fakten verknüpfen, rechnen | Anteil richtiger Fragen; die unbeantwortbare Frage kostet bei erfundener Zahl einen Punkt |
-| `agent` | 3 | mehrstufige Werkzeug-Szenarien (Nachbestellung, Kundenrecherche, Lieferantenausfall, Terminsuche) und Kundendienst nach Richtlinie (Kulanz, Storno) | Endzustand der Testumgebung; ein Regelverstoß gibt 0, sonst Anteil erreichter Ziele |
-| `anweisungen` | 1 | Alltagstexte mit 3–6 prüfbaren Formvorgaben (Wortzahl, Absätze, Tabelle, Pflicht- und Verbotswörter, Datumsformat …) | Anteil eingehaltener Vorgaben; ohne Pflichtinhalt 0 |
-| `werkstatt` | 2 | Python-Projekt mit elf Modulen und einer Meldung aus Nutzersicht; das Modell arbeitet mit `shell` und `datei_schreiben`. Zwei leichte Fälle und vier schwere: Ursache in einem Helfer statt im gemeldeten Modul, derselbe Fehler an zwei Stellen, eine naheliegende Korrektur, die einen vorhandenen Test bricht, ein kleines Feature nach Vorgabe | nur bestanden, wenn fail-to-pass **und** pass-to-pass grün sind; veränderte Tests geben 0; bis 40 Schritte |
+| `code` | 3 | sechs Aufgaben nach genauer Beschreibung: Ausdrücke rechnen, kleine Tabellenkalkulation, Arbeitszeiten, Textvorlagen, Fahrplan, drei Fehler in fremdem Code | versteckte Unit-Tests in der Sandbox; nur bestanden, wenn alle grün sind |
+| `extraktion` | 4 | Mailverlauf mit Änderungen und Rücknahmen, feste und offene Angaben, Sammelrechnung, Abgleich dreier Dokumente → JSON | ein Dokument zählt nur ganz richtig |
+| `kontext` | 4 | Lagerprotokoll mit 32k / 64k / 120k Tokens, je sechs Fragen: Änderungsketten, Verknüpfen, Rechnen, Zählen, Widerspruch, Unbekanntes | Anteil richtiger Fragen; eine erfundene Zahl kostet einen Punkt |
+| `agent` | 4 | sechs Szenarien mit Werkzeugen: Nachschub, Terminrunde, Kulanz, Storno mit Verlauf, nur nachsehen, Mahnlauf | Endzustand der Testumgebung; ein Regelverstoß gibt 0, sonst Anteil erreichter Ziele |
+| `anweisungen` | 2 | geänderte und bedingte Vorgaben, zwei Fassungen aus denselben Fakten, sortierte Übersicht mit Summe | alles erfüllt 1, eine Vorgabe verfehlt 0,5, sonst 0; ohne Pflichtinhalt 0 |
+| `werkstatt` | 3 | kleines Python-Projekt, das Modell arbeitet mit `shell` und `datei_schreiben`: irreführende Meldung, Zwischenspeicher, Rundung, Teilretoure, Shell-Skript | nur bestanden, wenn fail-to-pass **und** pass-to-pass grün sind; veränderte Tests geben 0; bis 40 Schritte |
 | `eigene` | Prüfsumme | eigene Fälle aus `eigene/` | je nach Prüfart (enthält, exakt, Zahl, Regex, JSON, Python) |
 | `lachsfang` | – | Three.js-Szene aus einem Prompt: Bär fängt springende Lachse am Wasserfall | Sterne von Hand, Gewicht 0,5 |
 | `schreiben` | – | Kurzgeschichte, Akrostichon-Gedicht, Werbetext, persönlicher Brief, je mit 4–5 prüfbaren Vorgaben | Sterne von Hand, blind; verfehlte Vorgaben deckeln (eine: höchstens 3, mehrere: höchstens 1); Gewicht 0,5 |
@@ -38,28 +38,41 @@ die Strafe fürs Erfinden folgt der Wissensbewertung von Artificial Analysis.
 
 | | `schnell` | `voll` |
 |---|---|---|
-| Durchgänge je Aufgabe | 1 | 3 |
-| code | 4 Vorlagen | 14 Vorlagen |
-| extraktion | 4 | 8 |
-| kontext | 8k, 32k | 8k, 32k, 64k, 120k |
-| agent | 3 Szenarien | 6 Szenarien |
-| anweisungen | 5 | 10 |
-| werkstatt | 2 (1 leicht, 1 schwer) | 6 (2 leicht, 4 schwer) |
+| Durchgänge je Aufgabe | 1 | 2 |
+| code | 2 Aufgaben | 6 |
+| extraktion | 4 | 4 |
+| kontext | 32k | 32k, 64k, 120k |
+| agent | 2 Szenarien | 6 |
+| anweisungen | 3 | 4 |
+| werkstatt | 1 | 5 |
 
-Die Rangliste wertet immer nur ein Profil, nie gemischt: `schnell` (Standard) enthält alle Modelle und dient der
-Orientierung, `voll` (Deep Dive) ist schwerer und belastbarer (Schwankung, Konstanz), enthält aber nur Modelle mit
-vollständigem voll-Lauf; die übrigen werden unter der Tabelle genannt. Gibt es in einem Bereich im aktuellen
-Aufgabensatz gar keinen Lauf mit dem gewählten Profil, gilt dort für alle das andere (die Seite nennt den
-Bereich); auch diesen Bereich braucht jeder Eintrag, sonst wird er nicht gewertet. Die Startseite nimmt `voll`, sobald alle Modelle ihn haben. Bereiche ohne Profil (Lachsfang, Schreiben,
-Parcours) gelten in beiden Ranglisten gleich.
+Die Rangliste wertet nur `voll`, und nur Modelle mit allen sechs Bereichen; die übrigen werden unter der Tabelle genannt.
+`schnell` ist ein Probelauf. Vergleiche und Auto-Tuning nutzen es, weil sie Einstellungen desselben Modells gegeneinander messen.
+
+### Backends
+
+Die Qualität hängt nicht messbar vom Backend ab. Aufgaben, Lachsfang und Schreiben laufen deshalb auf Vulkan, Sterne und
+Schwankung gelten auch für ROCm. ROCm erscheint in der Rangliste, sobald dort ein Parcours vorliegt. Strom und Dauer der Aufgaben
+sind dort geschätzt (`≈`) und zählen in der Effizienz mit:
+
+- **Strom:** Wert auf Vulkan × Verhältnis ROCm zu Vulkan, das geometrische Mittel aus Energie je erzeugtem Token
+  (Generierung) und Energie je Durchgang der Agenten-Schleife.
+- **Dauer:** Wert auf Vulkan × geometrisches Mittel aus dem Verhältnis der Agentenzeit und dem umgekehrten Verhältnis der tok/s.
+- Fehlen die Angaben im Parcours, bleiben die Felder leer. Der Eintrag steht dann nicht in „Gesamt“ und „Effizienz“.
+
+Ein Modell, das nur auf ROCm läuft, wird dort gemessen. Vergleiche und Auto-Tuning messen weiter auf beiden Backends.
+
+### Ältere Sätze
+
+`rangliste --satz v3` zeigt den Stand bis 0.7.0 mit `schnell` und `voll` wie damals. Messen lässt er sich nicht mehr. Der Satz v2 ist
+eingefroren und weiter messbar.
 
 ## Wertung
 
 - **Sterne je Bereich:** 5 × Anteil der Punkte.
 - **Qualität:** gewichtetes Mittel der Bereiche. `werkstatt` und `agent` zählen 1,5, weil sie dem echten
   Einsatz am nächsten kommen und schwer zu „erraten“ sind; `lachsfang` und `schreiben` je 0,5; alle anderen 1. Fehlende Bereiche
-  zählen nicht als 0, sie fallen heraus. `schreiben` läuft nur auf einem Backend; seine Sterne gelten für beide
-  Backends des Modells, weil die Textqualität nicht vom Backend abhängt. Die Spalte **Abdeck.** zeigt, auf wie vielen Bereichen der Wert beruht.
+  zählen nicht als 0, sie fallen heraus.  Die Spalte **Abdeck.** zeigt, auf wie vielen Bereichen der Wert beruht.
   Einträge mit weniger als der Hälfte (markiert mit `!`) stehen in Qualität, Gesamt, Effizienz und den
   Empfehlungen „Schneller Chat“, „Sparsam“ und „Allrounder“ hinter gut abgedeckten. Reine Tempo-Wertungen
   bleiben davon unberührt, weil Tempo nicht von der Qualität abhängt.
@@ -90,6 +103,8 @@ Parcours) gelten in beiden Ranglisten gleich.
 ## Faire Vergleiche
 
 - Alle Modelle mit **demselben Seed und Profil** laufen lassen.
+- **Zeitgrenzen:** 15 Minuten je Antwort, 30 Minuten je Werkzeug-Aufgabe über alle Schritte. Danach zählt der Versuch als falsch
+  („Zeitlimit“). Die verbrauchte Zeit zählt mit, sonst sähe ein Modell durch Abbrüche schneller aus.
 - **Token-Grenze:** ohne `--max-tokens` gilt `n-predict` aus der `models.ini`, sonst 32768. Modelle mit
   Thinking brauchen mehr Platz; mit einer festen Grenze für alle würden sie bestraft. Antworten, die an der
   Grenze abbrechen, zählen als falsch und stehen im Bericht als „Token-Limit“.
@@ -99,10 +114,10 @@ Parcours) gelten in beiden Ranglisten gleich.
   nicht als 0 Sterne. Der Assistent bietet ihn wieder an. Zeitlimits zählen weiter als falsch.
 - **Parcours:** Es zählt der jüngste vollständige Lauf je Modell und Backend. Einen abgebrochenen oder einen mit `--only`
   nimmt die Rangliste nur, wenn es keinen vollständigen gibt.
-- **Ø Wh und Ø min** lassen `schreiben` weg, weil es nur auf einem Backend läuft.
+- **Ø Wh und Ø min** lassen `schreiben` weg, damit die Werte mit dem Stand bis 0.7.0 vergleichbar bleiben.
 - **Neuer Lauf ersetzt alten:** Bei den von Hand bewerteten Tests (`lachsfang`, `schreiben`) zählt je Modell und
   Backend nur der neueste bewertete Lauf, auch wenn er mit 0 endete. Ältere Läufe bleiben ansehbar.
-- **Versionen werden nie gemischt:** Je Bereich zählt nur die neueste Version. Wer einen Bereich ändert,
+- **Versionen werden nie gemischt:** Je Bereich zählt nur die Version aus dem Programm. Wer einen Bereich ändert,
   erhöht dessen Version und misst nur ihn neu.
 
 ## Korrektheit

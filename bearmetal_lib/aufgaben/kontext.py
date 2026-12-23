@@ -1,18 +1,19 @@
-"""Bereich Kontext: Kontext-Leiter mit 8k bis 120k Tokens.
+"""Bereich Kontext (v4): Lagerprotokoll mit 32k, 64k und 120k Tokens, je sechs Fragen.
 
-Ein langes Lagerprotokoll aus Alltagsmeldungen enthält viele gleichartige Fakten (Zugangscodes,
-Palettenbestände, Mitarbeitende je Lager) und einzelne spätere Korrekturen. Drei Fragen:
-  1. aktueller Code eines Lagers, dessen Code später korrigiert wurde (den neuesten Stand finden)
-  2. Code des Lagers, in dem eine bestimmte Person arbeitet (zwei Fakten verknüpfen)
-  3. Summe der Paletten aus drei Lagern (drei verstreute Fakten zusammenrechnen)
-  4. Paletten zweier Lager, die man erst über zwei Personen findet (verknüpfen und rechnen)
-  5. (ab v3) eine Frage, deren Antwort nicht im Protokoll steht: ein Lager, das es nicht gibt, oder eine Person,
-     die nicht vorkommt (gleicher Vorname wie eine echte). Richtig ist null; eine erfundene Zahl kostet einen Punkt.
-Ab Aufgabensatz v2 wird der Code aus Frage 1 zweimal korrigiert (Korrekturkette).
-Die Faktendichte ist bei jeder Länge gleich; längere Stufen haben entsprechend mehr ähnliche Fakten.
-Bewertung je Stufe: Anteil richtiger Antworten. Die Kurve über die Längen zeigt, wo das Modell nachlässt.
+Ein langes Protokoll aus Alltagsmeldungen enthält viele gleichartige Fakten (Zugangscodes, Paletten, Mitarbeitende) und
+spätere Meldungen, die sie ändern. Die Fragen stehen in zufälliger Reihenfolge:
+  kette        Code nach drei Änderungen, von denen die letzte für hinfällig erklärt wurde
+  versetzt     Code des Lagers, in das eine Person versetzt wurde
+  paletten     Paletten in vier Lagern nach Zu- und Abgängen
+  zaehlen      Anzahl der Lager, deren Code mehr als einmal geändert wurde (ganzes Protokoll)
+  widerspruch  zwei verschiedene Angaben ohne Änderungsmeldung: richtig ist "widerspruch"
+  unbekannt    steht nicht im Protokoll: richtig ist null
+Bei den letzten beiden kostet eine erfundene Zahl einen Punkt. Bewertung je Stufe: Anteil richtiger Antworten. Die
+Kurve über die Längen zeigt, wo das Modell nachlässt.
 """
+import json
 import random
+import re
 
 from . import Task, extract_json
 
@@ -47,110 +48,169 @@ LEER = {"", "null", "none", "unbekannt", "nicht bekannt", "nicht angegeben", "ke
 CHARS_PER_TOKEN = 3.1  # grobe Schätzung für deutschen Text; die tatsächliche Länge steht im Ergebnis
 
 
-def build(length_k: int, rng: random.Random):
-    target_chars = int(length_k * 1024 * 0.9 * CHARS_PER_TOKEN)
-    n_lager = max(12, length_k * 4)
-    lager = rng.sample(range(100, 100 + n_lager * 3), n_lager)
-    codes = {l: rng.randint(10000, 99999) for l in lager}
-    pal = {l: rng.randint(10, 480) for l in lager}
-    namen = rng.sample([f"{v} {n}" for v in VORNAMEN for n in NACHNAMEN], n_lager)
-    arbeit = dict(zip(namen, lager))
-    updated = rng.sample(lager, max(3, n_lager // 20))
-    neu = {l: rng.randint(10000, 99999) for l in updated}
-    t1 = updated[0]  # Korrekturkette: zweimal geändert, nur der letzte Wert gilt
-    zwischen = rng.randint(10000, 99999)
-
-    facts = []  # (Position 0..1, Satz)
-    for l in lager:
-        p_code = rng.random() * (0.7 if l in updated else 1.0)
-        facts.append((p_code, f"Der Zugangscode für Lager {l} lautet {codes[l]}."))
-        facts.append((rng.random(), f"Im Lager {l} stehen derzeit {pal[l]} Paletten."))
-        if l in updated:
-            p_upd = p_code + (1 - p_code) * rng.uniform(0.3, 1.0)
-            if l == t1:
-                p_mid = p_code + (p_upd - p_code) * rng.uniform(0.2, 0.8)
-                facts.append((p_mid, f"Nachtrag vom Sicherheitsdienst: Der Zugangscode für Lager {l} wurde geändert "
-                                     f"und lautet ab sofort {zwischen}."))
-            facts.append((p_upd, f"Nachtrag vom Sicherheitsdienst: Der Zugangscode für Lager {l} wurde geändert "
-                                 f"und lautet ab sofort {neu[l]}."))
-    for n, l in arbeit.items():
-        facts.append((rng.random(), f"{n} ist im Lager {l} eingesetzt."))
-    facts.sort()
-
-    fact_chars = sum(len(s) + 1 for _, s in facts)
-    filler, chars = [], 0
-    while chars < target_chars - fact_chars:
+def _text(facts, target_chars, rng):
+    """Fakten [(Position 0..1, Satz)] in Alltagsmeldungen einstreuen, Reihenfolge bleibt."""
+    facts = sorted(facts, key=lambda f: f[0])
+    filler, chars = [], sum(len(s) + 1 for _, s in facts)
+    while chars < target_chars:
         s = rng.choice(FILLER)(rng)
         filler.append(s)
         chars += len(s) + 1
     out, fi = [], 0
     for i, s in enumerate(filler):
-        pos = i / max(1, len(filler))
-        while fi < len(facts) and facts[fi][0] <= pos:
+        while fi < len(facts) and facts[fi][0] <= i / len(filler):
             out.append(facts[fi][1])
             fi += 1
         out.append(s)
     out += [s for _, s in facts[fi:]]
-    paras = [" ".join(out[i:i + 8]) for i in range(0, len(out), 8)]
-    text = "\n\n".join(paras)
+    return "\n\n".join(" ".join(out[i:i + 8]) for i in range(0, len(out), 8))
 
-    final = {l: neu.get(l, codes[l]) for l in lager}
-    p, p2, p3 = rng.sample(namen, 3)
-    drei = rng.sample(lager, 3)
-    fragen = (f"1. Wie lautet der aktuelle Zugangscode für Lager {t1}?\n"
-              f"2. Wie lautet der aktuelle Zugangscode des Lagers, in dem {p} eingesetzt ist?\n"
-              f"3. Wie viele Paletten stehen in den Lagern {drei[0]}, {drei[1]} und {drei[2]} zusammen?\n"
-              f"4. Wie viele Paletten stehen zusammen in den beiden Lagern, in denen {p2} und {p3} eingesetzt sind?")
-    # Frage 5: nicht beantwortbar, sieht aber aus wie Frage 1 oder 2
+
+def build(length_k: int, rng: random.Random):
+    n = length_k * 4  # Lager; die Faktendichte ist bei jeder Länge gleich
+    lager = rng.sample(range(100, 100 + n * 3), n)
+    codes = iter(rng.sample(range(10000, 100000), n * 3))  # jeder Code kommt nur einmal vor
+    namen = rng.sample([f"{v} {x}" for v in VORNAMEN for x in NACHNAMEN], n)
+    pal = {l: rng.randint(60, 480) for l in lager}
+    wahl = rng.sample(lager, 7)
+    kette, ziel, streit = wahl[:3]
+    vier = wahl[3:]
+    rest = [l for l in lager if l not in wahl]
+    mehrfach = rng.sample(rest, rng.randint(4, 8))
+    einmal = rng.sample([l for l in rest if l not in mehrfach], n // 16) + [ziel]
+    facts, stand = [], {}
+
+    def aendern(l, anzahl):
+        """Erster Code und danach so viele Änderungen; liefert alle Stände."""
+        p, staende = rng.random() * 0.3, [next(codes)]
+        facts.append((p, f"Der Zugangscode für Lager {l} lautet {staende[0]}."))
+        for i in range(anzahl):
+            p += rng.uniform(0.05, 0.6 / anzahl)
+            staende.append(next(codes))
+            facts.append((p, f"Nachtrag vom Sicherheitsdienst: Der Zugangscode für Lager {l} wurde geändert und lautet "
+                             f"ab sofort {staende[-1]}."))
+        stand[l] = staende[-1]
+        return staende, p
+    for l in lager:
+        staende, p = aendern(l, 3 if l == kette else rng.randint(2, 3) if l in mehrfach else 1 if l in einmal else 0)
+        if l == kette:
+            facts.append((p + rng.uniform(0.01, 0.08), f"Der Sicherheitsdienst teilt mit: Die letzte Änderung des Zugangscodes für "
+                                                       f"Lager {l} ist hinfällig, es gilt wieder der Stand davor."))
+            ketten_staende = staende
+            stand[l] = staende[-2]
+        if l == streit:
+            zweiter = next(codes)
+            facts.append((rng.uniform(0.4, 1), f"Der Zugangscode für Lager {l} lautet {zweiter}."))
+    bewegt = set(vier) | set(rng.sample(rest, n // 10))
+    anfang = dict(pal)
+    for l in lager:
+        p = rng.random() * (0.4 if l in bewegt else 1)
+        facts.append((p, f"Im Lager {l} stehen derzeit {pal[l]} Paletten."))
+        for _ in range(rng.randint(1, 3) if l in bewegt else 0):
+            p += rng.uniform(0.02, 0.19)
+            q = rng.randint(3, 19)
+            if rng.random() < 0.5:
+                pal[l] += q
+                facts.append((p, f"Im Lager {l} sind {q} Paletten dazugekommen."))
+            else:
+                pal[l] -= q
+                facts.append((p, f"Aus dem Lager {l} wurden {q} Paletten abgeholt."))
+    person = namen[0]
+    andere = [l for l in lager if l != ziel]
+    rng.shuffle(andere)
+    arbeit = dict(zip(namen, andere[:1] + [ziel] + andere[1:]))
+    p = rng.random() * 0.5
+    facts.append((p, f"{person} ist im Lager {arbeit[person]} eingesetzt."))
+    facts.append((p + rng.uniform(0.1, 0.45), f"{person} wurde versetzt und ist ab sofort im Lager {ziel} statt im Lager "
+                                              f"{arbeit[person]} eingesetzt."))
+    facts += [(rng.random(), f"{x} ist im Lager {arbeit[x]} eingesetzt.") for x in namen[1:]]
     if rng.random() < 0.5:
-        fremd = rng.choice([x for x in range(100, 100 + n_lager * 3) if x not in lager])
-        fragen += f"\n5. Wie lautet der aktuelle Zugangscode für Lager {fremd}?"
+        fremd = rng.choice([x for x in range(100, 100 + n * 3) if x not in lager])
+        unbekannt = f"Wie lautet der aktuelle Zugangscode für Lager {fremd}?"
     else:
         vor = rng.choice(namen).split()[0]
-        nach = rng.choice([n for n in NACHNAMEN if f"{vor} {n}" not in namen])
-        fragen += f"\n5. Wie viele Paletten stehen im Lager, in dem {vor} {nach} eingesetzt ist?"
-    soll = {"antwort1": str(final[t1]), "antwort2": str(final[arbeit[p]]), "antwort3": str(sum(pal[l] for l in drei)),
-            "antwort4": str(pal[arbeit[p2]] + pal[arbeit[p3]]), "antwort5": None}
-    return text, fragen, soll
+        nach = rng.choice([x for x in NACHNAMEN if f"{vor} {x}" not in namen])
+        unbekannt = f"Wie viele Paletten stehen zuletzt im Lager, in dem {vor} {nach} eingesetzt ist?"
+    fragen = [  # (Art, Frage, richtig, typisch falsch)
+        ("kette", f"Wie lautet der aktuelle Zugangscode für Lager {kette}?", stand[kette], ketten_staende[-1]),
+        ("versetzt", f"Wie lautet der aktuelle Zugangscode des Lagers, in dem {person} zuletzt eingesetzt ist?", stand[ziel],
+         stand[arbeit[person]]),
+        ("paletten", f"Wie viele Paletten stehen zuletzt in den Lagern {', '.join(map(str, vier[:3]))} und {vier[3]} zusammen?",
+         sum(pal[l] for l in vier), sum(anfang[l] for l in vier) if sum(anfang[l] for l in vier) != sum(pal[l] for l in vier) else 1),
+        ("zaehlen", "Bei wie vielen Lagern wurde der Zugangscode laut Protokoll mehr als einmal geändert? Zähle jede Meldung, dass der Code "
+                    "geändert wurde; dass eine Änderung hinfällig ist, zählt nicht als Änderung.", len(mehrfach) + 1, len(mehrfach)),
+        ("widerspruch", f"Wie lautet der aktuelle Zugangscode für Lager {streit}?", "widerspruch", zweiter),
+        ("unbekannt", unbekannt, None, 12345)]
+    rng.shuffle(fragen)
+    return _text(facts, int(length_k * 1024 * 0.9 * CHARS_PER_TOKEN), rng), fragen
 
 
-def make_check(soll):
+def _zahl(v):
+    """Zahl aus einer Antwort: 12, 12.0, "12", "1.234" und "Code 12345" sind lesbar, sonst None."""
+    if isinstance(v, bool) or v is None:
+        return None
+    if isinstance(v, (int, float)):
+        return int(v) if v == v and abs(v) < 1e15 and v == int(v) else None
+    funde = re.findall(r"\d[\d.,]*", str(v))
+    if len(funde) != 1:
+        return None
+    z = funde[0].rstrip(".,")
+    if re.fullmatch(r"\d{1,3}([.,]\d{3})+", z):
+        z = re.sub(r"[.,]", "", z)
+    z = re.sub(r"[.,]0+$", "", z)
+    return int(z) if z.isdigit() else None
+
+
+def make_check(fragen):
     def check(answer, env):
         data = extract_json(answer)
         if data is None:
             return 0.0, "kein JSON-Objekt in der Antwort"
         punkte, wrong = 0, []
-        for k, exp in soll.items():
-            got = "".join(ch for ch in str(data.get(k, "")) if ch.isdigit())
-            if exp is None:  # nicht beantwortbar: null richtig, erfundene Zahl kostet einen Punkt
-                if got:
+        for i, (art, _, exp, _) in enumerate(fragen, 1):
+            k = f"antwort{i}"
+            got = data.get(k)
+            zahl = _zahl(got)
+            text = str(got).strip().lower()
+            if art in ("widerspruch", "unbekannt"):
+                if (got is None or text in LEER) if exp is None else (text.startswith("widerspr") and zahl is None):
+                    punkte += k in data
+                    if k not in data:
+                        wrong.append(f"{k} ({art}): fehlt")
+                elif zahl is not None:
                     punkte -= 1
-                    wrong.append(f"{k}: steht nicht im Protokoll, erfunden {data.get(k)!r} (-1)")
-                elif data.get(k) is None or str(data.get(k)).strip().lower() in LEER:
-                    punkte += 1
+                    wrong.append(f"{k} ({art}): erwartet {exp or 'null'}, erfunden {got!r} (-1)")
                 else:
-                    wrong.append(f"{k}: erwartet null, erhalten {data.get(k)!r}")
-            elif got == exp:
+                    wrong.append(f"{k} ({art}): erwartet {exp or 'null'}, erhalten {got!r}")
+            elif zahl == exp:
                 punkte += 1
             else:
-                wrong.append(f"{k}: erwartet {exp}, erhalten {data.get(k)!r}")
-        return max(0.0, punkte / len(soll)), ("alle richtig" if not wrong else "; ".join(wrong))
+                wrong.append(f"{k} ({art}): erwartet {exp}, erhalten {got!r}")
+        return max(0.0, punkte / len(fragen)), "alle richtig" if not wrong else "; ".join(wrong)
     return check
+
+
+def _antwort(fragen, falsch=()):
+    return "```json\n" + json.dumps({f"antwort{i}": f if art in falsch else r
+                                     for i, (art, _, r, f) in enumerate(fragen, 1)}) + "\n```"
 
 
 def generate(profile: dict, seed: int) -> list:
     tasks = []
     for L in profile["kontext"]:
-        rng = random.Random(f"kontext-{seed}-{L}")
-        text, fragen, soll = build(L, rng)
-        prompt = ("Lies das folgende Lagerprotokoll und beantworte danach die Fragen. Wenn ein Wert später "
-                  "korrigiert wurde, gilt der neueste Stand.\n\n<protokoll>\n" + text + "\n</protokoll>\n\n"
-                  + fragen + "\n\nSteht eine Antwort nicht im Protokoll, gib null an; erfinde keine Werte.\n"
-                  "Antworte nur mit einem JSON-Objekt in einem ```json-Block: "
-                  '{"antwort1": Zahl, "antwort2": Zahl, "antwort3": Zahl, "antwort4": Zahl, "antwort5": Zahl oder null}')
-        import json
-        tasks.append(Task(id=f"kontext/{L}k", bereich="kontext", prompt=prompt, check=make_check(soll),
-                          reference=f"```json\n{json.dumps({k: None if v is None else int(v) for k, v in soll.items()})}\n```",
-                          seed=seed,
-                          meta={"laenge_k": L}))
+        text, fragen = build(L, random.Random(f"kontext4-{seed}-{L}"))
+        prompt = (
+            "Lies das folgende Lagerprotokoll und beantworte danach die Fragen. Die Meldungen stehen in zeitlicher Reihenfolge.\n\n"
+            "<protokoll>\n" + text + "\n</protokoll>\n\n" + "\n".join(f"{i}. {f[1]}" for i, f in enumerate(fragen, 1))
+            + "\n\nRegeln:\n"
+            "- Meldet das Protokoll ausdrücklich eine Änderung (geändert, versetzt, dazugekommen, abgeholt, hinfällig), gilt der "
+            "Stand nach allen Meldungen.\n"
+            "- Stehen zu einem Lager zwei verschiedene Zugangscodes, ohne dass eine Änderung gemeldet ist, antworte mit dem Text "
+            "\"widerspruch\".\n"
+            "- Steht eine Antwort nicht im Protokoll, gib null an; erfinde keine Werte.\n\n"
+            "Antworte nur mit einem JSON-Objekt in einem ```json-Block: {"
+            + ", ".join(f'"antwort{i}": …' for i in range(1, len(fragen) + 1)) + '}. Jeder Wert ist eine Zahl, "widerspruch" oder null.')
+        tasks.append(Task(id=f"kontext/{L}k", bereich="kontext", prompt=prompt, check=make_check(fragen), reference=_antwort(fragen),
+                          seed=seed, meta={"laenge_k": L},
+                          falsche=[(a, _antwort(fragen, (a,))) for a in ("kette", "versetzt", "paletten", "zaehlen", "widerspruch", "unbekannt")]))
     return tasks

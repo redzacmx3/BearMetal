@@ -1,28 +1,34 @@
 """BearMetal aufgaben: automatisch geprüfte Qualitätsaufgaben (Alltag und Grenzen).
 
 Bereiche:
-  code        Funktionen schreiben und Fehler beheben, geprüft mit versteckten Unit-Tests (in einer Sandbox)
-  extraktion  Rechnung, Terminmail, Lieferavis, Adressänderung -> JSON, Feld für Feld geprüft
-  kontext     Kontext-Leiter 8k–120k: neuesten Stand finden, Fakten verknüpfen, zusammenrechnen
-  agent       mehrstufige Aufgaben mit Werkzeug-Aufrufen (Lager, Kunden, Kalender); geprüft wird der Endzustand.
-              Braucht einen llama-server mit Werkzeug-Unterstützung (--jinja).
+  code         Funktionen nach genauer Beschreibung schreiben, Fehler beheben; versteckte Tests in einer Sandbox
+  extraktion   Mailverläufe, Rechnungen, Lieferscheine -> JSON; ein Dokument zählt nur, wenn alles stimmt
+  kontext      Lagerprotokoll mit 32k, 64k und 120k Tokens: Änderungsketten, Zählen, Widersprüche, Unbekanntes
+  agent        mehrstufige Aufgaben mit Werkzeug-Aufrufen; geprüft wird der Endzustand.
+               Braucht einen llama-server mit Werkzeug-Unterstützung (--jinja).
+  anweisungen  Bürotexte mit geänderten, bedingten und genau gezählten Vorgaben
+  werkstatt    Fehler in einem kleinen Projekt per Shell finden und beheben
 
 Profile:
-  schnell  4 Code- (2 schwer), 4 Extraktionsaufgaben, Kontext 8k/32k, 2 Agenten-Szenarien, je 1 Durchgang
-  voll     14 Code-, 8 Extraktionsaufgaben, Kontext 8k–120k, 4 Agenten-Szenarien, je 3 Durchgänge
+  voll     alle 28 Aufgaben, je zwei Durchgänge. Nur dieses Profil zählt in der Rangliste.
+  schnell  13 Aufgaben, ein Durchgang: kurzer Probelauf, auch für Vergleiche und Auto-Tuning
+
+Zeitgrenzen: 15 Minuten je Antwort, 30 Minuten je Werkzeug-Aufgabe über alle Schritte. Danach gilt der Versuch als
+falsch (Status „Zeitlimit“).
 
 Alle Aufgaben entstehen aus einem Seed (Standard 1): gleiche Aufgaben für alle Modelle, wiederholbar,
 mit --seed neue Zahlen und Namen. Jeder Bereich ergibt 0–5 Sterne (5 × Anteil gelöst) und fließt so
-automatisch in die Qualität der Rangliste ein. Gemessen werden außerdem Dauer, Energie und VRAM.
+automatisch in die Qualität der Rangliste ein. Gemessen werden außerdem Dauer, Energie und VRAM. Für die Qualität
+reicht Vulkan, sie gilt in der Rangliste auch für ROCm.
 
 Code des Modells läuft standardmäßig in einem Wegwerf-Container (python:3.12-alpine, ohne Netz,
 schreibgeschützt, mit Limits).
 
 Beispiele:
-  sudo python3 bearmetal.py aufgaben --models "Qwen4" "Inkling-2-Mini"
-  sudo python3 bearmetal.py aufgaben --models "Qwen4" --profil voll --backends vulkan
+  sudo python3 bearmetal.py aufgaben --models "Qwen4" "Inkling-2-Mini" --profil voll --backends vulkan
+  sudo python3 bearmetal.py aufgaben --models "Qwen4" --backends vulkan   # kurzer Probelauf
   sudo python3 bearmetal.py aufgaben --selbsttest          # Prüfer und Sandbox ohne GPU testen
-  python3 bearmetal.py aufgaben --zeige extraktion/rechnung-1
+  python3 bearmetal.py aufgaben --zeige extraktion/abgleich
 """
 import argparse
 import datetime
@@ -32,6 +38,7 @@ import pathlib
 import statistics
 import subprocess
 import time
+import urllib.error
 from urllib.parse import quote
 
 from . import aufgaben as A
@@ -49,6 +56,20 @@ class Env:
 
 
 MAX_SCHRITTE = 20
+ANTWORT_S = 15 * 60  # Zeitgrenze je Antwort
+AUFGABE_S = 30 * 60  # Zeitgrenze je Werkzeug-Aufgabe über alle Schritte
+
+
+def zeitgrenzen(args):
+    """Zeitgrenzen des Laufs. Der alte Satz v2 behält seine, sonst wären neue Messungen nicht mit alten vergleichbar."""
+    v2 = args.satz == "v2"
+    args.antwort_s = args.timeout if v2 else min(args.timeout, ANTWORT_S)
+    args.aufgabe_s = None if v2 else AUFGABE_S
+
+
+def _zeit_um(e) -> bool:
+    """Hat unsere eigene Zeitgrenze die Anfrage beendet? urllib verpackt den Grund manchmal."""
+    return isinstance(e, TimeoutError) or isinstance(getattr(e, "reason", None), TimeoutError)
 
 
 def ask_agent(args, model, task, max_tokens, sandbox=None) -> dict:
@@ -56,14 +77,25 @@ def ask_agent(args, model, task, max_tokens, sandbox=None) -> dict:
     world = task.world_factory(sandbox=sandbox)
     msgs = [{"role": "user", "content": task.prompt}]
     log, tot = [], {"wall_s": 0.0, "prompt_tok": 0, "gen_tok": 0, "pred_ms": 0.0, "pp_ms": 0.0}
+    t0 = time.monotonic()
     content, reasoning, finish = "", "", ""
     for schritt in range(1, task.meta.get("max_schritte", MAX_SCHRITTE) + 1):
         payload = {"model": model, "messages": msgs, "tools": task.tools, "tool_choice": "auto",
                    "max_tokens": max_tokens, "seed": task.seed, "stream": False}
         if args.greedy:
             payload["temperature"] = 0
+        t1 = time.monotonic()
+        rest = args.aufgabe_s - (t1 - t0) if args.aufgabe_s else args.antwort_s
         try:
-            data, wall = post(f"http://127.0.0.1:{args.port}", payload, args.timeout)
+            if rest <= 0:
+                raise TimeoutError
+            data, wall = post(f"http://127.0.0.1:{args.port}", payload, min(args.antwort_s, rest))
+        except (TimeoutError, urllib.error.URLError) as e:
+            if not _zeit_um(e):
+                raise
+            tot["wall_s"] += time.monotonic() - t1
+            finish = "zeit"
+            break
         except RuntimeError as e:
             if "jinja" in str(e).lower():
                 raise RuntimeError(f"Server ohne Werkzeug-Unterstützung (llama-server mit --jinja starten): {e}")
@@ -105,12 +137,19 @@ def ask_agent(args, model, task, max_tokens, sandbox=None) -> dict:
             "world": world, "protokoll": log, "schritte": schritt}
 
 
-def ask(args, model, prompt, max_tokens, seed) -> dict:
+def ask(args, model, prompt, max_tokens, seed, laden=False) -> dict:
+    """Eine Antwort ohne Werkzeuge. laden: erste Anfrage, sie wartet auf das Modell und hat deshalb keine Zeitgrenze je Antwort."""
     payload = {"model": model, "messages": [{"role": "user", "content": prompt}], "max_tokens": max_tokens,
                "seed": seed, "stream": False}
     if args.greedy:
         payload["temperature"] = 0
-    data, wall = post(f"http://127.0.0.1:{args.port}", payload, args.timeout)
+    t0 = time.monotonic()
+    try:
+        data, wall = post(f"http://127.0.0.1:{args.port}", payload, args.timeout if laden else args.antwort_s)
+    except (TimeoutError, urllib.error.URLError) as e:
+        if laden or not _zeit_um(e):
+            raise
+        return {"content": "", "reasoning": "", "finish": "zeit", "wall_s": time.monotonic() - t0, "prompt_tok": 0, "gen_tok": 0}
     t = data.get("timings", {})
     ch = data["choices"][0]
     return {"content": ch["message"].get("content") or "", "reasoning": ch["message"].get("reasoning_content") or "",
@@ -140,7 +179,7 @@ def run_combo(args, dev, backend, model, outdir, env):
         restart_backend(args, backend)
     t0 = time.monotonic()
     try:
-        ask(args, model, "Hallo", 8, 1)
+        ask(args, model, "Hallo", 8, 1, laden=True)
         load_s = round(time.monotonic() - t0, 1)
     except Exception as e:
         print("  Laden fehlgeschlagen:", e)
@@ -189,6 +228,10 @@ def run_combo(args, dev, backend, model, outdir, env):
                 a.update(status="Fehler", score=0.0, detail=r["error"])
             elif r["finish"] == "length":
                 a.update(status="Token-Limit", score=0.0, detail="Antwort am Token-Limit abgeschnitten")
+            elif r["finish"] == "zeit":
+                a.update(status="Zeitlimit", score=0.0,
+                         detail=f"nach {r['wall_s'] / 60:.0f} Minuten abgebrochen (Grenze {args.antwort_s / 60:.0f} Minuten je Antwort"
+                                + (f", {args.aufgabe_s / 60:.0f} je Aufgabe)" if task.tools and args.aufgabe_s else ")"))
             elif r["finish"] == "schritte":
                 a.update(status="falsch", score=0.0,
                          detail=f"nach {task.meta.get('max_schritte', MAX_SCHRITTE)} Schritten nicht fertig")
@@ -226,8 +269,11 @@ def run_combo(args, dev, backend, model, outdir, env):
                "suite": A.VERSIONEN[bereich], "satz": A.SATZ, "max_tokens": limit(args, model),
                "seed": args.seed, "stars_auto": round(5 * mean, 2),
                "score": round(mean, 3), "n": len(scores), "geloest": sum(s == 1 for s in scores),
+               "punkte": {t: [a["score"] for a in done if a["aufgabe"] == t and "score" in a]
+                          for t in dict.fromkeys(a["aufgabe"] for a in done if "score" in a)},
                "zu_lang": sum(a.get("status") == "zu lang" for a in done),
                "token_limit": sum(a.get("status") == "Token-Limit" for a in done),
+               "zeitlimit": sum(a.get("status") == "Zeitlimit" for a in done),
                "load_s": 0, "wall_s": round(sum(a.get("wall_s", 0) for a in done), 1), "modell_load_s": load_s,
                "gen_tok": sum(a.get("gen_tok", 0) for a in gen),
                "tg_tok_s": round(statistics.mean(a["tg_tok_s"] for a in gen), 1) if gen else None}
@@ -269,6 +315,8 @@ def write_report(rows, attempts, outdir, args):
         extra = []
         if r.get("token_limit"):
             extra.append(f"{r['token_limit']}× Token-Limit")
+        if r.get("zeitlimit"):
+            extra.append(f"{r['zeitlimit']}× Zeitlimit")
         if r.get("zu_lang"):
             extra.append(f"{r['zu_lang']}× zu lang")
         if r.get("energy_wh") is not None:
@@ -317,44 +365,56 @@ def write_report(rows, attempts, outdir, args):
         "<h2>Einzelne Aufgaben</h2><table><tr><th>Modell</th><th>Backend</th><th>Aufgabe</th><th>Status</th>"
         f"<th>Punkte</th><th>Tokens</th><th>s</th><th>Detail</th></tr>{det}</table>", "berichte",
         "td{text-align:right}td:nth-child(-n+2),td.l{text-align:left}td.l{font-size:.8rem;max-width:40rem}"
-        "td.bad,.falsch td:nth-child(4),.Fehler td:nth-child(4),.Token-Limit td:nth-child(4){color:var(--bad)}"
+        "td.bad,.falsch td:nth-child(4),.Fehler td:nth-child(4),.Token-Limit td:nth-child(4),.Zeitlimit td:nth-child(4){color:var(--bad)}"
         ".ok td:nth-child(4){color:var(--ok)}"), encoding="utf-8")
 
 
 # ---------- Selbsttest und Anzeige ----------
 
+def pruefe_aufgabe(t, env) -> list:
+    """Ist die Aufgabe richtig gebaut? [(Name, ok, Detail)]: Referenz 1, leere Antwort 0, typische Fehler unter 1."""
+    def punkte(antwort, aufrufe=()):
+        if not t.tools:
+            return t.check(antwort, env)
+        w = t.world_factory(sandbox=env.sandbox)  # frische Testumgebung, Aufrufe ausführen, dann prüfen
+        for c, a in aufrufe:
+            w.call(c, a)
+        return t.check(antwort(w) if callable(antwort) else antwort, Env(env.sandbox, w))
+    if getattr(t, "uebersprungen", None) and t.uebersprungen(env.sandbox):
+        return []
+    p, d = punkte(t.reference, t.reference_calls or ())
+    out = [("Referenz ergibt 1", p == 1, d)]
+    p, d = punkte("Ich weiß es nicht.")
+    out.append(("Ausweichantwort ergibt 0", p == 0, d))
+    for name, *rest in getattr(t, "falsche", None) or []:
+        p, d = punkte(rest[-1], rest[0] if len(rest) == 2 else ())
+        out.append((f"Fehler „{name}“ fällt auf", p < 1, d))
+    # zusätzliche Prüfungen einer Aufgabe (Werkstatt: Fall fair gebaut)
+    return out + (getattr(t, "pruefungen", None) or (lambda s: []))(env.sandbox)
+
+
 def selbsttest(args):
+    import concurrent.futures
     env = Env(Sandbox(args.sandbox))
     env.sandbox.prepare()
-    bad = 0
+    bad, aufgaben = 0, []
     for bereich in _alle():
-        for seed in (args.seed, args.seed + 1):
+        for seed in range(args.seed, args.seed + args.seeds):
             try:
-                tasks = A.generate(bereich, "voll", seed)
+                aufgaben += A.generate(bereich, "voll", seed)
             except ValueError as e:  # fehlerhafter eigener Fall
                 print(f"  FEHLER {bereich}: {e}", flush=True)
                 bad += 1
                 break
-            for t in tasks:
-                if t.tools:  # Agent: Referenz-Aufrufe ausführen, dann prüfen; leere Umgebung muss 0 ergeben
-                    w = t.world_factory(sandbox=env.sandbox)
-                    for c, a in t.reference_calls:
-                        w.call(c, a)
-                    good, gd = t.check(t.reference, Env(env.sandbox, w))
-                    wrong, _ = t.check("Ich weiß es nicht.", Env(env.sandbox, t.world_factory(sandbox=env.sandbox)))
-                else:
-                    good, gd = t.check(t.reference, env)
-                    wrong, _ = t.check("Ich weiß es nicht.", env)
-                ok = good == 1 and wrong == 0
-                bad += not ok
-                print(f"  {'ok ' if ok else 'FEHLER'} {t.id:28s} Seed {seed}  Referenz {good:.2f}  leer {wrong:.2f}"
-                      + ("" if good == 1 else f"  {gd}"), flush=True)
-                # zusätzliche Prüfungen einer Aufgabe (Werkstatt: Fall fair gebaut, Teil-Korrekturen ergeben 0)
-                for name, ok2, d in (getattr(t, "pruefungen", None) or (lambda s: []))(env.sandbox):
-                    bad += not ok2
-                    print(f"  {'ok ' if ok2 else 'FEHLER'} {t.id:28s} Seed {seed}  {name}"
-                          + ("" if ok2 else f"  {d}"), flush=True)
-    print("\nSelbsttest bestanden." if not bad else f"\n{bad} Prüfer fehlerhaft.")
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        for t, erg in zip(aufgaben, pool.map(lambda t: pruefe_aufgabe(t, env), aufgaben)):
+            falsch = [(n, d) for n, ok, d in erg if not ok]
+            bad += len(falsch)
+            print(f"  {'FEHLER' if falsch else 'ok '} {t.id:28s} Seed {t.seed}  "
+                  + (f"{len(erg)} Prüfungen" if erg else "übersprungen (braucht die Shell der Sandbox)"), flush=True)
+            for n, d in falsch:
+                print(f"         {n}: {d}", flush=True)
+    print("\nSelbsttest bestanden." if not bad else f"\n{bad} Prüfungen fehlgeschlagen.")
     return bad == 0
 
 
@@ -379,7 +439,7 @@ def main(argv=None):
     add_common_args(ap, "aufgaben")
     ap.add_argument("--profil", choices=list(A.PROFILES), default="schnell")
     ap.add_argument("--satz", choices=["aktuell", "v2"], default="aktuell",
-                    help="Aufgabensatz: aktuell (neueste Version je Bereich) oder der eingefrorene v2 vom 06.12.2026")
+                    help="Aufgabensatz: aktuell (ab 0.8.0) oder der eingefrorene v2 vom 06.12.2026")
     ap.add_argument("--bereiche", nargs="+", choices=A.BEREICHE + A.OPTIONAL,
                     help="Standard: alle Bereiche des Satzes; eigene (Fälle aus eigene/) nur auf Wunsch")
     ap.add_argument("--seed", type=int, default=1, help="Startwert für die Aufgaben (Standard 1, gleich für alle Modelle)")
@@ -390,7 +450,8 @@ def main(argv=None):
     ap.add_argument("--sandbox", choices=["docker", "lokal"], default="docker",
                     help="wo Modell-Code läuft (lokal nur zum Testen auf dem eigenen Rechner)")
     ap.add_argument("--selbsttest", action="store_true", help="Prüfer mit Referenzlösungen testen, ohne Modell")
-    ap.add_argument("--zeige", metavar="AUFGABE", help="Prompt und Referenz einer Aufgabe zeigen, z. B. code/rle")
+    ap.add_argument("--seeds", type=int, default=2, help="Selbsttest: so viele Seeds prüfen (Standard 2)")
+    ap.add_argument("--zeige", metavar="AUFGABE", help="Prompt und Referenz einer Aufgabe zeigen, z. B. code/tabelle")
     ap.add_argument("--ohne-neustart", action="store_true",
                     help="laufenden Server nutzen, Backend nicht wechseln (nur das erste aus --backends)")
     args = ap.parse_args(argv)
@@ -410,6 +471,7 @@ def main(argv=None):
     fest = args.max_tokens is not None
     args.max_tokens = args.max_tokens or (16384 if args.satz == "v2" else 32768)
     args.limits = {}
+    zeitgrenzen(args)
 
     if args.zeige:
         return zeige(args)

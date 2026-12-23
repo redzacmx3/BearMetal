@@ -76,10 +76,11 @@ Eine `Task` enthält:
 
 | Feld | Bedeutung |
 |---|---|
-| `id`, `bereich` | z. B. `code/rle`, `code` |
+| `id`, `bereich` | z. B. `code/tabelle`, `code` |
 | `prompt` | Text an das Modell |
 | `check(antwort, umgebung)` | gibt `(punkte 0..1, detail)` zurück |
 | `reference` | eine richtige Antwort, für den Selbsttest |
+| `falsche` | typische falsche Lösungen; der Selbsttest verlangt weniger als volle Punkte |
 | `max_tokens`, `meta` | optionale Grenzen, z. B. `meta["max_schritte"]` |
 | `tools`, `world_factory`, `reference_calls` | nur für Werkzeug-Aufgaben (Agent, Werkstatt) |
 
@@ -92,7 +93,7 @@ Docker gibt es `--sandbox lokal` (nur auf dem eigenen Rechner verwenden).
 ### Einen neuen Bereich anlegen
 
 1. Modul `bearmetal_lib/aufgaben/<bereich>.py` mit `generate(profil, seed)` schreiben. Jede Aufgabe braucht
-   eine `reference`, die ihren eigenen `check` besteht.
+   eine `reference`, die ihren eigenen `check` besteht, und mindestens zwei `falsche`, die ihn nicht bestehen.
 2. In `aufgaben/__init__.py`: Bereich in `BEREICHE`, `VERSIONEN` (Start mit `"1"`), `generate()` und beiden
    `PROFILES` eintragen.
 3. In `rangliste.py`: Gewicht in `GEWICHTE`, bei Bedarf in die Empfehlungen (`EINSATZ`) aufnehmen.
@@ -102,7 +103,7 @@ Docker gibt es `--sandbox lokal` (nur auf dem eigenen Rechner verwenden).
 ### Versionen
 
 Jeder Bereich hat eine eigene Version (`VERSIONEN`). Sie steigt nur, wenn sich Aufgaben oder Bewertung dieses
-Bereichs ändern. Die Rangliste wertet je Bereich nur die neueste vorhandene Version; Ergebnisse unveränderter
+Bereichs ändern. Die Rangliste wertet je Bereich nur diese Version (ältere Stände: `rangliste.SAETZE`); Ergebnisse unveränderter
 Bereiche bleiben gültig. Der Satz v2 liegt eingefroren in `aufgaben_v2/` und ist mit `--satz v2` weiter
 messbar. Er darf nicht mehr geändert werden, sonst sind alte und neue v2-Ergebnisse nicht mehr vergleichbar.
 
@@ -127,7 +128,7 @@ sowie die Ergebnisordner selbst. Die Startseite rechnet mit denselben Funktionen
 (`rangliste.empfehlungen`) und fügt nur die Sätze von Bainchy und die Warnungen hinzu („lohnt sich nicht“: ein
 anderes Modell ist mindestens so gut und braucht höchstens 40 % des Stroms; empfohlene Modelle sind
 ausgenommen). Ältere Berichte bekommen beim Ausliefern die aktuelle Optik (`ui.inject`). Der Assistent
-(`assistent.py`, `/api/assistent`) sammelt, was den Ranglisten fehlt (Aufgaben je Profil, Lachsfang, Schreiben,
+(`assistent.py`, `/api/assistent`) sammelt, was den Ranglisten fehlt (Aufgaben, Lachsfang, Schreiben,
 Parcours, offene Bewertungen), zieht ab, was wartende oder laufende Jobs schon abdecken, und reiht den Rest als
 wenige Jobs ein. Die Lauf-Seite zeigt ihn oben, nur wenn etwas fehlt; Start- und Ranglistenseite verlinken ihn. Dieselbe
 Auswertung liefert die Modellkarten im Reiter `/modelle` (`modelle_page.py`, `assistent.karten`): je Modell und

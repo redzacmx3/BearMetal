@@ -99,7 +99,7 @@ def _kacheln(e, entries):
         k("Ø Sterne", R._f(e["qualitaet"], "{:.2f}"), "± " + R._f(e.get("qualitaet_ci"), "{:.2f}"),
           None if e["qualitaet"] is None else e["qualitaet"] / 5 * 100),
         k("Generierung", R._f(tok, "{:.0f}"), "tok/s", tok / t_max * 100 if tok and t_max else None),
-        k("Energie", R._f(wh), "Wh/Aufgabe", 100 - wh / wh_max * 100 if wh and wh_max else None),
+        k("Energie", R.geschaetzt(e, R._f(wh)), "Wh/Aufgabe", 100 - wh / wh_max * 100 if wh and wh_max else None),
         k("VRAM", R._f(vram), "GB", vram / 32 * 100 if vram else None),
         k("Konstanz", R._f(ko, "{:.0f}"), "%", ko),
     ])
@@ -145,9 +145,11 @@ def page() -> str:
     if _stand():
         chips.append(f"Stand {_stand()}")
     if titel is None:
+        neu = R.leer_html()
         hero = ("<section class=hero><img class=mascot src='/assets/bainchy-stopp.webp' alt='Bainchy'><div class=bubble>"
-                "<h1>Ich habe noch nichts gemessen.</h1><p>Reihe auf <a href='/lauf'>Lauf</a> den ersten Benchmark ein, "
-                "dann sage ich dir hier, welches Modell wofür passt.</p></div></section>")
+                + (f"<h1>Ich fange mit schwereren Aufgaben neu an.</h1><p>{neu}</p>" if neu else
+                   "<h1>Ich habe noch nichts gemessen.</h1><p>Reihe auf <a href='/lauf'>Lauf</a> den ersten Benchmark ein, "
+                   "dann sage ich dir hier, welches Modell wofür passt.</p>") + "</div></section>")
         return ui.page("BearMetal", hero, "empfehlung", CSS)
 
     hero = (f"<section class=hero><img class=mascot src='/assets/bainchy.webp' alt='Bainchy, der Bär'><div class=bubble>"
@@ -174,7 +176,7 @@ def page() -> str:
         f"<tr class='{'thin' if R.wenig_daten(e) else ''}'><td>{i}</td><td>{html.escape(e['model'])}</td>"
         f"<td>{_be(e['backend'])}</td><td>{html.escape(fmt.format(fn(e)))}</td>"
         f"<td>{R._f(e['qualitaet'], '{:.2f}')}<span class=sbar><i style='width:{(e['qualitaet'] or 0) / 5 * 100:.0f}%'></i></span></td>"
-        f"<td>{R._f(e.get('qualitaet_ci'), '{:.2f}')}</td><td>{R._f(e['perf'].get('gen_tg'))}</td><td>{R._f(e['wh_avg'])}</td>"
+        f"<td>{R._f(e.get('qualitaet_ci'), '{:.2f}')}</td><td>{R._f(e['perf'].get('gen_tg'))}</td><td>{R.geschaetzt(e, R._f(e['wh_avg']))}</td>"
         f"<td>{R._f(e['vram_gb'])}</td></tr>" for i, e in enumerate(have[:6], 1))
     tabelle = (f"<div class=layer><h2>Bestenliste</h2><span class=tag>BearMetal · Messwerte</span>"
                f"<a href='/rangliste?profil={profil}' class=more>ganze Rangliste →</a></div>"

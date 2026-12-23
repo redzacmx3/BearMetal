@@ -18,6 +18,7 @@ Beispiele:
 """
 import argparse
 import datetime
+import functools
 import json
 import pathlib
 import re
@@ -66,7 +67,7 @@ def _saetze(t):
 
 def _ueberschrift_kurz(t):
     z = zeilen(t)
-    return bool(z) and woerter(z[0]) <= 6 and not z[0].rstrip().endswith((".", "!", "?", ":"))
+    return bool(z) and woerter(z[0]) <= 6 and not z[0].rstrip().endswith((".", ":"))
 
 
 def _rumpf(t):
@@ -75,7 +76,7 @@ def _rumpf(t):
 
 def _endet_mit_rede(t):
     z = zeilen(t)
-    return bool(z) and z[-1].rstrip().endswith(_QUOTE_END)
+    return bool(z) and z[-1].rstrip(" .!?…").endswith(_QUOTE_END)  # auch „…“! mit Satzzeichen dahinter
 
 
 def _akrostichon(wort):
@@ -174,6 +175,26 @@ def pruefen(fall: dict, text: str) -> dict:
     ergebnis = [{"text": name, "ok": bool(fn(t))} for name, fn in fall["vorgaben"]]
     falsch = sum(not v["ok"] for v in ergebnis)
     return {"vorgaben": ergebnis, "deckel": 5 if falsch == 0 else 3 if falsch == 1 else 1, "woerter": woerter(t)}
+
+
+@functools.lru_cache(maxsize=2000)
+def _geprueft(datei: str, stand: int, fall: str) -> dict:
+    return pruefen(FALL[fall], pathlib.Path(datei).read_text(encoding="utf-8"))
+
+
+def neu_pruefen(run_dir: pathlib.Path, rows: list) -> list:
+    """Vorgaben gespeicherter Texte mit den heutigen Prüfern bewerten, damit ein früherer Prüffehler keine Sterne mehr
+    deckelt. Die Ergebnisdatei bleibt unverändert; fehlt der Text, gilt die alte Prüfung."""
+    out = []
+    for r in rows:
+        if r.get("fall") in FALL and r.get("datei"):
+            f = run_dir / r["datei"]
+            try:
+                r = {**r, **_geprueft(str(f), f.stat().st_mtime_ns, r["fall"])}
+            except (OSError, ValueError):
+                pass
+        out.append(r)
+    return out
 
 
 # ---------- Selbsttest ----------

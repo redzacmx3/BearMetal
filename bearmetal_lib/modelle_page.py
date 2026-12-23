@@ -3,7 +3,14 @@ import html
 
 from . import assistent, modell_page, modelle, ui
 
-ZEICHEN = {"ok": "✓", "geteilt": "✓", "teil": "◐", "offen": "○", "wartet": "⏳", "bewerten": "★"}
+ZEICHEN = {"ok": "✓", "teil": "◐", "offen": "○", "wartet": "⏳", "bewerten": "★"}
+
+
+def zelle(z):
+    """Zeichen einer Zelle; „geteilt“ zeigt blass den Stand des Backends, von dem das Ergebnis kommt."""
+    return (f"<span class='z {z['s']}' title='{html.escape(z['info'], quote=True)}'>"
+            f"{ZEICHEN[z.get('von') or z['s']]}</span>")
+
 
 CSS = (".mk .kopfzeile{display:flex;justify-content:space-between;align-items:flex-start;gap:.5rem}"
        ".mk label.schalter{font-size:.75rem;color:var(--muted);white-space:nowrap;margin:0}"
@@ -158,8 +165,7 @@ def _karte(k: dict, e: dict) -> str:
     zeilen = "".join(
         f"<tr{'' if r['wichtig'] else ' class=neben'}><td>{html.escape(r['titel'])}"
         f"{'' if r['wichtig'] else ' <small>(optional)</small>'}</td>"
-        + "".join(f"<td><span class='z {z['s']}' title='{html.escape(z['info'], quote=True)}'>{ZEICHEN[z['s']]}</span></td>"
-                  for z in r["zellen"]) + "</tr>" for r in k["zeilen"])
+        + "".join(f"<td>{zelle(z)}</td>" for z in r["zellen"]) + "</tr>" for r in k["zeilen"])
     if k["fertig"] == 0 and k["luecken"]:
         fuss = "<a href='/lauf#assistent'>Tests einreihen →</a>"
     elif k["luecken"]:
@@ -190,7 +196,7 @@ def page(live: list) -> str:
     ini = [_karte(karten[e["model"]], e) for e in eintraege if e["quelle"] == "ini"]
     cache = [_karte(karten[e["model"]], e) for e in eintraege if e["quelle"] == "cache"]
     teile = ["<h1>Modelle</h1>", NEU,
-             "<p class=legende>✓ gemessen · ◐ teilweise · ○ fehlt · ⏳ eingereiht · ★ Sterne fehlen. "
+             "<p class=legende>✓ gemessen · ◐ teilweise · ○ fehlt · ⏳ eingereiht · ★ Sterne fehlen · blass: gilt von Vulkan. "
              "Der Schalter „in Testauswahl“ blendet ein Modell auf der Lauf-Seite und im Assistenten ein oder aus; "
              "Rangliste und Empfehlungen zeigen weiter alles, was gemessen ist.</p>"]
     teile.append(f"<h2>models.ini <small>({len(ini)})</small></h2><div class=mk>{''.join(ini)}</div>" if ini else

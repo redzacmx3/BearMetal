@@ -17,6 +17,7 @@ from unittest import mock
 
 from bearmetal_lib import (aufgabenlauf, common, hf_import as H, jobs, korrektheit as K, loeschen, modellinfo as MI, serve,
                            vergleich as V)
+from bearmetal_lib import aufgaben as A
 from bearmetal_lib.aufgaben import eigene, sandbox
 
 
@@ -202,17 +203,17 @@ class Vergleich(unittest.TestCase):
             V.varianten("mtp", ["aus"], {"spec-type": "draft-mtp"}, None, {"spec-type": "draft-mtp"})
         self.assertEqual(len(V.varianten("mtp", ["aus"], {"spec-type": "draft-mtp"}, None, {"ctx-size": "8192"})), 2)
 
-    def test_dauer_nur_aus_vollstaendigen_schnell_laeufen(self):
+    def test_dauer_nur_aus_vollstaendigen_laeufen(self):
         r = ordner(self)
 
         def lauf(name, bereiche, sek, profil="schnell"):
             (r / "aufgaben" / name).mkdir(parents=True)
             (r / "aufgaben" / name / "results.json").write_text(json.dumps(
-                [{"model": "Q", "backend": "vulkan", "aufgabe": b, "profil": profil, "wall_s": sek, "modell_load_s": 20}
+                [{"model": "Q", "backend": "vulkan", "aufgabe": b, "profil": profil, "wall_s": sek, "modell_load_s": 20,
+                  "suite": A.VERSIONEN[b], "n": A.anzahl("schnell", b)}
                  for b in bereiche]), "utf-8")
         lauf("20261201-1000", V.BEREICHE_SCHNELL, 100)
         lauf("20261202-1000", ["kontext"], 60)
-        lauf("20261203-1000", V.BEREICHE_SCHNELL, 900, "voll")
         (r / "jobs").mkdir()
         (r / "jobs" / "queue.json").write_text(json.dumps({"jobs": [
             {"argv": ["parcours", "--models", "Q", "--backends", "vulkan"], "status": "fertig", "start": 1, "ende": 401},

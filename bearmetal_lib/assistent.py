@@ -1,17 +1,15 @@
 """Assistent für Lücken: was den Ranglisten fehlt und welche Jobs das schließen.
 
 Eine Rangliste ist nur fair, wenn alle Einträge dieselben Bereiche haben. Der Assistent sammelt, was fehlt
-(Aufgaben je Profil, Lachsfang, Schreiben, Parcours), lässt weg, was wartende oder laufende Jobs schon
+(Aufgaben, Lachsfang, Schreiben, Parcours), lässt weg, was wartende oder laufende Jobs schon
 abdecken, und fasst den Rest zu möglichst wenigen Jobs zusammen. Offene Bewertungen nennt er nur, die vergibt
 man auf den Berichtsseiten von Hand.
 
-Regel je Profil: In „schnell“ fehlen nur Bereiche, die es im aktuellen Satz schon mit „schnell“ gibt (sonst
-wertet die Rangliste dort für alle das andere Profil, und ein einzelner neuer Lauf würde die übrigen Einträge
-unvollständig machen). „voll“ soll ganz aus voll-Läufen bestehen; dort zählen auch Bereiche, die noch niemand
-mit „voll“ hat, dann für alle Einträge.
+Vorgeschlagen wird nur, was die Rangliste wertet: Aufgaben (Profil voll), Lachsfang und Schreiben auf Vulkan, sie gelten
+auch für ROCm, dazu der Parcours auf beiden Backends. Ein Modell, das bisher nur auf ROCm lief, wird ganz dort gemessen.
 """
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 from . import aufgaben as A
 from . import jobs
@@ -20,13 +18,12 @@ from . import ratings as rt
 from .common import RESULTS
 
 KATEGORIEN = [
-    ("schnell", "Rangliste Schnell", "Aufgaben, die in der Standard-Rangliste fehlen. Ohne sie wird ein Eintrag "
-                                     "nicht gewertet.", True),
-    ("lachsfang", "Lachsfang", "Szene als Code, je Backend. Danach auf der Berichtsseite Sterne vergeben.", True),
-    ("schreiben", "Schreiben", "Vier Texte, ein Backend je Modell reicht. Danach blind bewerten.", True),
-    ("parcours", "Tempo (Parcours)", "Tempo-Messung je Backend. Ohne sie beruht das Tempo nur auf tok/s (*).", True),
-    ("voll", "Deep Dive (voll)", "Schwerere Aufgaben, drei Durchgänge. Belastbarer, dauert aber je Modell und "
-                                 "Backend mehrere Stunden.", False),
+    ("aufgaben", "Aufgaben", "Schwerere Aufgaben, zwei Durchgänge, auf Vulkan (gilt auch für ROCm). Ohne sie wird ein Modell nicht gewertet. "
+                             "Je nach Modell etwa eine halbe bis gut eine Stunde.", True),
+    ("lachsfang", "Lachsfang", "Szene als Code, auf Vulkan. Danach auf der Berichtsseite Sterne vergeben.", True),
+    ("schreiben", "Schreiben", "Vier Texte, auf Vulkan. Danach blind bewerten.", True),
+    ("parcours", "Tempo (Parcours)", "Tempo-Messung je Backend. Erst damit erscheint ein Modell mit ROCm in der Rangliste; Strom und Dauer der "
+                                     "Aufgaben werden dort daraus geschätzt.", True),
 ]
 AKTIV = {"wartet", "läuft"}
 
@@ -85,15 +82,16 @@ def _szenen(kind, erlaubt=None):
     return vorhanden, offen, link
 
 
-def _parcours() -> set:
-    out = set()
+def _parcours(mindestens=1) -> set:
+    """Kombinationen mit mindestens so vielen Parcours-Läufen ohne Abbruch."""
+    out = Counter()
     for f in (RESULTS / "parcours").glob("*/summary.json"):
         try:
             out.update((s["model"], s["backend"]) for s in json.loads(f.read_text(encoding="utf-8"))
                        if not R.parcours_abgebrochen(s))
         except (OSError, ValueError, KeyError, TypeError):
             continue
-    return out
+    return {k for k, n in out.items() if n >= mindestens}
 
 
 def _jobs_aus(befehl, luecken):
@@ -115,78 +113,62 @@ def _jobs_aus(befehl, luecken):
     return out
 
 
+def _kombinationen() -> tuple:
+    """(alle Kombinationen mit irgendwelchen Daten, auch aus dem alten Satz; ROCm-Einträge, für die Angaben im Parcours fehlen)."""
+    alle, luecke = set(), set()
+    for satz in ("v3", "aktuell"):  # der aktuelle zuletzt, damit die Rangliste danach ihn zeigt
+        for e in R.collect(satz=satz, profil=None):
+            alle.add((e["model"], e["backend"]))
+            if e["luecke"]:
+                luecke.add(e["model"])
+    return alle, luecke
+
+
+def _heimat(m, combos) -> str:
+    """Backend für alles, was die Qualität misst."""
+    return "rocm" if (m, "rocm") in combos and (m, "vulkan") not in combos else "vulkan"
+
+
+def _backends(m, combos) -> tuple:
+    return ("rocm",) if _heimat(m, combos) == "rocm" else ("vulkan", "rocm")
+
+
 @R.exklusiv
 def plan() -> dict:
     gedeckt = _gedeckt()
     stand = _aufgaben_stand()
-    R.collect(profil="schnell")
-    unv_s, pb_s = list(R.UNVOLLSTAENDIG), dict(R.PROFIL_BEREICHE)
-    entries = R.collect(profil=None)  # alle Kombinationen, die überhaupt Daten haben
-    combos = sorted({(e["model"], e["backend"]) for e in entries} | {(m, b) for m, b, _ in unv_s})
+    combos, ohne_angaben = _kombinationen()
     from . import modelle as MO
     auswahl = MO.testauswahl(jobs.live_models())  # None: models.ini und llama nicht lesbar -> nicht filtern
     erlaubt = set(auswahl or [])
-    neu = sorted(erlaubt - {m for m, _ in combos})  # in der Testauswahl, aber noch ohne jedes Ergebnis
-    combos = sorted(set(combos) | {(m, b) for m in neu for b in ("vulkan", "rocm")})
-    modelle = sorted({m for m, _ in combos})
+    modelle = sorted(erlaubt if auswahl is not None else {m for m, _ in combos})
+    lf, lf_offen, lf_link = _szenen("lachsfang", auswahl and erlaubt)
+    sw, sw_offen, sw_link = _szenen("schreiben", auswahl and erlaubt)
+    pc, wiederholt = _parcours(), _parcours(2)
 
     luecken = defaultdict(list)
-    # Schnell-Rangliste: alle Bereiche, je mit dem Profil, das sie dort wertet. Hat noch niemand Aufgaben-Ergebnisse,
-    # fehlen sie auch den Modellen, die nur Lachsfang, Schreiben oder Parcours haben
-    for m, b in [c for c in combos if not pb_s or c[0] in neu]:
-        for prof in ("schnell", "voll"):
-            rest = [x for x in (pb_s or A.BEREICHE)
-                    if pb_s.get(x, "schnell") == prof and ("aufgaben", prof, m, b, x) not in gedeckt]
-            if rest:
-                luecken["schnell"].append((m, b, rest, prof))
-    # Schnell: genau das, was der Rangliste fehlt, je Bereich mit dem Profil, das die Rangliste dort wertet
-    for m, b, fehlt in unv_s:
-        for prof in ("schnell", "voll"):
-            rest = [x for x in fehlt if pb_s.get(x) == prof and ("aufgaben", prof, m, b, x) not in gedeckt]
-            if rest:
-                luecken["schnell"].append((m, b, rest, prof))
-    # Voll: alle Standardbereiche ohne voll-Lauf, auch wo noch niemand einen hat
-    vorhanden_voll = {(m, b, x) for m, b, x, p in stand if p == "voll"}
-    noetig_voll = [x for x in A.BEREICHE if x in pb_s or any(xx == x for _, _, xx, _ in stand)]
-    for m, b in combos:
-        rest = [x for x in noetig_voll if (m, b, x) not in vorhanden_voll and ("aufgaben", "voll", m, b, x) not in gedeckt]
+    for m in modelle:
+        b = _heimat(m, combos)
+        rest = [x for x in A.BEREICHE if (m, b, x, "voll") not in stand and ("aufgaben", "voll", m, b, x) not in gedeckt]
         if rest:
-            luecken["voll"].append((m, b, rest, "voll"))
-
-    bewertung = []
-    lf, lf_offen, lf_link = _szenen("lachsfang", auswahl and erlaubt)
-    for m, b in combos:
+            luecken["aufgaben"].append((m, b, rest, "voll"))
         if (m, b) not in lf and ("lachsfang", m, b) not in gedeckt:
             luecken["lachsfang"].append((m, b, None, None))
-    sw, sw_offen, sw_link = _szenen("schreiben", auswahl and erlaubt)
-    sw_modelle = {m for m, _ in sw}
-    for m in modelle:
-        if m not in sw_modelle and ("schreiben", m) not in gedeckt:
-            b = "vulkan" if (m, "vulkan") in combos else next(bb for mm, bb in combos if mm == m)
+        if not any(mm == m for mm, _ in sw) and ("schreiben", m) not in gedeckt:
             luecken["schreiben"].append((m, b, None, None))
-    pc = _parcours()
-    for m, b in combos:
-        if (m, b) not in pc and ("parcours", m, b) not in gedeckt:
-            luecken["parcours"].append((m, b, None, None))
+        for bb in _backends(m, combos):
+            if ((m, bb) not in pc or m in ohne_angaben and (m, bb) not in wiederholt) and ("parcours", m, bb) not in gedeckt:
+                luecken["parcours"].append((m, bb, None, None))
+
+    bewertung = []
     for kind, offen, link in (("Lachsfang", lf_offen, lf_link), ("Schreiben", sw_offen, sw_link)):
         if offen:
             bewertung.append({"test": kind, "anzahl": sum(offen.values()), "link": link,
                               "eintraege": [f"{m} | {b}" for m, b in sorted(offen)]})
-
-    if auswahl is not None:
-        luecken = {k: [x for x in v if x[0] in erlaubt] for k, v in luecken.items()}
-    kategorien = []
-    for key, titel, text, empfohlen in KATEGORIEN:
-        lk = luecken.get(key, [])
-        if not lk:
-            continue
-        befehl = "aufgaben" if key in ("schnell", "voll") else key
-        kategorien.append({
-            "key": key, "titel": titel, "text": text, "empfohlen": empfohlen,
-            "eintraege": [f"{m} | {b}" + (f": {', '.join(ber)}" if ber else "") + (f" ({prof})" if key == "schnell"
-                          and prof != "schnell" else "") for m, b, ber, prof in lk],
-            "jobs": _jobs_aus(befehl, lk),
-        })
+    kategorien = [{"key": key, "titel": titel, "text": text, "empfohlen": empfohlen,
+                   "eintraege": [f"{m} | {b}" + (f": {', '.join(ber)}" if ber else "") for m, b, ber, _ in luecken[key]],
+                   "jobs": _jobs_aus(key, luecken[key])}
+                  for key, titel, text, empfohlen in KATEGORIEN if luecken.get(key)]
     return {"noetig": bool(kategorien or bewertung), "kategorien": kategorien, "bewertung": bewertung,
             "wartend": sum(1 for j in jobs._load()["jobs"] if j.get("status") in AKTIV)}
 
@@ -215,7 +197,7 @@ def kurz() -> str:
 
 # ---------- Modellkarten (Berichte) ----------
 
-TESTS = [("schnell", "Aufgaben schnell", True), ("voll", "Aufgaben voll", False), ("lachsfang", "Lachsfang", True),
+TESTS = [("aufgaben", "Aufgaben", True), ("lachsfang", "Lachsfang", True),
          ("schreiben", "Schreiben", True), ("parcours", "Parcours", True), ("korrektheit", "Korrektheit", False)]
 
 
@@ -232,28 +214,21 @@ def _korrektheit() -> set:
 @R.exklusiv
 def karten(modelle=None) -> list:
     """Je Modell: welche Tests je Backend gelaufen, teilweise, offen, eingereiht oder noch zu bewerten sind.
-    Zellen: {"s": ok|teil|offen|wartet|bewerten|geteilt, "info": Text}. `modelle`: diese Modelle bekommen auch
+    Zellen: {"s": ok|teil|offen|wartet|bewerten|geteilt, "info": Text}; geteilt mit "von" = Stand auf Vulkan. `modelle`: diese Modelle bekommen auch
     ohne Ergebnisse eine Karte (beide Backends, alles offen)."""
     gedeckt = _gedeckt()
     stand = _aufgaben_stand()
-    R.collect(profil="schnell")
-    pb_s, unv_s = dict(R.PROFIL_BEREICHE), list(R.UNVOLLSTAENDIG)
-    entries = R.collect(profil=None)
-    combos = {(e["model"], e["backend"]) for e in entries} | {(m, b) for m, b, _ in unv_s}
-    # Schnell: alle Bereiche, je mit dem Profil, das die Schnell-Rangliste dort wertet; Voll: alles mit voll
-    noetig = {"schnell": {x: pb_s[x] for x in A.BEREICHE if x in pb_s},
-              "voll": {x: "voll" for x in A.BEREICHE if x in pb_s or any(xx == x for _, _, xx, _ in stand)}}
+    combos, _ = _kombinationen()
     lf, lf_offen, _ = _szenen("lachsfang")
     sw, sw_offen, _ = _szenen("schreiben")
     pc, ko = _parcours(), _korrektheit()
 
-    def aufgaben(m, b, profil):
-        soll = noetig[profil] or {x: profil for x in A.BEREICHE}  # noch gar keine Aufgaben-Ergebnisse
-        have = [x for x, p in soll.items() if (m, b, x, p) in stand]
-        fehlt = [x for x in soll if x not in have]
+    def aufgaben(m, b):
+        have = [x for x in A.BEREICHE if (m, b, x, "voll") in stand]
+        fehlt = [x for x in A.BEREICHE if x not in have]
         if not fehlt:
-            return {"s": "ok", "info": f"{len(soll)} von {len(soll)} Bereichen"}
-        if all(("aufgaben", soll[x], m, b, x) in gedeckt for x in fehlt):
+            return {"s": "ok", "info": f"{len(have)} von {len(have)} Bereichen"}
+        if all(("aufgaben", "voll", m, b, x) in gedeckt for x in fehlt):
             return {"s": "wartet", "info": "eingereiht: " + ", ".join(fehlt)}
         return {"s": "teil" if have else "offen", "info": "fehlt: " + ", ".join(fehlt)}
 
@@ -268,22 +243,23 @@ def karten(modelle=None) -> list:
 
     out = []
     for m in sorted({m for m, _ in combos} | set(modelle or []), key=str.lower):
-        bs = [b for b in ("vulkan", "rocm") if (m, b) in combos] or ["vulkan", "rocm"]
+        bs, heimat = _backends(m, combos), _heimat(m, combos)
         zeilen = []
         for key, titel, wichtig in TESTS:
             zellen = []
             for b in bs:
-                if key in ("schnell", "voll"):
-                    z = aufgaben(m, b, key)
+                if key in ("aufgaben", "lachsfang", "schreiben") and b != heimat:
+                    z = {"s": "geteilt", "info": "gilt von Vulkan (Qualität hängt nicht am Backend)"}
+                elif key == "aufgaben":
+                    z = aufgaben(m, b)
                 elif key == "schreiben":
-                    if (m, b) in sw:
-                        z = einfach("schreiben", m, b, sw, sw_offen)
-                    elif any(mm == m for mm, _ in sw):
-                        z = {"s": "geteilt", "info": "gilt vom anderen Backend (Textqualität hängt nicht am Backend)"}
+                    da = next((bb for bb in (b, "rocm") if (m, bb) in sw), None)  # ein Backend reicht, auch bei alten Läufen
+                    if da:
+                        z = einfach("schreiben", m, da, sw, sw_offen)
                     elif ("schreiben", m) in gedeckt:
                         z = {"s": "wartet", "info": "eingereiht"}
                     else:
-                        z = {"s": "offen", "info": "noch nicht gelaufen (ein Backend reicht)"}
+                        z = {"s": "offen", "info": "noch nicht gelaufen"}
                 elif key == "lachsfang":
                     z = einfach("lachsfang", m, b, lf, lf_offen)
                 elif key == "parcours":
@@ -291,10 +267,14 @@ def karten(modelle=None) -> list:
                 else:
                     z = einfach("korrektheit", m, b, ko)
                 zellen.append(z)
+            quelle = next((z["s"] for z in zellen if z["s"] != "geteilt"), "offen")
+            for z in zellen:
+                if z["s"] == "geteilt":
+                    z["von"] = quelle
             zeilen.append({"test": key, "titel": titel, "wichtig": wichtig, "zellen": zellen})
-        wichtige = [z for r in zeilen if r["wichtig"] for z in r["zellen"]]
-        out.append({"model": m, "backends": bs, "zeilen": zeilen,
-                    "fertig": sum(z["s"] in ("ok", "geteilt") for z in wichtige), "gesamt": len(wichtige),
+        wichtige = [z for r in zeilen if r["wichtig"] for z in r["zellen"] if z["s"] != "geteilt"]
+        out.append({"model": m, "backends": list(bs), "zeilen": zeilen,
+                    "fertig": sum(z["s"] == "ok" for z in wichtige), "gesamt": len(wichtige),
                     "luecken": any(z["s"] in ("offen", "teil") for z in wichtige),
                     "bewerten": any(z["s"] == "bewerten" for r in zeilen for z in r["zellen"])})
     return out

@@ -41,15 +41,18 @@ except Exception as e:
     sys.exit()
 passed, first = 0, None
 for args, exp in spec["cases"]:
+    vorher = json.dumps(args)
     try:
         got = f(*args)
         got = json.loads(json.dumps(got))
         ok = same(got, exp)
+        if ok and spec.get("eingaben_fest") and json.dumps(args) != vorher:
+            ok, got = False, "Eingabe verändert"
     except Exception as e:
         ok, got = False, f"{type(e).__name__}: {e}"
     passed += ok
     if not ok and first is None:
-        first = {"eingabe": args, "erwartet": exp, "erhalten": got}
+        first = {"eingabe": json.loads(vorher), "erwartet": exp, "erhalten": got}
 print(json.dumps({"passed": passed, "total": len(spec["cases"]), "erster_fehler": first}, default=str)[:2000])
 '''
 
@@ -108,11 +111,12 @@ class Sandbox:
         """Python-Aufruf für shell(): im Container python3, lokal der laufende Interpreter."""
         return "python3" if self.mode == "docker" else f'"{sys.executable}"'
 
-    def run_tests(self, code: str, name: str, cases: list) -> dict:
+    def run_tests(self, code: str, name: str, cases: list, eingaben_fest: bool = False) -> dict:
+        """Funktion gegen Testfälle laufen lassen. eingaben_fest: Sie darf ihre Argumente nicht verändern."""
         with tempfile.TemporaryDirectory(prefix="bearmetal-") as d:
             p = pathlib.Path(d)
             (p / "loesung.py").write_text(code, encoding="utf-8")
-            (p / "spec.json").write_text(json.dumps({"name": name, "cases": cases}), encoding="utf-8")
+            (p / "spec.json").write_text(json.dumps({"name": name, "cases": cases, "eingaben_fest": eingaben_fest}), encoding="utf-8")
             (p / "harness.py").write_text(HARNESS, encoding="utf-8")
             for f in p.iterdir():
                 f.chmod(0o644)

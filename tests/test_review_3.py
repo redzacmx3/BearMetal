@@ -44,13 +44,13 @@ class Basis(unittest.TestCase):
 
 class KaputteDateien(Basis):
     def test_eine_kaputte_datei_nimmt_nur_ihren_lauf_heraus(self):
-        self.aufgaben("20261201-1000", ["A"])
+        self.aufgaben("20261201-1000", ["A"], "voll")
         self.schreiben("aufgaben/20261202-1000/results.json", '[{"model": "A"')
         self.schreiben("parcours/20261202-1000/summary.json", "[{")
         self.schreiben("korrektheit/20261202-1000/summary.json", "[{")
         self.lachsfang("20261201-1000", ["A"])
         self.schreiben("lachsfang/20261201-1000/ratings.json", "{")
-        self.assertEqual([e["model"] for e in R.collect(profil="schnell")], ["A"])
+        self.assertEqual([e["model"] for e in R.collect()], ["A"])
         self.assertIn("Statistik", stats.render_html(stats.compute()))
         assistent.plan()
 
@@ -94,10 +94,10 @@ class Gleichzeitig(Basis):
 class Rangliste(Basis):
     def test_reste_nach_dem_loeschen_der_letzten_aufgaben(self):
         self.aufgaben("20261201-1000", ["A"])
-        R.collect(profil="schnell")
+        R.collect(satz="v3", profil="schnell")
         (self.res / "aufgaben/20261201-1000/results.json").unlink()
         self.lachsfang("20261201-1000", ["B"], ["B"])
-        self.assertEqual([e["model"] for e in R.collect(profil="schnell")], ["B"])
+        self.assertEqual([e["model"] for e in R.collect(satz="v3", profil="schnell")], ["B"])
 
     def test_filter_und_sieger_behalten_das_profil(self):
         self.aufgaben("20261201-1000", ["A"], "voll")
@@ -109,7 +109,7 @@ class Rangliste(Basis):
         self.assertIn("backend=vulkan", sieger)
 
     def test_startseite_verlinkt_ihr_profil(self):
-        self.aufgaben("20261201-1000", ["A"])
+        self.aufgaben("20261201-1000", ["A"], "voll")
         self.lachsfang("20261201-1000", ["A"], ["A"])
         seite = start.page()
         self.assertNotIn("profil=None", seite)
@@ -120,7 +120,7 @@ class Assistent(Basis):
     def test_modell_nur_mit_lachsfang_bekommt_die_aufgaben_angeboten(self):
         self.lachsfang("20261201-1000", ["A"], ["A"])
         k = {x["key"]: x for x in assistent.plan()["kategorien"]}
-        self.assertTrue(any(e.startswith("A | vulkan") for e in k["schnell"]["eintraege"]))
+        self.assertTrue(any(e.startswith("A | vulkan") for e in k["aufgaben"]["eintraege"]))
 
     def test_offene_bewertungen_werden_einzeln_gezaehlt(self):
         self.schreiben("schreiben/20261202-1000/results.json", [

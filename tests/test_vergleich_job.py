@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from bearmetal_lib import common, hf_import as H, modellinfo, vergleich as V
+from bearmetal_lib import aufgaben as A, common, hf_import as H, modellinfo, vergleich as V
 
 INI = ("[*]\nctx-size = 8192\n\n[Qwen4]\nhf = a/b:Q4\nubatch-size = 2048\nbatch-size = 2048\n"
        "cache-type-k = q8_0\ncache-type-v = q8_0\n")
@@ -171,7 +171,8 @@ class DauerSchaetzung(unittest.TestCase):
         r = pathlib.Path(tempfile.mkdtemp())
         (r / "aufgaben" / "20261201-1000").mkdir(parents=True)
         (r / "aufgaben" / "20261201-1000" / "results.json").write_text(json.dumps(
-            [{"model": "Q", "backend": "vulkan", "aufgabe": b, "profil": "schnell", "wall_s": 60, "modell_load_s": 20}
+            [{"model": "Q", "backend": "vulkan", "aufgabe": b, "profil": "schnell", "wall_s": 60, "modell_load_s": 20,
+              "suite": A.VERSIONEN[b], "n": A.anzahl("schnell", b)}
              for b in V.BEREICHE_SCHNELL]), "utf-8")
         (r / "jobs").mkdir()
         (r / "jobs" / "queue.json").write_text(json.dumps({"jobs": [

@@ -15,7 +15,7 @@ Der Ordner liegt im Datenordner: im Docker-Betrieb unter `$BEARMETAL_DATA/eigene
 - Anzeigen: `python3 bearmetal.py aufgaben --zeige eigene/<id>`.
 - Laufen lassen: `python3 bearmetal.py aufgaben --models ... --bereiche eigene`.
 
-**Version:** Die Version des Bereichs ist eine Prüfsumme über alle Fälle. Wer einen Fall ändert, hinzufügt oder
+**Version:** Die Version des Bereichs ist eine Prüfsumme über alle Fälle und die Prüfer. Wer einen Fall ändert, hinzufügt oder
 löscht, bekommt eine neue Version; ältere Ergebnisse bleiben gespeichert, zählen in der Rangliste aber nicht mehr.
 `/lauf` zeigt dann unter „Lücken“, welche Modelle neu laufen müssen.
 
@@ -40,7 +40,7 @@ Ergebnisordner.
 |---|---|---|
 | `enthaelt` | `woerter`: Liste; optional `nicht`: Liste | Anteil der gefundenen Begriffe (Groß/klein egal); ein verbotener Begriff gibt 0 |
 | `exakt` | `antwort`: Text oder Liste erlaubter Texte | 1, wenn die ganze Antwort einem davon entspricht (Groß/klein, Leerzeichen, Schlusspunkt egal) |
-| `zahl` | `wert`; optional `toleranz` (Standard 0.011) | 1, wenn die **letzte Zahl** der Antwort passt; `1.234,56` wird erkannt |
+| `zahl` | `wert`; optional `toleranz` (Standard 0.011) | 1, wenn die **letzte Zahl** der Antwort passt; `1.234,56` wird erkannt, `1.234` gilt als 1234 und als 1,234 |
 | `regex` | `muster` | 1, wenn das Muster irgendwo passt (Groß/klein egal) |
 | `json` | `erwartet`: Objekt; optional `alles_oder_nichts`: true | Anteil richtiger Felder; Zahlen mit Toleranz, Texte ohne Groß/klein |
 | `python` | `funktion`: Name, `tests`: Liste `[[argumente...], ergebnis]` | Anteil bestandener Tests; der Code läuft in der Sandbox ohne Netz |

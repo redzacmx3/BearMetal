@@ -1,5 +1,36 @@
 # Änderungen
 
+## 0.8.0 · 24.12.2026
+
+**Schwerere Aufgaben:** Viele Modelle lösten fast alles, die Sterne unterschieden sie kaum noch. Alle sechs Bereiche haben
+neue Aufgaben: 28 Stück, je zwei Durchgänge. Jede prüft im Selbsttest auch typische falsche Lösungen.
+
+**Neu messen:** Die Rangliste fängt leer an, die alten Ergebnisse passen nicht zu den neuen Aufgaben. Der Assistent auf `/lauf`
+reiht die Läufe ein. Den bisherigen Stand zeigt die Rangliste unter „Aufgabensatz: v3 (bis 0.7.0)“. Deine Sterne für Lachsfang
+und Schreiben gelten weiter.
+
+**Weniger messen:**
+
+- Aufgaben, Lachsfang und Schreiben laufen nur noch auf Vulkan und gelten für beide Backends. ROCm braucht nur den Parcours.
+- Strom und Dauer der Aufgaben auf ROCm werden aus dem Parcours geschätzt und mit `≈` markiert.
+- In der Rangliste zählt nur noch das Profil `voll`. `schnell` bleibt für Probeläufe, Vergleiche und Auto-Tuning.
+
+**Zeitgrenzen:** 15 Minuten je Antwort, 30 Minuten je Werkzeug-Aufgabe. Danach zählt der Versuch als falsch („Zeitlimit“). Zeit und
+Werkzeug-Aufrufe bis dahin bleiben im Bericht. Der Satz v2 behält seine alten Grenzen.
+
+**Vergleiche und Auto-Tuning:**
+
+- „Qualität klar schlechter“ rechnet über alle Aufgaben zusammen statt je Bereich.
+- Die Dauer wird je Versuch aus früheren Läufen geschätzt, auch aus `voll`. Ohne Vorlauf gelten höchstens 60 Minuten je Backend.
+
+**Prüffehler behoben:**
+
+- Schreiben: Eine Überschrift darf mit `?` oder `!` enden, wörtliche Rede ein Satzzeichen nach dem Schlusszeichen haben.
+  Gespeicherte Texte werden neu geprüft, zu Unrecht gedeckelte Sterne kommen zurück.
+- Eigene Fälle: „1.234“ gilt als 1234 und als 1,234. Alte Ergebnisse eigener Fälle zählen deshalb nicht mehr.
+- Werkstatt: `/w/…` ist der Projektordner, andere absolute Pfade geben eine klare Fehlermeldung.
+- Code: Verändert eine Funktion ihre Eingaben, fällt das auf, wo es verboten ist.
+
 ## 0.7.0 · 23.12.2026
 
 **Feste Ordner im Container:** Daten liegen im Container immer unter `/data`, Modelle unter `/models`. Wo sie auf dem Server

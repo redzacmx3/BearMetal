@@ -63,7 +63,11 @@ def save(run_dir: pathlib.Path, model: str, backend: str, stars, fall: str = Non
 
 
 def load_rows(run_dir: pathlib.Path) -> list:
-    return json_lesen(run_dir / "results.json", [])
+    rows = json_lesen(run_dir / "results.json", [])
+    if any("fall" in r for r in rows):
+        from .schreiben import neu_pruefen
+        rows = neu_pruefen(run_dir, rows)
+    return rows
 
 
 def ungemessen(row: dict) -> bool:

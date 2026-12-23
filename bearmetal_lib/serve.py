@@ -61,7 +61,7 @@ SERVE_CSS = (".st{white-space:nowrap}.st button{border:0;background:none;font-si
              ".mk .fort{font-size:.78rem;color:var(--muted)}.mk table{width:100%;margin:.4rem 0 .2rem;font-size:.84rem;border-collapse:collapse}"
              ".mk td,.mk th{padding:.12rem .2rem;text-align:center}.mk td:first-child,.mk th:first-child{text-align:left}"
              ".mk th{font-weight:400;color:var(--muted);font-size:.75rem}.mk tr.neben td:first-child{color:var(--muted)}"
-             ".z{display:inline-block;min-width:1.3rem;font-weight:700;cursor:help}.z.ok,.z.geteilt{color:var(--ok)}.z.geteilt{opacity:.55}"
+             ".z{display:inline-block;min-width:1.3rem;font-weight:700;cursor:help}.z.ok{color:var(--ok)}.z.geteilt{color:var(--muted);opacity:.6}"
              ".z.teil,.z.bewerten{color:var(--warn)}.z.offen{color:var(--bad)}.z.wartet{color:var(--cyan)}tr.neben .z.offen{color:var(--muted)}"
              ".mk .fuss{font-size:.8rem;margin-top:.2rem}.legende{font-size:.78rem;color:var(--muted);margin:-.6rem 0 .8rem}"
              "")

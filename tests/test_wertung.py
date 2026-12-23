@@ -65,11 +65,17 @@ class Aufgabenlauf(unittest.TestCase):
 
 
 class Rangliste(Basis):
-    def eintrag(self, **k):
+    """Regeln für den Satz v3 (bis 0.7.0); für den aktuellen siehe test_rangliste_v4."""
+    def aufgaben(self, *a, **k):
+        with mock.patch.object(A, "VERSIONEN", {**A.VERSIONEN, **A.VERSIONEN_V3}):
+            super().aufgaben(*a, **k)
+
+    def eintrag(self, satz="v3", **k):
+        k["satz"] = satz
         return next(e for e in R.collect(**k) if e["model"] == "A")
 
     def zeile(self, bereich, sterne=4.0, suite=None, **mehr):
-        return {"model": "A", "backend": "vulkan", "aufgabe": bereich, "suite": suite or A.VERSIONEN[bereich],
+        return {"model": "A", "backend": "vulkan", "aufgabe": bereich, "suite": suite or A.VERSIONEN_V3[bereich],
                 "profil": "schnell", "stars_auto": sterne, "n": 3, **mehr}
 
     def test_fehlgeschlagener_start_zaehlt_nicht(self):
@@ -96,7 +102,7 @@ class Rangliste(Basis):
         self.schreiben("aufgaben/20261201-1000/results.json", [self.zeile("agent")])
         self.schreiben("parcours/20261201-1000/summary.json", [
             {"model": "A", "backend": "vulkan", "agent": {"total_s": 20.0}, "errors": []}])
-        es = R.collect(profil="schnell")
+        es = R.collect(satz="v3", profil="schnell")
         R.add_indices(es)
         c = R.criteria(es)
         self.assertEqual((c["agent"][0], c["agent"][1](es[0])), ("Sterne agent", 4.0))
@@ -105,11 +111,11 @@ class Rangliste(Basis):
 
     def test_auto_ist_ohne_volle_laeufe_schnell(self):
         self.aufgaben("20261201-1000", ["A"])
-        self.assertEqual(R.standard_profil(), "schnell")
+        self.assertEqual(R.standard_profil(satz="v3"), "schnell")
         self.schreiben("aufgaben/20261202-1000/results.json", [self.zeile("code", profil="voll")])
-        self.assertEqual(R.standard_profil(), "schnell")
+        self.assertEqual(R.standard_profil(satz="v3"), "schnell")
         self.aufgaben("20261203-1000", ["A"], "voll")
-        self.assertEqual(R.standard_profil(), "voll")
+        self.assertEqual(R.standard_profil(satz="v3"), "voll")
 
     def test_v2_kennt_nur_bereiche_von_v2(self):
         self.schreiben("aufgaben/20261201-1000/results.json", [
@@ -135,7 +141,7 @@ class Rangliste(Basis):
         self.schreiben("schreiben/20261201-1000/results.json", [
             {"model": "A", "backend": "vulkan", "fall": "brief", "datei": "x", "energy_wh": 40.0, "wall_s": 600, "load_s": 0}])
         self.schreiben("schreiben/20261201-1000/ratings.json", {"A|vulkan|brief": 4})
-        es = R.collect(profil=None)
+        es = R.collect(satz="v3", profil=None)
         R.add_indices(es)
         self.assertEqual((es[0]["wh_avg"], es[0]["dauer_avg"]), (4.0, 1.0))
 
