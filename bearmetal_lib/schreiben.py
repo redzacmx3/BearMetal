@@ -25,8 +25,8 @@ import sys
 import time
 
 from . import szene
-from .common import (bench_lock, Sampler, add_common_args, find_amd_device, find_power_file, finish, limit,
-                     read_mib, resolve_compose, restart_backend, slug, token_limits)
+from .common import (bench_lock, Sampler, add_common_args, find_amd_device, find_power_file, finish,
+                     json_schreiben, limit, read_mib, resolve_compose, restart_backend, slug, token_limits)
 
 NAME = "schreiben"
 TOLERANZ = 0.05
@@ -288,7 +288,7 @@ def main(argv=None):
         for backend in args.backends:
             for model in args.models:
                 rows += run_one(args, dev, backend, model, outdir)
-                (outdir / "results.json").write_text(json.dumps(rows, indent=2, ensure_ascii=False), encoding="utf-8")
+                json_schreiben(outdir / "results.json", rows)
     finally:
         finish(args)
     print(f"\nFertig: {outdir}  – bewerten unter /schreiben/{outdir.name}/")

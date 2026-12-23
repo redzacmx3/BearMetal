@@ -1,5 +1,56 @@
 # Änderungen
 
+## 0.6.1 · 23.12.2026
+
+Durchsicht des ganzen Programms: Fehler behoben, auch in der Wertung, und große Funktionen zerlegt. Neu messen muss niemand.
+
+**Auto-Tuning schneller:** Scheidet eine Variante schon auf dem ersten Backend aus (Abbruch, zu wenig VRAM, langsamer,
+mehr Strom), wird sie auf dem zweiten nicht mehr gemessen. Im Bericht steht dort „nicht gemessen“.
+
+**Wertung:**
+
+- Ein fehlgeschlagener Modellstart oder ein Ausfall von llama zählt nicht mehr als 0 Sterne, auch in alten Ergebnissen
+  nicht (alte Ausfälle mitten im Lauf ausgenommen). Der Bereich gilt als nicht gemessen, der Assistent bietet ihn an.
+- Reicht der Kontext für eine Aufgabe nicht, zählt sie als falsch, statt aus dem Schnitt zu fallen. Nur in der
+  Kontext-Leiter bleiben zu lange Stufen außen vor.
+- Ein abgebrochener oder unvollständiger Parcours verdeckt keinen älteren vollständigen mehr.
+- „agent“ sortiert nach den Sternen der Agenten-Aufgaben. Die Zeit aus dem Parcours heißt jetzt „agent-zeit“.
+- Das Profil „auto“ heißt nur noch „voll“, wenn es volle Läufe gibt.
+- Die Rangliste zum Satz v2 enthält keine Werkstatt-Ergebnisse mehr.
+- Ø Wh und Ø min lassen Schreiben weg, das nur auf einem Backend läuft.
+
+**Messen:**
+
+- Eine Antwort in unerwarteter Form (etwa eine Zahl, wo eine Liste verlangt war) bricht den Lauf nicht mehr ab. Sie zählt
+  als falsch; bisher gingen alle Ergebnisse des Modells verloren.
+- Das Zeitlimit der Code-Sandbox beendet auch Endlosschleifen; hängende Container werden entfernt.
+- „Speculative Decoding aus“ wird abgelehnt, wenn `spec-type` in `[*]` steht: Es wäre dann gar nicht aus gewesen.
+- Die geschätzte Dauer eines Vergleichs, und damit sein Zeitlimit, beruht nur noch auf vollständigen Läufen.
+- Die Korrektheit misst bei `hf` ohne Quantisierung nicht mehr versehentlich die Drafter-Datei.
+
+**Jobs und Dateien:**
+
+- Import, Löschen, Übernehmen und Aufräumen halten jetzt die Benchmark-Sperre und kommen Messungen von der Konsole nicht
+  mehr in die Quere. Ein zweites „Stoppen“ unterbricht das Zurückspielen der models.ini nicht mehr.
+- Ein anderer Containername oder Port gilt für alle Jobs, nicht nur für Benchmarks.
+- Nach einem Neustart des Rechners hält BearMetal kein fremdes Programm mehr für einen laufenden Job.
+- Eine Sperrdatei, die root gehört, blockiert die Warteschlange nicht mehr.
+- Gleichzeitig vergebene Sterne gehen nicht verloren. Eine beschädigte Ergebnisdatei kostet nur ihren Lauf, nicht alle
+  Seiten.
+- Veraltete VRAM-Werte zählen nicht wieder mit, wenn Ergebnisse gelöscht wurden oder viele Jobs gelaufen sind.
+- Aktionen nehmen nur noch Anfragen mit `Content-Type: application/json` an. Fremde Webseiten können so keine Jobs starten;
+  eigene Skripte mit `curl` brauchen diese Kopfzeile.
+
+**Seiten:**
+
+- Rangliste: Filter und Sieger-Links behalten das gewählte Profil; gleichzeitige Aufrufe mischen sich nicht mehr.
+- Lauf-Seite: aktualisiert sich nach einem Neustart von BearMetal von selbst weiter.
+- Assistent: bietet die Aufgaben auch Modellen an, die bisher nur Lachsfang, Schreiben oder Parcours haben, und zählt
+  offene Bewertungen richtig.
+- Modellseite: öffnet auch, wenn llama gestoppt ist.
+- Modell-Info und Import: verstehen „TopP“ und „TopK“ in Modellkarten (führte zum Absturz), runden kleine Werte wie
+  min-p 0.001 nicht mehr auf 0, zählen Drafter nicht als Quantisierung und lehnen Namen ab, die sich nicht testen lassen.
+
 ## 0.6.0 · 23.12.2026
 
 **Auto-Tuning:** Auf jeder Modellseite sucht ein neuer Knopf gute Kombinationen von Einstellungen und misst sie in einem

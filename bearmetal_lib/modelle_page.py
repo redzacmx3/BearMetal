@@ -18,7 +18,7 @@ CSS = (".mk .kopfzeile{display:flex;justify-content:space-between;align-items:fl
        ".mk button.loeschen{all:unset;cursor:pointer;color:var(--muted);font-size:.75rem;padding:.05rem .5rem;"
        "border:1px solid currentColor;border-radius:6px;margin-top:.3rem}.mk button.loeschen:hover{color:var(--bad)}"
        "#loeschdialog{max-width:34rem;border:1px solid var(--line,#444);border-radius:10px;background:var(--card,#1b1b1f);color:inherit}"
-       "#loeschdialog label{display:block;margin:.5rem 0}#loeschdialog small{color:var(--muted)}"
+       "#loeschdialog label{display:block;margin:.5rem 0}#loeschdialog label[hidden]{display:none}#loeschdialog small{color:var(--muted)}"
        "#loeschdialog .gefahr{border:1px solid var(--bad);border-radius:8px;padding:.5rem .7rem;margin:.4rem 0 .4rem 1.6rem;color:var(--bad)}"
        "#loeschdialog .reihe{display:flex;gap:.5rem;justify-content:flex-end;margin-top:.8rem}"
        "#loeschdialog .meldung{font-size:.9rem;margin-top:.5rem}#loeschdialog .meldung.fehler{color:var(--bad)}"

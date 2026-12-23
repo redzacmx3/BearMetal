@@ -133,6 +133,41 @@ class TuningJob(basis.Job):
         self.assertNotIn("<script>;", h)
         self.assertIn("&lt;script&gt;", h)
 
+    def test_langsamer_auf_erstem_backend_spart_das_zweite(self):
+        alt = self._teillauf
+
+        def lahm(art, argv, grenze):
+            erg = alt(art, argv, grenze)
+            if art == "parcours" and "Test" in basis._wert(argv, "--models"):
+                f = sorted(pathlib.Path(basis._wert(argv, "--out")).glob("*/summary.json"))[-1]
+                rows = json.loads(f.read_text("utf-8"))
+                rows[0]["gen"]["tg_tok_s"] = 20
+                f.write_text(json.dumps(rows), "utf-8")
+            return erg
+        self.teil.side_effect = lahm
+        T.main(["--model=Qwen4", "--backends", "vulkan", "rocm", "--schritte", "kv"])
+        b = self._bericht()
+        self.assertEqual(set(b["varianten"][0]["ergebnisse"]), {"vulkan", "rocm"})
+        self.assertEqual(set(b["varianten"][1]["ergebnisse"]), {"vulkan"})
+        self.assertIn("auf vulkan langsamer", b["verlauf"][0]["text"])
+        rocm = next(self.results.glob("vergleich/*/index.html")).read_text("utf-8").split("<h2>rocm</h2>")[1].split("</table>")[0]
+        self.assertIn("nicht gemessen", rocm)
+
+    def test_bestaetigung_misst_fehlendes_backend_nach(self):
+        stand = mock.Mock(preset={}, a=mock.Mock(backends=["vulkan", "rocm"]))
+        voll = {b: {"gen": 50, "pp": 1000, "antwort_s": 50, "vram_gb": 20, "energie_wh": 30} for b in ("vulkan", "rocm")}
+        ref = {b: dict(m, gen=40) for b, m in voll.items()}
+        eintraege = {"{}": {"ergebnisse": ref}, "neu": {"ergebnisse": {"vulkan": voll["vulkan"]}}}
+        stand.eintrag.side_effect = lambda w: eintraege["neu" if w else "{}"]
+
+        def miss(werte, schritt, runs):
+            if not werte:
+                return ref
+            eintraege["neu"]["ergebnisse"] = voll
+            return voll
+        stand.miss.side_effect = miss
+        self.assertTrue(T._bestaetigen(stand, {"ubatch-size": "1024"}, 32.0)[0])
+
     def test_abbruch_auf_erstem_backend_spart_das_zweite(self):
         self.vorschlaege = DRAFT
         self.warte.return_value = True

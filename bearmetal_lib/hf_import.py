@@ -11,6 +11,7 @@ import urllib.error
 import urllib.parse
 
 from . import modellinfo
+from .common import bench_lock, stopp_ignorieren
 
 HF = modellinfo.HF
 BEKANNT = ("unsloth", "bartowski", "ggml-org", "lmstudio-community")
@@ -18,6 +19,7 @@ VRAM_GIB, KONTEXT_RESERVE_GIB = 32, 4
 STANDARD = ["UD-Q4_K_XL", "Q4_K_M", "Q4_K_L", "Q4_K_S"]
 _TEIL = re.compile(r"-\d{5}-of-\d{5}$")
 _QUANT = re.compile(r"(?:^|[-_.])((?:UD-)?(?:I?Q\d[\w]*?|F16|BF16|F32|MXFP4(?:_MOE)?|NVFP4))$", re.I)
+# Reihenfolge der Zeilen in neuen Einträgen
 SAMPLING = {"temperature": "temp", "top_p": "top-p", "top_k": "top-k", "min_p": "min-p",
             "presence_penalty": "presence-penalty", "repetition_penalty": "repeat-penalty"}
 
@@ -44,7 +46,7 @@ def suche(begriff: str) -> list:
 def _quant_von(dateiname: str):
     stamm = _TEIL.sub("", dateiname.rsplit("/", 1)[-1][:-5])
     m = _QUANT.search(stamm)
-    return m.group(1).upper().replace("UD-", "UD-") if m else None
+    return m.group(1).upper() if m else None
 
 
 def quantisierungen(repo: str) -> dict:
@@ -62,6 +64,8 @@ def quantisierungen(repo: str) -> dict:
         if basis.startswith("mtp") or "/mtp/" in n.lower() or "imatrix" in basis:
             mtp = mtp or basis.startswith("mtp") or "/mtp/" in n.lower()
             continue
+        if basis.startswith(("dflash", "dspark")):  # Drafter, wie mtp
+            continue
         q = _quant_von(n)
         if q:
             groessen[q] = groessen.get(q, 0) + (s.get("size") or 0)
@@ -76,7 +80,7 @@ def quantisierungen(repo: str) -> dict:
 
 
 def _zahl(x: float, ganz=False) -> str:
-    return str(int(x)) if ganz else (f"{x:.2f}".rstrip("0").rstrip(".") if x % 1 else f"{x:.1f}")
+    return str(int(x)) if ganz else (f"{x:g}" if x % 1 else f"{x:.1f}")
 
 
 def vorschlag(repo: str, quant: str, vorhandene: list) -> dict:
@@ -135,6 +139,11 @@ def pruefen(text: str, vorhandene: list) -> str:
         raise ValueError("Ungültiger Name")
     if name != name.strip():  # llama und configparser lesen den Namen mit den Leerzeichen
         raise ValueError("Der Name darf nicht mit Leerzeichen beginnen oder enden")
+    from .jobs import MODEL_RE
+    from .vergleich import ist_testname
+    if not MODEL_RE.match(name) and not ist_testname(name):
+        raise ValueError("Mit diesem Namen lassen sich keine Tests starten: nur Buchstaben, Ziffern, Leerzeichen und "
+                         ". : + / ( ) _ -, am Anfang kein -")
     if name.lower() in {v.lower() for v in vorhandene}:
         raise ValueError(f"Ein Modell „{name}“ gibt es schon")
     for z in zeilen[zeilen.index(next(z for z in zeilen if z.strip())) + 1:]:
@@ -297,6 +306,7 @@ def anpassen_main(argv=None):
             print(f"Ungültig: {s}", flush=True)
             sys.exit(1)
         werte[k.strip()] = v.strip()
+    bench_lock()
     ini = _ini_pfad(a.container)
     alt = load_presets(ini)
     try:
@@ -327,6 +337,7 @@ def anpassen_main(argv=None):
         ok = False
     finally:
         if not ok and bak is not None:
+            stopp_ignorieren()
             print("Sicherung wird zurückgespielt.", flush=True)
             zurueckspielen(ini, bak)
             try:
@@ -350,6 +361,7 @@ def main(argv=None):
     ap.add_argument("--container", default=jobs.CONFIG["container"])
     ap.add_argument("--port", type=int, default=jobs.CONFIG["llama_port"])
     a = ap.parse_args(argv)
+    bench_lock()
     text = pathlib.Path(a.datei).read_text(encoding="utf-8")
     ini = _ini_pfad(a.container)
     from .korrektheit import load_presets
@@ -378,6 +390,7 @@ def main(argv=None):
         ok = False
     finally:
         if not ok and bak is not None:
+            stopp_ignorieren()
             print("Sicherung wird zurückgespielt (Änderungen an der models.ini seit dem Anhängen gehen verloren).",
                   flush=True)
             zurueckspielen(ini, bak)

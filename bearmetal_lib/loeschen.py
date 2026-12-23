@@ -11,7 +11,7 @@ import os
 import pathlib
 import re
 
-from .common import RESULTS, slug
+from .common import RESULTS, bench_lock, slug, stopp_ignorieren
 
 ZEILEN_DATEIEN = ("results.json", "summary.json", "attempts.json")
 NICHT_DURCHSUCHEN = {"jobs", "modelle", "papierkorb", "vergleich"}
@@ -239,8 +239,12 @@ def _wurzel(wurzel=None) -> pathlib.Path:
 
 
 def _json_schreiben(pfad: pathlib.Path, daten):
+    """Bestehende Dateien behalten ihre Zeit: Bei Läufen gilt sie als Zeitpunkt der Messung (modellinfo)."""
+    zeit = pfad.stat() if pfad.exists() else None
     tmp = pfad.with_name(pfad.name + ".tmp")
     tmp.write_text(json.dumps(daten, ensure_ascii=False, indent=1), encoding="utf-8")
+    if zeit:
+        os.utime(tmp, ns=(zeit.st_atime_ns, zeit.st_mtime_ns))
     os.replace(tmp, pfad)
 
 
@@ -402,6 +406,7 @@ def _ini_entfernen(model, ini, alt, cargs, port) -> bool:
         ok = False
     finally:
         if not ok:
+            stopp_ignorieren()
             print("Sicherung wird zurückgespielt; Ergebnisse und Dateien bleiben unberührt.", flush=True)
             H.zurueckspielen(ini, bak)
             try:
@@ -450,6 +455,7 @@ def main(argv=None):
     if not (a.ini or a.ergebnisse or a.datei):
         print("Nichts gewählt.", flush=True)
         sys.exit(1)
+    bench_lock()
     try:
         presets, base, ini = modellinfo.presets(a.container)
         if a.ini and a.model not in presets:

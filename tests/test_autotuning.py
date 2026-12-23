@@ -49,6 +49,11 @@ class Annahme(unittest.TestCase):
         self.assertFalse(self.ok({"vulkan": e(gen=90)}))
 
 
+    def test_grund_auch_wenn_nur_ein_backend_gemessen_ist(self):
+        ja, grund = T.pruefen_variante({"vulkan": e(gen=35)}, self.ref, self.ref, KARTE)
+        self.assertFalse(ja)
+        self.assertEqual(grund, "auf vulkan langsamer (Generieren)")
+
     def test_fehlende_messwerte_sind_kein_gewinn(self):
         self.assertFalse(self.ok(beide(gen=None, pp=None, agent=None, vram=15)))
         self.assertFalse(self.ok(beide(gen=50, fehler=["agent: HTTP 500"])))
@@ -67,10 +72,11 @@ class Annahme(unittest.TestCase):
 class Suche(unittest.TestCase):
     def lauf(self, plan, tempo, preset=None, train=None, vram=None):
         """tempo(werte) -> gen; vram(werte) -> GB"""
-        gemessen = []
+        gemessen, self.raus = [], []
 
-        def miss(werte, schritt, runs=3):
+        def miss(werte, schritt, runs=3, raus=None):
             gemessen.append(dict(werte))
+            self.raus.append(raus)
             g = tempo(werte)
             return beide(abgebrochen="Laden fehlgeschlagen") if g is None else beide(gen=g, vram=vram(werte) if vram else 20)
         erg = T.suchen(plan, preset or {}, miss, KARTE, train)
@@ -125,6 +131,19 @@ class Suche(unittest.TestCase):
         _, gemessen = self.lauf([{"key": "ctx"}], lambda w: 37 if w else 40, {"ctx-size": "65536"}, 65536,
                                 lambda w: 20 if w else 31.5)
         self.assertEqual(gemessen, [{}, {"ctx-size": "32768"}])
+
+    def test_ausschluss_auf_einem_backend_steht_vor_dem_zweiten_fest(self):
+        self.lauf([{"key": "kv"}], lambda w: 40, {"cache-type-k": "f16"})
+        referenz, raus = self.raus
+        self.assertIsNone(referenz)
+        self.assertTrue(raus("vulkan", e(gen=35)))   # klar langsamer
+        self.assertTrue(raus("vulkan", e(vram=31)))  # Karte zu voll
+        self.assertFalse(raus("vulkan", e(gen=40)))  # kein Gewinn, aber das andere Backend kann ihn noch bringen
+        self.assertFalse(raus("vulkan", e(gen=60)))
+
+    def test_beim_schrumpfen_des_kontexts_werden_alle_backends_gemessen(self):
+        self.lauf([{"key": "ctx"}], lambda w: 40, {"ctx-size": "524288"}, 1048576, lambda w: 20 if w else 31.5)
+        self.assertEqual(self.raus, [None, None])
 
     def test_gleiche_werte_werden_nur_einmal_gemessen(self):
         plan = [{"key": "ki", "kandidaten": [{"werte": {"cache-type-k": "f16", "cache-type-v": "f16"}}]}, {"key": "kv"}]

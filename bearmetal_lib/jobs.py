@@ -27,7 +27,8 @@ BEFEHLE = ["aufgaben", "lachsfang", "schreiben", "parcours", "korrektheit"]
 MODEL_RE = re.compile(r"^(?!-)[\w .:+/()-]{1,80}$")  # nicht mit „-“: sonst wird der Name zur Option von bearmetal.py
 SAETZE = ["aktuell", "v2"]
 MAX_TOKENS = [8192, 16384, 32768, 65536]
-CONFIG = {"container": "llamav2", "llama_port": 8080}
+STANDARD = {"container": "llamav2", "llama_port": 8080}  # davon gehen auch die Befehle ohne Angabe aus
+CONFIG = dict(STANDARD)
 
 _lock = threading.Lock()
 
@@ -228,17 +229,22 @@ def _save():
     _owner_fix(QUEUE)
 
 
+def _ist_job(pid: int, jid: str, proc=pathlib.Path("/proc")) -> bool:
+    """Gehört die Prozessnummer noch zu diesem Job? Nach einem Neustart des Rechners kann sie ein anderes Programm
+    haben. Der Wächter trägt die Log-Datei mit der Job-Nummer in seiner Befehlszeile."""
+    try:
+        return jid.encode() in (proc / str(pid) / "cmdline").read_bytes()
+    except OSError:
+        return False
+
+
 def _alive(j) -> bool:
     p = _procs.get(j["id"])
     if p is not None:
         return p.poll() is None
     if os.name != "posix" or not j.get("pid"):
         return False
-    try:
-        os.kill(j["pid"], 0)
-        return True
-    except OSError:
-        return False
+    return _ist_job(j["pid"], j["id"])
 
 
 def _finish(j):
@@ -346,7 +352,11 @@ def enqueue_vergleich(model: str, einstellung: str, werte: list, backends: list,
         raise ValueError("Kein eigener Eintrag in der models.ini; erst über Import anlegen")
     if not backends or any(b not in ("vulkan", "rocm") for b in backends):
         raise ValueError("Backends: vulkan und/oder rocm")
-    vergleich.varianten(einstellung, [str(w) for w in werte], preset, modellinfo.drafter_fuer(model))  # ValueError bei ungültigen Werten
+    try:
+        base = modellinfo.presets(CONFIG["container"])[1]
+    except Exception:  # noqa: BLE001 – der Job prüft es selbst noch einmal
+        base = {}
+    vergleich.varianten(einstellung, [str(w) for w in werte], preset, modellinfo.drafter_fuer(model), base)  # ValueError bei ungültigen Werten
     with _import_lock:
         for j in _load()["jobs"]:
             if j["argv"][:2] == ["vergleichen", f"--model={model}"] and j["status"] in ("wartet", "läuft"):
@@ -520,6 +530,8 @@ def enqueue(p: dict) -> dict:
 
 
 def _einreihen(argv: list, name: str) -> dict:
+    if CONFIG != STANDARD and "--container" not in argv and "--selbsttest" not in argv:
+        argv = argv + ["--container", CONFIG["container"], "--port", str(CONFIG["llama_port"])]
     with _lock:
         st = _load()
         jid = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -528,8 +540,9 @@ def _einreihen(argv: list, name: str) -> dict:
         j = {"id": jid, "argv": argv, "name": name, "status": "wartet", "erstellt": time.time(),
              "log": f"{jid}-{slug(name) or argv[0]}.log"}  # Modellnamen enthalten „/“ (org/repo:quant)
         st["jobs"].append(j)
-        alte = [x for x in st["jobs"] if x["status"] in FERTIG]
-        if len(alte) > 50:  # nur die letzten 50 beendeten behalten
+        # nur die letzten 50 beendeten behalten; „anpassen“ immer: modellinfo liest daraus, seit wann eine Einstellung gilt
+        alte = [x for x in st["jobs"] if x["status"] in FERTIG and x["argv"][0] != "anpassen"]
+        if len(alte) > 50:
             weg = {x["id"] for x in alte[:-50]}
             st["jobs"] = [x for x in st["jobs"] if x["id"] not in weg]
         _save()
@@ -547,16 +560,14 @@ def stop(jid: str, force=False) -> dict:
             j.update(status="abgebrochen", ende=time.time())
         elif j["status"] == "läuft":
             j["stopp"] = True
-            if os.name == "posix":
+            if os.name == "posix" and _alive(j):  # sonst träfe das Signal womöglich ein fremdes Programm
                 # SIGINT zuerst: der Lauf räumt auf (Standard-Backend wiederherstellen, Bericht schreiben)
                 try:
                     os.killpg(j["pid"], signal.SIGKILL if force else signal.SIGINT)
                 except ProcessLookupError:
                     pass  # gerade von selbst beendet; tick() trägt das Ergebnis ein
-            else:
-                p = _procs.get(jid)
-                if p:
-                    p.kill()
+            elif jid in _procs:
+                _procs[jid].kill()
         else:
             raise ValueError("Job ist schon beendet")
         _save()

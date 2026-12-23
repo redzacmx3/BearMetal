@@ -59,7 +59,10 @@ def lade(pfad: pathlib.Path) -> dict:
     if p["art"] == "python" and "funktion" not in p:
         raise ValueError(f"{pfad.name}: pruefung.funktion fehlt")
     if p["art"] == "regex":
-        re.compile(p["muster"])
+        try:
+            re.compile(p["muster"])
+        except (re.error, TypeError) as e:
+            raise ValueError(f"{pfad.name}: pruefung.muster ist kein gültiger regulärer Ausdruck ({e})")
     return f
 
 

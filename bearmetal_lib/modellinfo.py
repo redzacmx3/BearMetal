@@ -261,12 +261,19 @@ SAMPLING_BEREICH = {"temperature": (0, 2), "top_p": (0, 1), "min_p": (0, 1), "to
                     "presence_penalty": (-2, 2), "repetition_penalty": (0.5, 2)}
 
 
+def _sampling_name(name: str) -> str:
+    """„Top-P“, „top p“ und „TopP“ → top_p."""
+    k = re.sub(r"[ -]", "_", name.lower())
+    k = re.sub(r"^(top|min)([pk])$", r"\1_\2", k)
+    return re.sub(r"^(presence|repetition)penalty$", r"\1_penalty", k)
+
+
 def _sampling_aus_text(text):
     """Sampling-Angaben aus einer Modellkarte: erste Angabe je Wert und alle verschiedenen Werte."""
     funde = {}
     for m in re.finditer(r"(temperature|top[_ -]?p|top[_ -]?k|min[_ -]?p|presence[_ -]?penalty|repetition[_ -]?penalty)"
                          r"[`*\"']*\s*(?:=|:|of|to)\s*[`*\"']*\s*([0-9]+(?:\.[0-9]+)?)", text, re.I):
-        k = re.sub(r"[ -]", "_", m.group(1).lower())
+        k = _sampling_name(m.group(1))
         funde.setdefault(k, []).append(float(m.group(2)))
     # Tabellen: | Szenario | Temperature | Top_p | … | mit einer Zeile je Einsatz
     kopf, tabelle = None, {}
@@ -275,7 +282,7 @@ def _sampling_aus_text(text):
         if not zellen:
             kopf = None
             continue
-        namen = [re.sub(r"[ -]", "_", z.lower()) for z in zellen]
+        namen = [_sampling_name(z) for z in zellen]
         zahlen = [m.group(0) for z in zellen[1:] if (m := re.match(r"-?[0-9]+(?:\.[0-9]+)?(?=\s*(?:\(|$))", z))]
         if namen[0] in SAMPLING and zahlen:  # eine Zeile je Wert, Spalten sind die Modi
             tabelle.setdefault(namen[0], []).extend(float(z) for z in zahlen)
@@ -478,7 +485,7 @@ def _ctx_verlauf(model):
     except (OSError, ValueError):
         return []
     try:
-        ini = presets()[2]
+        ini = presets(jobs.CONFIG["container"])[2]
         baks = sorted(ini.parent.glob(f"{ini.name}.bak-*"), key=lambda p: p.name)
     except Exception:  # noqa: BLE001
         baks = []
@@ -669,6 +676,7 @@ def vorschlaege(model, info, container="llamav2") -> list:
     # Kontextlänge
     ctx, train = _zahl(preset.get("ctx-size")), _zahl(gguf.get("kontext_trainiert"))
     npred = _zahl(preset.get("n-predict", preset.get("n_predict")))
+    npred = npred if npred and npred > 0 else None  # -1: unbegrenzt, die Tests nehmen dann ihren Standard
     mess = _messungen(model, int(npred or STANDARD_GRENZE), int(ctx) if ctx else None)
     if ctx and train and ctx > train:
         out.append({"art": "kontext", "titel": "Kontext größer als trainiert",

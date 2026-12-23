@@ -50,28 +50,32 @@ def schritte(preset: dict, vorschlaege: list, auswahl=None) -> list:
 
 # ---------- Regeln ----------
 
+def _ausschluss(b: str, m: dict, best: dict, ref: dict, karte: float):
+    """Grund, aus dem die Messwerte eines Backends allein die Variante ausscheiden lassen, sonst None."""
+    if m.get("abgebrochen"):
+        return f"abgebrochen ({b}: {m['abgebrochen']})"
+    # Ein Fehler oder eine Lücke sieht sonst wie „nicht langsamer“ aus
+    if m.get("fehler") or any(ref[b].get(k) and not m.get(k) for k in ("gen", "pp", "antwort_s")):
+        return f"auf {b} nicht vollständig gemessen"
+    vram, vorher = m.get("vram_gb") or 0, best[b].get("vram_gb") or 0
+    if vram > karte - V.RESERVE_GB and vram >= vorher:
+        return f"zu wenig VRAM frei ({b} {vram:.1f} von {karte:.1f} GB)"
+    for mass in ("gen", "pp", "antwort_s"):
+        if V._besser(mass, best[b], m) or V._besser(mass, ref[b], m):
+            return f"auf {b} langsamer ({_NAMEN[mass]})"
+    e0, e1 = ref[b].get("energie_wh"), m.get("energie_wh")
+    if e0 and e1 and e1 > e0 * MEHR_ENERGIE:
+        return f"braucht auf {b} {(e1 / e0 - 1) * 100:.0f} % mehr Strom"
+    return None
+
+
 def pruefen_variante(neu: dict, best: dict, ref: dict, karte: float, gewinn_noetig=True) -> tuple:
     """(angenommen?, Begründung) für eine Messung {backend: Messwerte} gegen den besten Stand und die Referenz."""
-    ab = next((f"{b}: {m['abgebrochen']}" for b, m in neu.items() if m.get("abgebrochen")), None)
-    if ab:
-        return False, f"abgebrochen ({ab})"
+    raus = next((g for g in (_ausschluss(b, m, best, ref, karte) for b, m in neu.items()) if g), None)
+    if raus:
+        return False, raus
     if set(neu) != set(ref):
         return False, "nicht auf allen Backends gemessen"
-    for b, m in neu.items():
-        # Ein Fehler oder eine Lücke sieht sonst wie „nicht langsamer“ aus
-        if m.get("fehler") or any(ref[b].get(k) and not m.get(k) for k in ("gen", "pp", "antwort_s")):
-            return False, f"auf {b} nicht vollständig gemessen"
-    grenze = karte - V.RESERVE_GB
-    for b, m in neu.items():
-        vram, vorher = m.get("vram_gb") or 0, best[b].get("vram_gb") or 0
-        if vram > grenze and vram >= vorher:
-            return False, f"zu wenig VRAM frei ({b} {vram:.1f} von {karte:.1f} GB)"
-        for mass in ("gen", "pp", "antwort_s"):
-            if V._besser(mass, best[b], m) or V._besser(mass, ref[b], m):
-                return False, f"auf {b} langsamer ({_NAMEN[mass]})"
-        e0, e1 = ref[b].get("energie_wh"), m.get("energie_wh")
-        if e0 and e1 and e1 > e0 * MEHR_ENERGIE:
-            return False, f"braucht auf {b} {(e1 / e0 - 1) * 100:.0f} % mehr Strom"
     gruende = []
     for mass in ("gen", "antwort_s", "pp"):
         f = _faktor(mass, neu, best)
@@ -118,14 +122,14 @@ def _laengen(preset: dict) -> list:
 
 
 def suchen(plan: list, preset: dict, miss, karte: float, train=None) -> dict:
-    """Arbeitet die Schritte ab. miss(werte, schritt, runs) misst die Änderungen gegenüber dem Eintrag auf allen
-    Backends. Gibt {"werte": beste Änderungen ({}: nichts besser, None: Referenz unbrauchbar), "verlauf": […]}."""
+    """Arbeitet die Schritte ab. miss(werte, schritt, runs, raus) misst die Änderungen gegenüber dem Eintrag auf
+    allen Backends; sagt raus(backend, messwerte), dass die Variante ausscheidet, entfallen die übrigen. Gibt {"werte": beste Änderungen ({}: nichts besser, None: Referenz unbrauchbar), "verlauf": […]}."""
     gemessen, verlauf = {}, []
 
-    def messung(werte, schritt):
+    def messung(werte, schritt, raus=None):
         schluessel = json.dumps(werte, sort_keys=True)
         if schluessel not in gemessen:
-            gemessen[schluessel] = miss(werte, schritt, durchlaeufe({**preset, **werte}))
+            gemessen[schluessel] = miss(werte, schritt, durchlaeufe({**preset, **werte}), raus)
         return gemessen[schluessel]
 
     ref = messung({}, "Referenz")
@@ -143,7 +147,7 @@ def suchen(plan: list, preset: dict, miss, karte: float, train=None) -> dict:
             stand = {**preset, **best}
             if all(k in stand and V._gleich(stand[k], w) for k, w in werte.items()):
                 continue
-            m = messung(neu, schritt)
+            m = messung(neu, schritt, lambda b, x: bool(_ausschluss(b, x, erg, ref, karte)))
             ja, grund = pruefen_variante(m, erg, ref, karte, gewinn_noetig)
             verlauf.append({"schritt": schritt, "text": f"{name}: {grund}", "ok": ja, "werte": werte})
             if ja:
@@ -186,7 +190,8 @@ def suchen(plan: list, preset: dict, miss, karte: float, train=None) -> dict:
                     if neu < 8192 or (not voll and neu <= c):
                         break
                     c = neu
-                    m = messung({**best, "ctx-size": str(c)}, titel)
+                    if voll:  # ob es passt, muss für alle Backends feststehen
+                        m = messung({**best, "ctx-size": str(c)}, titel)
                     ok = versuch(titel, [(str(c), {"ctx-size": str(c)})], gewinn_noetig=False)
                     if passt(m) if voll else not ok:  # schrumpfen bis es passt, wachsen solange es passt
                         break
@@ -558,7 +563,7 @@ class _Stand:
         self.angehaengt = None
         return erg
 
-    def miss(self, werte, schritt, runs=3) -> dict:
+    def miss(self, werte, schritt, runs=3, raus=None) -> dict:
         self.lauf += 1
         ordner = self.ordner / f"m{self.lauf}"
         print(f"\n=== {schritt}: {V._werte_text(werte)} ===", flush=True)
@@ -577,8 +582,8 @@ class _Stand:
                     erg[b]["energie_wh"] = erg[b]["energie_wh"] * 3 / runs
                 if not werte and not ref:
                     self.refdauer[b] = (dauer, runs)
-                if erg[b]["abgebrochen"]:
-                    break  # das zweite Backend kann die Variante nicht mehr retten
+                if erg[b]["abgebrochen"] or raus and raus(b, erg[b]):
+                    break  # die übrigen Backends können die Variante nicht mehr retten
             return erg
         erg = self.mit_eintrag(werte, tun)
         if erg is None:
@@ -623,7 +628,7 @@ def _gewinn_noetig(werte: dict) -> bool:
 def _bestaetigen(stand, werte, karte) -> tuple:
     """Paket und Referenz ein zweites Mal messen und die Mittel vergleichen, damit kein Zufallstreffer gewinnt."""
     runs = durchlaeufe({**stand.preset, **werte})
-    if not stand.eintrag(werte)["ergebnisse"]:
+    if set(stand.eintrag(werte)["ergebnisse"]) != set(stand.a.backends):  # neu oder vorzeitig ausgeschieden
         erste = stand.miss(werte, "Messung", runs)
         if not V._ok(erste):
             return False, "abgebrochen"

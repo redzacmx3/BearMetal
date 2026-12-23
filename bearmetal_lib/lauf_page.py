@@ -163,29 +163,36 @@ function zeile(j){
 }
 async function refresh(){
   clearTimeout(timer);
-  const q = await (await fetch('/api/jobs')).json();
-  paused = q.angehalten;
-  $('#pausebtn').textContent = paused ? 'fortsetzen' : 'anhalten';
-  $('#qstate').innerHTML = paused ? '<span class=bad>angehalten (startet keine neuen Jobs)</span>' : '';
-  const run = q.jobs.find(j => j.status === 'läuft');
-  const lief = q.jobs.find(j => j.dauer_s != null);
-  if (follow) shown = run ? run.id : (lief ? lief.id : null);
-  // oben der laufende Job, darunter die wartenden in der Reihenfolge, in der sie drankommen
-  const wartend = q.jobs.filter(j => j.status === 'wartet').reverse();
-  const fertig = q.jobs.filter(j => j.status !== 'wartet' && j.status !== 'läuft');
-  $('#queue').innerHTML = q.jobs.length
-    ? [...(run ? [run] : []), ...wartend, ...(alle ? fertig : fertig.slice(0, KURZ))].map(zeile).join('')
-      + (fertig.length > KURZ ? `<button id=mehr onclick="mehr()">${alle ? 'weniger anzeigen' : `${fertig.length - KURZ} ältere anzeigen`}</button>` : '')
-    : '<p class=muted>Noch keine Jobs.</p>';
-  if (shown) {
-    const j = await (await fetch('/api/job?id=' + encodeURIComponent(shown))).json();
-    $('#jobstate').innerHTML = `<span class=${cls(j.status)}>${esc(j.status)}</span>` + (j.dauer_s != null ? ` · ${dauer(j.dauer_s)}` : '');
-    $('#jobcmd').textContent = `bearmetal.py ${j.befehl} · results/jobs/${j.log}`;
-    $('#ergebnis').innerHTML = j.ergebnis ? `<a href="${esc(j.ergebnis)}">Ergebnis öffnen</a>` : '';
-    const pre = $('#log'); const end = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 20;
-    pre.textContent = (j.zeilen || []).join('\n'); if (end) pre.scrollTop = pre.scrollHeight;
+  let pause = 10000;
+  try {
+    const q = await (await fetch('/api/jobs')).json();
+    paused = q.angehalten;
+    $('#pausebtn').textContent = paused ? 'fortsetzen' : 'anhalten';
+    $('#qstate').innerHTML = paused ? '<span class=bad>angehalten (startet keine neuen Jobs)</span>' : '';
+    const run = q.jobs.find(j => j.status === 'läuft');
+    const lief = q.jobs.find(j => j.dauer_s != null);
+    if (follow) shown = run ? run.id : (lief ? lief.id : null);
+    // oben der laufende Job, darunter die wartenden in der Reihenfolge, in der sie drankommen
+    const wartend = q.jobs.filter(j => j.status === 'wartet').reverse();
+    const fertig = q.jobs.filter(j => j.status !== 'wartet' && j.status !== 'läuft');
+    $('#queue').innerHTML = q.jobs.length
+      ? [...(run ? [run] : []), ...wartend, ...(alle ? fertig : fertig.slice(0, KURZ))].map(zeile).join('')
+        + (fertig.length > KURZ ? `<button id=mehr onclick="mehr()">${alle ? 'weniger anzeigen' : `${fertig.length - KURZ} ältere anzeigen`}</button>` : '')
+      : '<p class=muted>Noch keine Jobs.</p>';
+    if (shown) {
+      const j = await (await fetch('/api/job?id=' + encodeURIComponent(shown))).json();
+      $('#jobstate').innerHTML = `<span class=${cls(j.status)}>${esc(j.status)}</span>` + (j.dauer_s != null ? ` · ${dauer(j.dauer_s)}` : '');
+      $('#jobcmd').textContent = `bearmetal.py ${j.befehl} · results/jobs/${j.log}`;
+      $('#ergebnis').innerHTML = j.ergebnis ? `<a href="${esc(j.ergebnis)}">Ergebnis öffnen</a>` : '';
+      const pre = $('#log'); const end = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 20;
+      pre.textContent = (j.zeilen || []).join('\n'); if (end) pre.scrollTop = pre.scrollHeight;
+    }
+    pause = (run || q.jobs.some(j => j.status === 'wartet')) ? 2000 : 10000;
+  } catch (e) {  // Server startet gerade neu: später weiter fragen
+    $('#qstate').innerHTML = '<span class=bad>keine Verbindung, neuer Versuch …</span>';
+  } finally {
+    timer = setTimeout(refresh, pause);
   }
-  timer = setTimeout(refresh, (run || q.jobs.some(j => j.status === 'wartet')) ? 2000 : 10000);
 }
 // Assistent: erscheint nur, wenn den Ranglisten etwas fehlt. Schritt 1 wählen, Schritt 2 prüfen, Schritt 3 fertig.
 let wplan = null, wschritt = 1, woffen = false, wanzahl = 0;

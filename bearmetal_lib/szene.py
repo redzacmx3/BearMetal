@@ -22,11 +22,11 @@ import json
 import pathlib
 import re
 import time
-import urllib.request
 
 from . import ui
-from .common import (bench_lock, Sampler, add_common_args, find_amd_device, find_power_file, finish, limit,
-                     read_mib, resolve_compose, restart_backend, slug, token_limits)
+from .common import (bench_lock, Sampler, add_common_args, find_amd_device, find_power_file, finish,
+                     json_schreiben, limit, read_mib, resolve_compose, restart_backend, slug, token_limits)
+from .parcours import post
 
 _LAUFEN = ("It must run by opening index.html directly, with no server or build step (load Three.js from a CDN via "
            "an import map). Reply with the complete, self-contained index.html in a single ```html code block.")
@@ -50,17 +50,8 @@ ARCHIV = {k for k, s in SZENEN.items() if s["archiv"]}
 
 
 def chat(base: str, model: str, prompt: str, max_tokens: int, timeout: int) -> dict:
-    body = json.dumps({
-        "model": model,
-        "messages": [{"role": "user", "content": prompt}],
-        "max_tokens": max_tokens,
-        "seed": 42,
-        "stream": False,
-    }).encode()
-    req = urllib.request.Request(f"{base}/v1/chat/completions", data=body,
-                                 headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.loads(r.read())
+    return post(base, {"model": model, "messages": [{"role": "user", "content": prompt}], "max_tokens": max_tokens,
+                       "seed": 42, "stream": False}, timeout)[0]
 
 
 def extract_html(text: str):
@@ -143,7 +134,7 @@ def write_report(rows, outdir: pathlib.Path, name: str = AKTUELL):
         w = csv.DictWriter(f, fieldnames=COLS, extrasaction="ignore")
         w.writeheader()
         w.writerows(rows)
-    (outdir / "results.json").write_text(json.dumps(rows, indent=2, ensure_ascii=False), encoding="utf-8")
+    json_schreiben(outdir / "results.json", rows)
 
     # Vergleichsseite je Modell: ROCm und Vulkan nebeneinander
     models = sorted({r["model"] for r in rows}, key=[r["model"] for r in rows].index)

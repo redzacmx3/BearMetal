@@ -41,7 +41,7 @@ import urllib.request
 import zipfile
 
 from . import ui
-from .common import bench_lock, DATA, add_common_args, finish, resolve_compose, compose
+from .common import bench_lock, DATA, add_common_args, finish, json_schreiben, resolve_compose, compose
 
 WIKITEXT_URL = "https://huggingface.co/datasets/ggml-org/ci/resolve/main/wikitext-2-raw-v1.zip"
 DATA_DIR = DATA / "data"
@@ -102,11 +102,17 @@ class ContainerInfo:
         return self.to_host(m.group(1))
 
 
-def load_presets(path: pathlib.Path) -> dict:
+def _ini_lesen(path: pathlib.Path) -> configparser.ConfigParser:
     cp = configparser.ConfigParser(delimiters=("=",), comment_prefixes=("#", ";"), interpolation=None,
                                    strict=False, default_section="__none__")
     cp.optionxform = str
     cp.read(path, encoding="utf-8")
+    return cp
+
+
+def load_presets(path: pathlib.Path) -> dict:
+    """Alle Abschnitte, jeweils mit den globalen Einstellungen [*] darunter."""
+    cp = _ini_lesen(path)
     base = dict(cp["*"]) if cp.has_section("*") else {}
     return {s: {**base, **dict(cp[s])} for s in cp.sections() if s != "*"}
 
@@ -116,10 +122,7 @@ HF_NAME = re.compile(r"^[\w.-]+/[\w.-]+(:[\w.-]+)?$")
 
 def load_presets_base(path: pathlib.Path) -> dict:
     """Nur die globalen Einstellungen [*]."""
-    cp = configparser.ConfigParser(delimiters=("=",), comment_prefixes=("#", ";"), interpolation=None,
-                                   strict=False, default_section="__none__")
-    cp.optionxform = str
-    cp.read(path, encoding="utf-8")
+    cp = _ini_lesen(path)
     return dict(cp["*"]) if cp.has_section("*") else {}
 
 
@@ -158,6 +161,9 @@ def resolve_model(preset: dict, info: ContainerInfo) -> str:
     files = [p for p in snaps.glob("*/**/*.gguf")
              if "mmproj" not in p.name.lower() and (not tag or tag.lower() in p.name.lower())
              and (aktuell is None or not aktuell.is_dir() or aktuell in p.parents)]
+    # Drafter für Speculative Decoding liegen im selben Ordner; nur wenn sonst nichts da ist, sind sie gemeint
+    files = [p for p in files if not p.name.lower().startswith(("mtp", "dflash", "dspark"))
+             and p.parent.name.lower() != "mtp"] or files
     if not files:
         raise FileNotFoundError(f"Keine GGUF für {preset['hf']} in {snaps}")
     first = sorted(files, key=lambda p: ("-00001-of-" not in p.name, len(str(p))))[0]
@@ -301,7 +307,7 @@ def compare(rows):
 
 
 def write_report(rows, outdir):
-    (outdir / "summary.json").write_text(json.dumps(rows, indent=2, ensure_ascii=False), encoding="utf-8")
+    json_schreiben(outdir / "summary.json", rows)
     body = ""
     for r in rows:
         flag = ("⚠ deutlich" if r.get("auffaellig") and "kld" in r else "⚠ auffällig" if r.get("auffaellig") else

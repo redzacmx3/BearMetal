@@ -22,7 +22,7 @@ from collections import defaultdict
 
 from . import ratings as rt
 from . import streuung, szene, ui
-from .common import RESULTS
+from .common import RESULTS, json_lesen
 
 
 
@@ -110,8 +110,11 @@ def compute() -> dict:
     }
 
     def latest(kind):
-        runs = sorted((RESULTS / kind).glob("*/summary.json"), reverse=True)
-        return (runs[0].parent.name, json.loads(runs[0].read_text(encoding="utf-8"))) if runs else (None, [])
+        for f in sorted((RESULTS / kind).glob("*/summary.json"), reverse=True):
+            rows = json_lesen(f, [])
+            if rows:
+                return f.parent.name, rows
+        return None, []
 
     attempts = []
     for f_ in sorted((RESULTS / "aufgaben").glob("*/attempts.json")):

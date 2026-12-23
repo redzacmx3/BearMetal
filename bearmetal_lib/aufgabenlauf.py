@@ -30,6 +30,7 @@ import html
 import json
 import pathlib
 import statistics
+import subprocess
 import time
 from urllib.parse import quote
 
@@ -37,7 +38,7 @@ from . import aufgaben as A
 from . import streuung, ui
 from .aufgaben.sandbox import Sandbox
 from .common import (Sampler, bench_lock, add_common_args, find_amd_device, find_power_file, finish, give_back,
-                     limit, resolve_compose, restart_backend, slug, token_limits)
+                     json_schreiben, limit, llama_ausfall, resolve_compose, restart_backend, slug, token_limits)
 from .parcours import post
 
 
@@ -163,7 +164,9 @@ def run_combo(args, dev, backend, model, outdir, env):
                     r = ask(args, model, task.prompt, task.max_tokens or limit(args, model), task.seed)
             except Exception as e:
                 msg = str(e)
-                r = {"error": msg[:300], "zu_lang": "exceed" in msg.lower() or "context" in msg.lower()}
+                ausfall = llama_ausfall(e)
+                r = {"error": msg[:300], "ausfall": ausfall,
+                     "zu_lang": not ausfall and ("exceed" in msg.lower() or "context" in msg.lower())}
             answers.append((rep, task, r))
             state = "zu lang" if r.get("zu_lang") else (r.get("error", "")[:60] or
                                                         f"{r['gen_tok']} Tokens, {r['wall_s']:.0f} s, {r['finish']}")
@@ -176,8 +179,12 @@ def run_combo(args, dev, backend, model, outdir, env):
             fname = f"{task.id.replace('/', '_')}-{rep + 1}.md"
             a = {"model": model, "backend": backend, "bereich": bereich, "aufgabe": task.id, "durchgang": rep + 1,
                  "seed": task.seed, "datei": f"antworten/{backend}/{slug(model)}/{fname}", **task.meta}
-            if r.get("zu_lang"):
+            if r.get("ausfall"):
+                a.update(status="llama ausgefallen", detail=r["error"])
+            elif r.get("zu_lang"):
                 a.update(status="zu lang", detail=r["error"])
+                if "laenge_k" not in task.meta:  # nur die Kontext-Leiter prüft Längen, die nicht passen müssen
+                    a["score"] = 0.0
             elif r.get("error"):
                 a.update(status="Fehler", score=0.0, detail=r["error"])
             elif r["finish"] == "length":
@@ -186,7 +193,12 @@ def run_combo(args, dev, backend, model, outdir, env):
                 a.update(status="falsch", score=0.0,
                          detail=f"nach {task.meta.get('max_schritte', MAX_SCHRITTE)} Schritten nicht fertig")
             else:
-                score, detail = task.check(r["content"], Env(env.sandbox, r.get("world")))
+                try:
+                    score, detail = task.check(r["content"], Env(env.sandbox, r.get("world")))
+                except (OSError, subprocess.SubprocessError):  # Docker oder Platte, nicht die Antwort: Lauf abbrechen
+                    raise
+                except Exception as e:  # z. B. eine Zahl, wo eine Liste verlangt war: falsch, aber kein Grund aufzuhören
+                    score, detail = 0.0, f"Antwort nicht auswertbar ({type(e).__name__}: {str(e)[:200]})"
                 a.update(status="ok" if score == 1 else "teilweise" if score > 0 else "falsch",
                          score=round(score, 3), detail=detail)
             for k in ("wall_s", "prompt_tok", "gen_tok", "tg_tok_s", "pp_tok_s", "finish", "schritte"):
@@ -224,7 +236,10 @@ def run_combo(args, dev, backend, model, outdir, env):
                        power_peak_w=round(sampler.peak_power))
         if kurve:
             row["kurve"] = {k: (round(statistics.mean(v), 3) if v else None) for k, v in kurve.items()}
-        if not scores:
+        ausfall = sum(a["status"] == "llama ausgefallen" for a in done)
+        if ausfall:  # der Rest allein wäre ein geschönter oder zufälliger Schnitt
+            row.update(ausfall=ausfall, error=f"llama ausgefallen bei {ausfall} von {len(done)} Aufgaben, Bereich zählt nicht")
+        elif not scores:
             row["error"] = "keine auswertbare Antwort"
         row.update(streuung.kennzahlen(done).get((model, backend, bereich), {}))
         rows.append(row)
@@ -240,8 +255,8 @@ def run_combo(args, dev, backend, model, outdir, env):
 # ---------- Bericht ----------
 
 def write_report(rows, attempts, outdir, args):
-    (outdir / "results.json").write_text(json.dumps(rows, indent=2, ensure_ascii=False), encoding="utf-8")
-    (outdir / "attempts.json").write_text(json.dumps(attempts, indent=2, ensure_ascii=False), encoding="utf-8")
+    json_schreiben(outdir / "results.json", rows)
+    json_schreiben(outdir / "attempts.json", attempts)
     combos = list(dict.fromkeys((r["model"], r["backend"]) for r in rows))
     bereiche = list(dict.fromkeys(r["aufgabe"] for r in rows))
     get = {(r["model"], r["backend"], r["aufgabe"]): r for r in rows}
@@ -249,7 +264,7 @@ def write_report(rows, attempts, outdir, args):
     def cell(r):
         if not r:
             return "<td></td>"
-        if r.get("error") and not r.get("n"):
+        if r.get("error") and (r.get("ausfall") or not r.get("n")):
             return f"<td class=bad title='{html.escape(r['error'])}'>Fehler</td>"
         extra = []
         if r.get("token_limit"):

@@ -1,7 +1,9 @@
 """Gemeinsame Helfer: GPU-Sensoren (amdgpu/sysfs), Docker-Compose-Steuerung, HTTP, Argumente."""
+import json
 import os
 import pathlib
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -172,7 +174,7 @@ def lock_holder():
         return None
     if not LOCK_FILE.exists():
         return None
-    with open(LOCK_FILE, "a+") as fh:
+    with open(LOCK_FILE, encoding="utf-8") as fh:  # nur lesen: nach einem Lauf mit sudo gehört die Datei root
         try:
             fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
@@ -187,7 +189,7 @@ def bench_lock():
     Die Sperre hält, bis der Prozess endet (auch bei Absturz). Teilläufe eines Vergleichs erben die Sperre des
     Vergleichs (BEARMETAL_LOCK_GEERBT) und verlangen sie nicht neu."""
     global _lock_fh
-    if os.environ.get("BEARMETAL_LOCK_GEERBT"):
+    if os.environ.get("BEARMETAL_LOCK_GEERBT") or _lock_fh is not None:  # geerbt oder schon selbst geholt
         return
     try:
         import fcntl
@@ -206,6 +208,20 @@ def bench_lock():
     fh.write(str(os.getpid()))
     fh.flush()
     _lock_fh = fh
+    ids = owner_ids()
+    if ids:
+        try:
+            os.chown(LOCK_FILE, *ids)
+        except OSError:
+            pass
+
+
+def stopp_ignorieren():
+    """Vor dem Aufräumen: Ein zweiter Stopp darf es nicht mitten im Zurückspielen abbrechen."""
+    try:
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+    except ValueError:
+        pass  # nicht im Hauptthread (Tests)
 
 
 def owner_ids():
@@ -262,6 +278,35 @@ def token_limits(args) -> dict:
 
 def limit(args, model) -> int:
     return getattr(args, "limits", {}).get(model, args.max_tokens)
+
+
+def json_lesen(pfad: pathlib.Path, leer):
+    """Inhalt einer Ergebnisdatei; leer, wenn sie fehlt oder (Absturz beim Schreiben, volle Platte) nicht lesbar ist.
+    Eine kaputte Datei soll nur ihren Lauf kosten, nicht alle Seiten."""
+    try:
+        daten = json.loads(pfad.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return leer
+    return daten if isinstance(daten, type(leer)) else leer
+
+
+def json_schreiben(pfad: pathlib.Path, daten):
+    """Über eine temporäre Datei daneben, damit niemand eine halb geschriebene liest."""
+    tmp = pfad.with_name(f".{pfad.name}.{os.getpid()}-{threading.get_ident()}.tmp")
+    try:
+        tmp.write_text(json.dumps(daten, indent=2, ensure_ascii=False), encoding="utf-8", errors="replace")
+        os.replace(tmp, pfad)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+_AUSFALL = re.compile(r"proxy error|HTTP 50[234]|Connection (refused|reset|aborted)|Remote end closed|IncompleteRead", re.I)
+
+
+def llama_ausfall(fehler) -> bool:
+    """Ist llama abgestürzt oder nicht erreichbar? Dann sagt der Fehler (Ausnahme oder Text) nichts über das Modell.
+    Zeitlimits und Fehler, die llama selbst meldet, gehören dagegen zum Ergebnis."""
+    return isinstance(fehler, ConnectionError) or bool(_AUSFALL.search(str(fehler)))
 
 
 def slug(name: str) -> str:

@@ -10,6 +10,7 @@ import pathlib
 import subprocess
 import sys
 import tempfile
+import uuid
 
 IMAGE = "python:3.12-alpine"
 
@@ -51,6 +52,25 @@ print(json.dumps({"passed": passed, "total": len(spec["cases"]), "erster_fehler"
 '''
 
 
+ZEITLIMIT = (124, 137, 143)  # timeout, Speicherlimit (SIGKILL), von timeout beendet (SIGTERM)
+
+
+def _im_container(optionen: list, befehl: list, zeit: int, **kw) -> subprocess.CompletedProcess:
+    """Befehl in einem Wegwerf-Container ohne Netz und Rechte. Die Shell davor ist Prozess 1 des Containers: Dem Programm
+    selbst könnte timeout sonst kein SIGTERM schicken (Prozess 1 ignoriert es), und eine Endlosschleife liefe weiter.
+    Hilft auch das nicht, wird der Container entfernt."""
+    name = f"bearmetal-{uuid.uuid4().hex[:12]}"
+    cmd = ["docker", "run", "--rm", "--name", name, "--network", "none", "--read-only", "--user", "65534:65534",
+           "--memory", "512m", "--pids-limit", "64", "--cpus", "2", "--cap-drop", "ALL",
+           "--security-opt", "no-new-privileges", *optionen, "-w", "/w", IMAGE,
+           "sh", "-c", 'timeout "$@"; exit $?', "sh", str(zeit), *befehl]
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=zeit + 30, **kw)
+    except subprocess.TimeoutExpired:
+        subprocess.run(["docker", "rm", "-f", name], capture_output=True)
+        raise
+
+
 class Sandbox:
     def __init__(self, mode: str = "docker", timeout: int = 20):
         self.mode, self.timeout = mode, timeout
@@ -66,23 +86,19 @@ class Sandbox:
         """Befehl in einem Arbeitsordner ausführen (Werkstatt). Docker: Wegwerf-Container ohne Netz, nur der
         Ordner ist beschreibbar. Ergebnis: exit und gekürzte Ausgabe (stdout und stderr zusammen)."""
         timeout = timeout or self.timeout
-        if self.mode == "docker":
-            cmd = ["docker", "run", "--rm", "--network", "none", "--read-only", "--user", "65534:65534",
-                   "--memory", "512m", "--pids-limit", "64", "--cpus", "2", "--cap-drop", "ALL",
-                   "--security-opt", "no-new-privileges", "--tmpfs", "/tmp:size=32m", "-e", "HOME=/tmp",
-                   "-e", "PYTHONDONTWRITEBYTECODE=1", "-v", f"{workdir}:/w", "-w", "/w", IMAGE,
-                   "timeout", str(timeout), "sh", "-c", "umask 000; " + befehl]
-            kw, limit = {}, timeout + 30
-        else:  # lokal nur zum Testen: Shell des eigenen Rechners
-            cmd, kw, limit = befehl, {"shell": True, "cwd": workdir}, timeout
         try:
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=limit, encoding="utf-8", errors="replace",
-                               env=None if self.mode == "docker" else {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
-                               **kw)
+            if self.mode == "docker":
+                r = _im_container(["--tmpfs", "/tmp:size=32m", "-e", "HOME=/tmp", "-e", "PYTHONDONTWRITEBYTECODE=1",
+                                   "-v", f"{workdir}:/w"], ["sh", "-c", "umask 000; " + befehl], timeout,
+                                  encoding="utf-8", errors="replace")
+            else:  # lokal nur zum Testen: Shell des eigenen Rechners
+                r = subprocess.run(befehl, shell=True, cwd=workdir, capture_output=True, text=True, timeout=timeout,
+                                   encoding="utf-8", errors="replace",
+                                   env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
         except subprocess.TimeoutExpired:
             return {"exit": 124, "ausgabe": f"Zeitlimit von {timeout} s überschritten"}
         out = (r.stdout or "") + (r.stderr or "")
-        if r.returncode in (124, 137) and self.mode == "docker":
+        if r.returncode in ZEITLIMIT and self.mode == "docker":
             out += f"\n(Zeit- oder Speicherlimit, exit {r.returncode})"
         return {"exit": r.returncode, "ausgabe": out[-4000:] if len(out) > 4000 else out}
 
@@ -99,23 +115,19 @@ class Sandbox:
             for f in p.iterdir():
                 f.chmod(0o644)
             p.chmod(0o755)
-            if self.mode == "docker":
-                cmd = ["docker", "run", "--rm", "--network", "none", "--read-only", "--user", "65534:65534",
-                       "--memory", "512m", "--pids-limit", "64", "--cpus", "2", "--cap-drop", "ALL",
-                       "--security-opt", "no-new-privileges", "--tmpfs", "/tmp:size=16m",
-                       "-v", f"{p}:/w:ro", "-w", "/w", IMAGE,
-                       "timeout", str(self.timeout), "python3", "-I", "harness.py"]
-                limit = self.timeout + 30
-            else:
-                cmd, limit = [sys.executable, "-I", "harness.py"], self.timeout
             try:
-                r = subprocess.run(cmd, cwd=p, capture_output=True, text=True, timeout=limit)
+                if self.mode == "docker":
+                    r = _im_container(["--tmpfs", "/tmp:size=16m", "-v", f"{p}:/w:ro"], ["python3", "-I", "harness.py"],
+                                      self.timeout)
+                else:
+                    r = subprocess.run([sys.executable, "-I", "harness.py"], cwd=p, capture_output=True, text=True,
+                                       timeout=self.timeout)
             except subprocess.TimeoutExpired:
                 return {"passed": 0, "total": len(cases), "fehler": "Zeitlimit überschritten"}
             try:
                 return json.loads(r.stdout.strip().splitlines()[-1])
             except (IndexError, json.JSONDecodeError):
                 err = (r.stderr or r.stdout).strip()[-300:]
-                if r.returncode in (124, 137):
+                if r.returncode in ZEITLIMIT:
                     err = "Zeitlimit oder Speicherlimit überschritten"
                 return {"passed": 0, "total": len(cases), "fehler": err or f"Exit {r.returncode}"}

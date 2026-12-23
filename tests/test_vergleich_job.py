@@ -171,7 +171,8 @@ class DauerSchaetzung(unittest.TestCase):
         r = pathlib.Path(tempfile.mkdtemp())
         (r / "aufgaben" / "20261201-1000").mkdir(parents=True)
         (r / "aufgaben" / "20261201-1000" / "results.json").write_text(json.dumps(
-            [{"model": "Q", "backend": "vulkan", "bereich": "agent", "wall_s": 300, "modell_load_s": 20}]), "utf-8")
+            [{"model": "Q", "backend": "vulkan", "aufgabe": b, "profil": "schnell", "wall_s": 60, "modell_load_s": 20}
+             for b in V.BEREICHE_SCHNELL]), "utf-8")
         (r / "jobs").mkdir()
         (r / "jobs" / "queue.json").write_text(json.dumps({"jobs": [
             {"argv": ["parcours", "--models", "Q", "--backends", "vulkan"], "status": "fertig",

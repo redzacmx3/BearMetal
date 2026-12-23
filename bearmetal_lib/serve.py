@@ -260,6 +260,7 @@ def berichte() -> str:
 
 REPO_RE = re.compile(r"[\w.-]{1,96}/[\w.-]{1,96}")
 KURZ = 5  # Läufe je Liste, ältere auf Knopfdruck
+@rangliste.exklusiv
 def ranking_page(query: str) -> str:
     q = urllib.parse.parse_qs(query)
     argv = []
@@ -307,7 +308,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         n = int(self.headers.get("Content-Length", 0))
         if n > 100_000:
             raise ValueError("Anfrage zu groß")
-        return json.loads(self.rfile.read(n) or b"{}")
+        roh = self.rfile.read(n)
+        # Fremde Webseiten können ohne Rückfrage des Browsers nur andere Typen schicken, z. B. text/plain
+        if self.headers.get_content_type() != "application/json":
+            raise ValueError("Nur Anfragen mit Content-Type: application/json")
+        p = json.loads(roh or b"{}")
+        if not isinstance(p, dict):
+            raise ValueError("Erwartet ein JSON-Objekt")
+        return p
 
     def do_GET(self):
         path = urllib.parse.unquote(urllib.parse.urlparse(self.path).path)
@@ -412,128 +420,113 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.send_json(502, {"error": f"Antwort von Hugging Face nicht verwertbar ({type(e).__name__})"})
 
     def do_POST(self):
-        if self.path in ("/api/job", "/api/job/stop", "/api/job/move", "/api/queue/pause"):
-            try:
-                p = self.read_json()
-                if self.path == "/api/job":
-                    return self.send_json(200, jobs.enqueue(p))
-                if self.path == "/api/job/stop":
-                    return self.send_json(200, jobs.stop(str(p.get("id", "")), bool(p.get("force"))))
-                if self.path == "/api/job/move":
-                    jobs.move(str(p.get("id", "")), -1 if p.get("richtung") == "hoch" else 1)
-                else:
-                    jobs.pause(bool(p.get("an")))
-                return self.send_json(200, jobs.queue_view())
-            except (ValueError, json.JSONDecodeError) as e:
-                return self.send_json(400, {"error": str(e)})
-        if self.path == "/api/import":
-            try:
-                p = self.read_json()
-                return self.send_json(200, jobs.enqueue_import(str(p.get("text", "")), bool(p.get("vorladen"))))
-            except (ValueError, json.JSONDecodeError) as e:
-                return self.send_json(400, {"error": str(e)})
-        if self.path == "/api/loeschen":
-            try:
-                p = self.read_json()
-                return self.send_json(200, jobs.enqueue_loeschen(
-                    str(p.get("model", "")), bool(p.get("ini")), bool(p.get("ergebnisse")), bool(p.get("datei")),
-                    str(p.get("bestaetigung", ""))))
-            except (ValueError, json.JSONDecodeError) as e:
-                return self.send_json(400, {"error": str(e)})
-        if self.path == "/api/anpassen":
-            try:
-                p = self.read_json()
-                return self.send_json(200, jobs.enqueue_anpassen(str(p.get("model", "")), str(p.get("art", "")),
-                                                                 str(p.get("titel", ""))))
-            except (ValueError, json.JSONDecodeError) as e:
-                return self.send_json(400, {"error": str(e)})
-        if self.path == "/api/vergleich":
-            try:
-                p = self.read_json()
-                werte, backends = p.get("werte"), p.get("backends")
-                if not isinstance(werte, list) or not isinstance(backends, list):
-                    raise ValueError("werte und backends als Listen angeben")
-                return self.send_json(200, jobs.enqueue_vergleich(
-                    str(p.get("model", "")), str(p.get("einstellung", "")), [str(w) for w in werte],
-                    [str(b) for b in backends], bool(p.get("code"))))
-            except (ValueError, json.JSONDecodeError) as e:
-                return self.send_json(400, {"error": str(e)})
-        if self.path == "/api/autotuning":
-            try:
-                p = self.read_json()
-                if not isinstance(p.get("schritte"), list) or not isinstance(p.get("backends"), list):
-                    raise ValueError("schritte und backends als Listen angeben")
-                return self.send_json(200, jobs.enqueue_autotuning(
-                    str(p.get("model", "")), [str(s) for s in p["schritte"]], [str(b) for b in p["backends"]],
-                    str(p.get("ki") or "")))
-            except (ValueError, json.JSONDecodeError) as e:
-                return self.send_json(400, {"error": str(e)})
-        if self.path == "/api/vergleich/uebernehmen":
-            try:
-                p = self.read_json()
-                return self.send_json(200, jobs.enqueue_vergleich_uebernehmen(str(p.get("ordner", ""))))
-            except (ValueError, json.JSONDecodeError) as e:
-                return self.send_json(400, {"error": str(e)})
-        if self.path == "/api/papierkorb/wiederherstellen":
-            try:
-                uebersprungen = jobs.papierkorb_wiederherstellen(str(self.read_json().get("ordner", "")))
-                return self.send_json(200, {"ok": True, "uebersprungen": uebersprungen})
-            except (ValueError, json.JSONDecodeError) as e:
-                return self.send_json(400, {"error": str(e)})
-            except OSError as e:  # halb zurückgespielt: ein zweiter Versuch ist sicher
-                return self.send_json(500, {"error": f"Wiederherstellen unvollständig ({e}). Bitte erneut versuchen."})
-        if self.path == "/api/modelle/auswahl":
-            try:
-                from . import modelle
-                p = self.read_json()
-                model = str(p.get("model", ""))
-                if model not in {e["model"] for e in modelle.alle(modelle.ini_namen(), jobs.live_models())}:
-                    raise ValueError("Unbekanntes Modell")
-                modelle.setzen(model, bool(p.get("an")))
-                return self.send_json(200, {"ok": True})
-            except (ValueError, json.JSONDecodeError) as e:
-                return self.send_json(400, {"error": str(e)})
-        if self.path == "/api/modellinfo":
-            try:
-                from . import modell_page, modellinfo
-                model = str(self.read_json().get("model", ""))
-                if model not in modell_page.bekannte_modelle():
-                    raise ValueError("Unbekanntes Modell")
-                info = modellinfo.sammeln(model, jobs.CONFIG["container"])
-                return self.send_json(200, {"ok": True, "fehler": info["fehler"]})
-            except (ValueError, json.JSONDecodeError) as e:
-                return self.send_json(400, {"error": str(e)})
-        if self.path == "/api/assistent":
-            try:
-                p = self.read_json()
-                auswahl = [k for k in p.get("kategorien") or [] if isinstance(k, str)]
-                return self.send_json(200, assistent.einreihen(auswahl))
-            except (ValueError, json.JSONDecodeError) as e:
-                return self.send_json(400, {"error": str(e)})
-        if self.path != "/api/rate":
+        aktion = POST.get(self.path)
+        if aktion is None:
             return self.send_text(404, "{}", "application/json")
         try:
-            p = self.read_json()
-            run, model, backend, stars = p["run"], p["model"], p["backend"], p.get("stars")
-            kind = p.get("test") or "giraffe"  # ältere Seiten schicken keinen Test mit
-            if kind not in szene.SZENEN and kind != "schreiben":
-                raise ValueError("Unbekannter Test")
-            d = RESULTS / kind / run
-            if not RUN_RE.match(run) or not (d / "results.json").exists():
-                raise ValueError("Unbekannter Lauf")
-            fall = p.get("fall") or None
-            row = next((r for r in rt.load_rows(d)
-                        if r["model"] == model and r["backend"] == backend and r.get("fall") == fall), None)
-            if row is None:
-                raise ValueError("Unbekannte Kombination")
-            if stars is not None and (not isinstance(stars, int) or not 0 <= stars <= 5):
-                raise ValueError("Sterne müssen 0–5 sein")
-            rt.save(d, model, backend, stars, fall)
-            jobs._owner_fix(d / "ratings.json")
-            eff, src = rt.effective(row, rt.load(d))
-            return self.send_text(200, json.dumps({"stars": eff, "source": src}), "application/json")
-        except Exception as e:
-            return self.send_text(400, json.dumps({"error": str(e)}), "application/json")
+            return self.send_json(200, aktion(self.read_json()))
+        except ValueError as e:  # auch ungültiges JSON
+            return self.send_json(400, {"error": str(e)})
+        except OSError as e:
+            return self.send_json(500, {"error": str(e)})
+
+
+# ---------- Aktionen (POST): Parameter -> Antwort; ValueError wird zu 400 ----------
+
+def _listen(p, *felder):
+    if any(not isinstance(p.get(f), list) for f in felder):
+        raise ValueError(f"{' und '.join(felder)} als Listen angeben")
+    return [[str(x) for x in p[f]] for f in felder]
+
+
+def _job_verschieben(p):
+    jobs.move(str(p.get("id", "")), -1 if p.get("richtung") == "hoch" else 1)
+    return jobs.queue_view()
+
+
+def _queue_anhalten(p):
+    jobs.pause(bool(p.get("an")))
+    return jobs.queue_view()
+
+
+def _vergleich(p):
+    werte, backends = _listen(p, "werte", "backends")
+    return jobs.enqueue_vergleich(str(p.get("model", "")), str(p.get("einstellung", "")), werte, backends,
+                                  bool(p.get("code")))
+
+
+def _autotuning(p):
+    schritte, backends = _listen(p, "schritte", "backends")
+    return jobs.enqueue_autotuning(str(p.get("model", "")), schritte, backends, str(p.get("ki") or ""))
+
+
+def _wiederherstellen(p):
+    try:
+        return {"ok": True, "uebersprungen": jobs.papierkorb_wiederherstellen(str(p.get("ordner", "")))}
+    except OSError as e:  # halb zurückgespielt: ein zweiter Versuch ist sicher
+        raise OSError(f"Wiederherstellen unvollständig ({e}). Bitte erneut versuchen.")
+
+
+def _testauswahl(p):
+    from . import modelle
+    model = str(p.get("model", ""))
+    if model not in {e["model"] for e in modelle.alle(modelle.ini_namen(), jobs.live_models())}:
+        raise ValueError("Unbekanntes Modell")
+    modelle.setzen(model, bool(p.get("an")))
+    return {"ok": True}
+
+
+def _modellinfo(p):
+    from . import modell_page, modellinfo
+    model = str(p.get("model", ""))
+    if model not in modell_page.bekannte_modelle():
+        raise ValueError("Unbekanntes Modell")
+    return {"ok": True, "fehler": modellinfo.sammeln(model, jobs.CONFIG["container"])["fehler"]}
+
+
+def _bewerten(p):
+    for k in ("run", "model", "backend"):
+        if not isinstance(p.get(k), str):
+            raise ValueError(f"{k} fehlt")
+    run, model, backend, stars = p["run"], p["model"], p["backend"], p.get("stars")
+    kind = p.get("test") or "giraffe"  # ältere Seiten schicken keinen Test mit
+    if kind not in szene.SZENEN and kind != "schreiben":
+        raise ValueError("Unbekannter Test")
+    d = RESULTS / kind / run
+    if not RUN_RE.match(run) or not (d / "results.json").exists():
+        raise ValueError("Unbekannter Lauf")
+    fall = p.get("fall") or None
+    row = next((r for r in rt.load_rows(d)
+                if r["model"] == model and r["backend"] == backend and r.get("fall") == fall), None)
+    if row is None:
+        raise ValueError("Unbekannte Kombination")
+    if stars is not None and (not isinstance(stars, int) or not 0 <= stars <= 5):
+        raise ValueError("Sterne müssen 0–5 sein")
+    rt.save(d, model, backend, stars, fall)
+    jobs._owner_fix(d / "ratings.json")
+    eff, src = rt.effective(row, rt.load(d))
+    return {"stars": eff, "source": src}
+
+
+POST = {
+    "/api/job": lambda p: jobs.enqueue(p),
+    "/api/job/stop": lambda p: jobs.stop(str(p.get("id", "")), bool(p.get("force"))),
+    "/api/job/move": _job_verschieben,
+    "/api/queue/pause": _queue_anhalten,
+    "/api/import": lambda p: jobs.enqueue_import(str(p.get("text", "")), bool(p.get("vorladen"))),
+    "/api/loeschen": lambda p: jobs.enqueue_loeschen(str(p.get("model", "")), bool(p.get("ini")), bool(p.get("ergebnisse")),
+                                                     bool(p.get("datei")), str(p.get("bestaetigung", ""))),
+    "/api/anpassen": lambda p: jobs.enqueue_anpassen(str(p.get("model", "")), str(p.get("art", "")),
+                                                     str(p.get("titel", ""))),
+    "/api/vergleich": _vergleich,
+    "/api/autotuning": _autotuning,
+    "/api/vergleich/uebernehmen": lambda p: jobs.enqueue_vergleich_uebernehmen(str(p.get("ordner", ""))),
+    "/api/papierkorb/wiederherstellen": _wiederherstellen,
+    "/api/modelle/auswahl": _testauswahl,
+    "/api/modellinfo": _modellinfo,
+    "/api/assistent": lambda p: assistent.einreihen([k for k in p.get("kategorien") or [] if isinstance(k, str)]),
+    "/api/rate": _bewerten,
+}
 
 
 def _papierkorb_leeren():

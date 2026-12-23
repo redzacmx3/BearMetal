@@ -25,8 +25,9 @@ import argparse
 import json
 import pathlib
 import sys
+import threading
 
-from .common import RESULTS
+from .common import RESULTS, json_lesen, json_schreiben
 
 SKALEN = {
     "lachsfang": {0: "Abbruch/Token-Limit", 1: "läuft nicht", 2: "kein Bär / nichts bewegt sich",
@@ -36,7 +37,7 @@ SKALEN = {
     "schreiben": {0: "Abbruch/kein Text", 1: "unbrauchbar", 2: "schwach, holprig oder Klischees", 3: "ordentlich",
                   4: "gut, lebendig, eigener Ton", 5: "hervorragend, würde ich so verwenden"},
 }
-SCALE = SKALEN["lachsfang"]
+_lock = threading.Lock()  # der Server nimmt Bewertungen gleichzeitig an
 
 
 def key(model: str, backend: str, fall: str = None) -> str:
@@ -44,22 +45,32 @@ def key(model: str, backend: str, fall: str = None) -> str:
 
 
 def load(run_dir: pathlib.Path) -> dict:
-    f = run_dir / "ratings.json"
-    return json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+    return json_lesen(run_dir / "ratings.json", {})
 
 
 def save(run_dir: pathlib.Path, model: str, backend: str, stars, fall: str = None):
-    data = load(run_dir)
-    if stars is None:
-        data.pop(key(model, backend, fall), None)
-    else:
-        data[key(model, backend, fall)] = int(stars)
-    (run_dir / "ratings.json").write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    f = run_dir / "ratings.json"
+    with _lock:
+        try:  # hier nicht nachsichtig lesen: sonst ersetzt eine neue Bewertung alle alten
+            data = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+        except ValueError as e:
+            raise ValueError(f"{f} ist beschädigt, Bewertung nicht gespeichert ({e})")
+        if stars is None:
+            data.pop(key(model, backend, fall), None)
+        else:
+            data[key(model, backend, fall)] = int(stars)
+        json_schreiben(f, data)
 
 
 def load_rows(run_dir: pathlib.Path) -> list:
-    f = run_dir / "results.json"
-    return json.loads(f.read_text(encoding="utf-8")) if f.exists() else []
+    return json_lesen(run_dir / "results.json", [])
+
+
+def ungemessen(row: dict) -> bool:
+    """Aufgaben-Zeile ohne Aussage über das Modell: nicht geladen, oder llama ist unterwegs ausgefallen. Zählt nicht als
+    0 Sterne, sondern als noch nicht gelaufen. War nur jeder Text zu lang für den Kontext, bleibt es bei 0."""
+    return bool("aufgabe" in row and row.get("error")
+                and (row.get("ausfall") or not (row.get("n") or row.get("zu_lang"))))
 
 
 def effective(row: dict, ratings: dict):

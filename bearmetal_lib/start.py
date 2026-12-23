@@ -133,13 +133,15 @@ def _stand():
     return f"{laeufe[-1][6:8]}.{laeufe[-1][4:6]}.{laeufe[-1][:4]}" if laeufe else None
 
 
+@R.exklusiv
 def page() -> str:
     args, entries, emp = _daten()
+    profil = R.PROFIL_AKTIV[0]  # assistent.kurz() sammelt unten noch einmal, mit anderem Profil
     titel, satz = _held(emp)
     modelle = {e["model"] for e in entries}
     backends = sorted({e["backend"] for e in entries})
     chips = [f"{len(modelle)} Modelle", " und ".join(backends) or "kein Backend"]
-    chips.append(f"Profil {R.PROFIL_AKTIV[0]}")
+    chips.append(f"Profil {profil}")
     if _stand():
         chips.append(f"Stand {_stand()}")
     if titel is None:
@@ -175,7 +177,7 @@ def page() -> str:
         f"<td>{R._f(e.get('qualitaet_ci'), '{:.2f}')}</td><td>{R._f(e['perf'].get('gen_tg'))}</td><td>{R._f(e['wh_avg'])}</td>"
         f"<td>{R._f(e['vram_gb'])}</td></tr>" for i, e in enumerate(have[:6], 1))
     tabelle = (f"<div class=layer><h2>Bestenliste</h2><span class=tag>BearMetal · Messwerte</span>"
-               f"<a href='/rangliste?profil={R.PROFIL_AKTIV[0]}' class=more>ganze Rangliste →</a></div>"
+               f"<a href='/rangliste?profil={profil}' class=more>ganze Rangliste →</a></div>"
                "<table class=top><tr><th>#</th><th>Modell</th><th>Backend</th><th>Gesamt</th><th>Ø Sterne</th><th>±</th>"
                f"<th>tok/s</th><th>Ø Wh</th><th>VRAM GB</th></tr>{zeilen}</table>"
                f"<p class=legend>{html.escape(R.explain(args).split(' Tempo und Effizienz')[0])} Graue Zeilen beruhen "

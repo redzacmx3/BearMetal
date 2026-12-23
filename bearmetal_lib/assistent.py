@@ -64,14 +64,14 @@ def _aufgaben_stand():
             continue
         for r in rows:
             b = r.get("aufgabe")
-            if b in A.VERSIONEN and str(r.get("suite")) == A.VERSIONEN[b]:
+            if b in A.VERSIONEN and not rt.ungemessen(r) and str(r.get("suite")) == A.VERSIONEN[b]:
                 have.add((r["model"], r["backend"], b, r.get("profil")))
     return have
 
 
-def _szenen(kind):
+def _szenen(kind, erlaubt=None):
     """(vorhandene Kombinationen, offene Bewertungen {(model, backend): Anzahl}, Seite des neuesten Laufs mit
-    offenen Bewertungen) eines von Hand bewerteten Tests."""
+    offenen Bewertungen) eines von Hand bewerteten Tests. erlaubt: nur Bewertungen dieser Modelle gelten als offen."""
     vorhanden, offen, link = set(), defaultdict(int), None
     items = []
     for run in rt.runs(RESULTS / kind):  # neuester zuerst
@@ -79,7 +79,7 @@ def _szenen(kind):
         items += [(rat, dict(r, _lauf=run.name)) for r in rt.load_rows(run)]
     for rat, r in rt.nur_neueste(items):
         vorhanden.add((r["model"], r["backend"]))
-        if rt.effective(r, rat)[0] is None:
+        if rt.effective(r, rat)[0] is None and (erlaubt is None or r["model"] in erlaubt):
             offen[(r["model"], r["backend"])] += 1
             link = link or f"/{kind}/{r['_lauf']}/"
     return vorhanden, offen, link
@@ -89,7 +89,8 @@ def _parcours() -> set:
     out = set()
     for f in (RESULTS / "parcours").glob("*/summary.json"):
         try:
-            out.update((s["model"], s["backend"]) for s in json.loads(f.read_text(encoding="utf-8")))
+            out.update((s["model"], s["backend"]) for s in json.loads(f.read_text(encoding="utf-8"))
+                       if not R.parcours_abgebrochen(s))
         except (OSError, ValueError, KeyError, TypeError):
             continue
     return out
@@ -114,6 +115,7 @@ def _jobs_aus(befehl, luecken):
     return out
 
 
+@R.exklusiv
 def plan() -> dict:
     gedeckt = _gedeckt()
     stand = _aufgaben_stand()
@@ -129,13 +131,14 @@ def plan() -> dict:
     modelle = sorted({m for m, _ in combos})
 
     luecken = defaultdict(list)
-    for m in neu:  # Schnell-Rangliste: alle Bereiche, je mit dem Profil, das sie dort wertet
-        for b in ("vulkan", "rocm"):
-            for prof in ("schnell", "voll"):
-                rest = [x for x in (A.BEREICHE if not pb_s else [x for x in pb_s if pb_s[x] == prof])
-                        if (pb_s.get(x, "schnell") == prof) and ("aufgaben", prof, m, b, x) not in gedeckt]
-                if rest:
-                    luecken["schnell"].append((m, b, rest, prof))
+    # Schnell-Rangliste: alle Bereiche, je mit dem Profil, das sie dort wertet. Hat noch niemand Aufgaben-Ergebnisse,
+    # fehlen sie auch den Modellen, die nur Lachsfang, Schreiben oder Parcours haben
+    for m, b in [c for c in combos if not pb_s or c[0] in neu]:
+        for prof in ("schnell", "voll"):
+            rest = [x for x in (pb_s or A.BEREICHE)
+                    if pb_s.get(x, "schnell") == prof and ("aufgaben", prof, m, b, x) not in gedeckt]
+            if rest:
+                luecken["schnell"].append((m, b, rest, prof))
     # Schnell: genau das, was der Rangliste fehlt, je Bereich mit dem Profil, das die Rangliste dort wertet
     for m, b, fehlt in unv_s:
         for prof in ("schnell", "voll"):
@@ -151,11 +154,11 @@ def plan() -> dict:
             luecken["voll"].append((m, b, rest, "voll"))
 
     bewertung = []
-    lf, lf_offen, lf_link = _szenen("lachsfang")
+    lf, lf_offen, lf_link = _szenen("lachsfang", auswahl and erlaubt)
     for m, b in combos:
         if (m, b) not in lf and ("lachsfang", m, b) not in gedeckt:
             luecken["lachsfang"].append((m, b, None, None))
-    sw, sw_offen, sw_link = _szenen("schreiben")
+    sw, sw_offen, sw_link = _szenen("schreiben", auswahl and erlaubt)
     sw_modelle = {m for m, _ in sw}
     for m in modelle:
         if m not in sw_modelle and ("schreiben", m) not in gedeckt:
@@ -172,8 +175,6 @@ def plan() -> dict:
 
     if auswahl is not None:
         luecken = {k: [x for x in v if x[0] in erlaubt] for k, v in luecken.items()}
-        bewertung = [dict(x, eintraege=[e for e in x["eintraege"] if e.split(" | ")[0] in erlaubt]) for x in bewertung]
-        bewertung = [dict(x, anzahl=len(x["eintraege"])) for x in bewertung if x["eintraege"]]
     kategorien = []
     for key, titel, text, empfohlen in KATEGORIEN:
         lk = luecken.get(key, [])
@@ -228,6 +229,7 @@ def _korrektheit() -> set:
     return out
 
 
+@R.exklusiv
 def karten(modelle=None) -> list:
     """Je Modell: welche Tests je Backend gelaufen, teilweise, offen, eingereiht oder noch zu bewerten sind.
     Zellen: {"s": ok|teil|offen|wartet|bewerten|geteilt, "info": Text}. `modelle`: diese Modelle bekommen auch

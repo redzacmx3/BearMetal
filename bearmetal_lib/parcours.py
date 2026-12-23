@@ -37,7 +37,7 @@ import zlib
 
 from . import ui
 from .common import (bench_lock, Sampler, add_common_args, find_amd_device, find_power_file, finish,
-                     resolve_compose, restart_backend)
+                     json_schreiben, resolve_compose, restart_backend)
 
 # ---------- Testdaten ----------
 
@@ -274,7 +274,7 @@ def fmt(v, nd=1):
 
 
 def write_report(summaries, raw, outdir, pp_lengths):
-    (outdir / "summary.json").write_text(json.dumps(summaries, indent=2, ensure_ascii=False), encoding="utf-8")
+    json_schreiben(outdir / "summary.json", summaries)
     if raw:
         keys = sorted({k for r in raw for k in r}, key=lambda k: (k not in ("model", "backend", "discipline", "run"), k))
         with open(outdir / "runs.csv", "w", newline="", encoding="utf-8") as f:

@@ -118,10 +118,14 @@ async function vgUebernehmen(btn){
 </script>"""
 
 
-def bekannte_modelle():
-    from . import jobs, modelle
-    namen = [e["model"] for e in modelle.alle(modelle.ini_namen(), jobs.live_models())]
-    return list(dict.fromkeys(namen + [k["model"] for k in assistent.karten()]))
+def _angebotene() -> list:
+    """Modelle aus models.ini und llama, auch ohne Ergebnisse."""
+    from . import modelle
+    return [e["model"] for e in modelle.alle(modelle.ini_namen(), jobs.live_models())]
+
+
+def bekannte_modelle() -> list:
+    return [k["model"] for k in assistent.karten(_angebotene())]
 
 
 def _e(x):
@@ -248,16 +252,23 @@ def _vorschlaege_html(model, info):
             f"{teile}</div>")
 
 
-def _autotuning_html(model):
-    """Knopf „Auto-Tuning…“ mit Plan-Dialog; die Ergebnisse stehen bei „Letzte Vergleiche“."""
-    _, eigen = modellinfo.preset_von(model, jobs.CONFIG["container"])
+def _dialog_knopf(model, text, js) -> tuple:
+    """(Knopf, der einen Dialog öffnet, darf die models.ini für dieses Modell geändert werden?)"""
+    try:
+        _, eigen = modellinfo.preset_von(model, jobs.CONFIG["container"])
+    except Exception as e:  # noqa: BLE001 – llama gestoppt, models.ini nicht lesbar: die Seite soll trotzdem kommen
+        return f"<button disabled title='{_e(str(e)[:200])}'>{text}</button> <small>models.ini nicht lesbar.</small>", False
     schreibbar = jobs.import_schreibbar()
     if not eigen:
-        knopf = "<button disabled>Auto-Tuning…</button> <small>Nur für eigene Einträge: erst über Import anlegen.</small>"
-    elif not schreibbar["ok"]:
-        knopf = f"<button disabled title='{_e(schreibbar['grund'])}'>Auto-Tuning…</button>"
-    else:
-        knopf = f"<button class=primary data-model='{_e(model)}' onclick='atOeffnen(this)'>Auto-Tuning…</button>"
+        return f"<button disabled>{text}</button> <small>Nur für eigene Einträge: erst über Import anlegen.</small>", False
+    if not schreibbar["ok"]:
+        return f"<button disabled title='{_e(schreibbar['grund'])}'>{text}</button>", False
+    return f"<button class=primary data-model='{_e(model)}' onclick='{js}(this)'>{text}</button>", True
+
+
+def _autotuning_html(model):
+    """Knopf „Auto-Tuning…“ mit Plan-Dialog; die Ergebnisse stehen bei „Letzte Vergleiche“."""
+    knopf, _ = _dialog_knopf(model, "Auto-Tuning…", "atOeffnen")
     dialog = ("<dialog id=autotuning-dialog><h2>Auto-Tuning</h2>"
               "<p><small id=at-info></small></p><div id=at-schritte></div>"
               "<p><label>KI, die Anleitungen und Erfahrungsberichte liest <select id=at-ki></select></label></p>"
@@ -275,21 +286,14 @@ def _autotuning_html(model):
 def _vergleich_html(model):
     """Knopf „Einstellungen vergleichen…“, Dialog und die letzten Vergleiche dieses Modells."""
     from . import vergleich
-    _, eigen = modellinfo.preset_von(model, jobs.CONFIG["container"])
-    schreibbar = jobs.import_schreibbar()
-    if not eigen:
-        knopf = "<button disabled>Einstellungen vergleichen…</button> <small>Nur für eigene Einträge: erst über Import anlegen.</small>"
-    elif not schreibbar["ok"]:
-        knopf = f"<button disabled title='{_e(schreibbar['grund'])}'>Einstellungen vergleichen…</button>"
-    else:
-        knopf = f"<button class=primary data-model='{_e(model)}' onclick='vgOeffnen(this)'>Einstellungen vergleichen…</button>"
+    knopf, aenderbar = _dialog_knopf(model, "Einstellungen vergleichen…", "vgOeffnen")
     zeilen = []
     for b in vergleich.liste(model)[:5]:
         s = b.get("sieger") or {}
         v = next((x for x in b.get("varianten", []) if x.get("nr") == s.get("nr")), None) if s.get("nr") else None
         titel = vergleich.titel(b.get("einstellung"))
         ueb = ""
-        if v and v.get("werte") and all(w is not None for w in v["werte"].values()) and eigen and schreibbar["ok"]:
+        if v and v.get("werte") and all(w is not None for w in v["werte"].values()) and aenderbar:
             ueb = (f" <button class=primary data-ordner='{_e(b['ordner'])}' onclick='vgUebernehmen(this)'>"
                    f"Übernehmen ({_e(vergleich._werte_text(v['werte']))})</button>")
         zeilen.append(f"<li><a href='/vergleich/{_e(b['ordner'])}/index.html'>{_e(b['ordner'][:13])} · {_e(titel)}</a>"
@@ -313,7 +317,7 @@ def _vergleich_html(model):
 
 def page(model):
     from .modelle_page import ZEICHEN  # Zeichen der Modellkarten
-    karte = next((k for k in assistent.karten(bekannte_modelle()) if k["model"] == model), None)
+    karte = next((k for k in assistent.karten(_angebotene()) if k["model"] == model), None)
     if karte is None:
         return ui.page("Modell unbekannt", "<h1>Modell unbekannt</h1><p><a href='/modelle'>zurück zu den Modellen</a></p>",
                        "modelle")

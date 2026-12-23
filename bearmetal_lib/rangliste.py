@@ -14,7 +14,7 @@ Wertungen (--nach):
   vram        geringster VRAM-Bedarf (Spitze bei vollem Kontext)
   korrektheit kleinste KL-Divergenz zu Vulkan f16 (KV wie in der models.ini; alte Läufe: Perplexity-Abweichung)
   <aufgabe>   eine Qualitätsaufgabe, z. B. werkstatt, schreiben oder lachsfang (Sterne, dann Dauer)
-  chat, pp, agent, gen, vision   eine Parcours-Disziplin
+  chat, pp, agent-zeit, gen, vision   eine Parcours-Disziplin (agent: Sterne der Agenten-Aufgaben)
 
 Mit --empfehlung: Empfehlung je Einsatzgebiet (Programmieren, Agenten, Büro, lange Texte, Kreativ/Visuell,
 schneller Chat, sparsam, Allrounder), jeweils das beste Modell und eine schnellere Alternative mit fast
@@ -32,16 +32,32 @@ Beispiele:
   python3 bearmetal.py rangliste --empfehlung --max-vram 24
 """
 import argparse
+import functools
 import html
 import json
 import math
 import statistics
+import threading
 from collections import defaultdict
 
 from . import ratings as rt
 from . import streuung
 from . import ui
-from .common import RESULTS
+from .aufgaben_v2 import VERSIONEN as VERSIONEN_V2
+from .common import RESULTS, json_lesen, llama_ausfall
+
+# collect() hinterlegt Profil, Lücken und Versionen in den Variablen darunter. Der Server beantwortet Anfragen
+# gleichzeitig: Wer sie nach collect() noch braucht, hält die Sperre bis zum Schluss (@exklusiv).
+_sperre = threading.RLock()
+
+
+def exklusiv(fn):
+    @functools.wraps(fn)
+    def mit_sperre(*a, **k):
+        with _sperre:
+            return fn(*a, **k)
+    return mit_sperre
+
 
 VERSIONEN_GEWERTET = {}
 # Gewicht je Bereich im Qualitäts-Index: alltagsnahe, schwer zu fälschende Bereiche zählen mehr. Fehlende
@@ -65,7 +81,7 @@ ARCHIV_KINDS = {"giraffe"}  # bleiben gespeichert und ansehbar, zählen aber nic
 PERF = [("gen_tg", "Generierung", "tok/s", True), ("pp", "Prompt", "tok/s", True),
         ("agent_s", "Agent", "s", False), ("chat_ttft", "Antwortzeit", "s", False),
         ("vision_ttft", "Vision", "s", False)]
-DISCIPLINES = {"chat": "chat_ttft", "pp": "pp", "agent": "agent_s", "gen": "gen_tg", "vision": "vision_ttft"}
+DISCIPLINES = {"chat": "chat_ttft", "pp": "pp", "agent-zeit": "agent_s", "gen": "gen_tg", "vision": "vision_ttft"}
 ANTWORT_AUFGABE = "anweisungen"  # kurze Anfragen, an ihnen misst „Schneller Chat“ die ganze Antwortzeit
 TEMPO_KEYS = ["gen_tg", "pp", "agent_s", "chat_ttft"]
 # darunter merkt man keinen Unterschied; sonst zählt 0,1 gegen 0,2 s wie doppeltes Tempo
@@ -112,22 +128,24 @@ def filter_suite(items: list, satz: str = None, profil: str = None) -> list:
     eigene_v = None if satz == "v2" else ("eigene" in A.bereiche_alle() and A.VERSIONEN.get("eigene"))
     items = [it for it in items if it[2].get("aufgabe") != "eigene" or "suite" not in it[2]
              or it[2]["suite"] == eigene_v]
+    if satz == "v2":  # neuere Bereiche haben auch einmal bei 2 gestanden, gehören aber nicht zu diesem Satz
+        items = [it for it in items if "suite" not in it[2] or it[2].get("aufgabe") in VERSIONEN_V2]
     newest = {}
     for _, _, r in items:
         if "suite" in r:
             b = r.get("aufgabe")
             newest[b] = 2 if satz == "v2" else max(newest.get(b, 0), _ver(r["suite"]))
     newest = {b: (eigene_v if b == "eigene" else v) for b, v in newest.items()}
+    FEHLT_AKTUELL.clear()
+    PROFIL_BEREICHE.clear()
     if not newest:
         return items
     rank = {"schnell": 1, "voll": 2}
     aktuell = [r for _, _, r in items if "suite" in r and _gleich(r, newest)]
     vorhanden = {(r["model"], r["backend"], r.get("aufgabe")) for r in aktuell}
-    FEHLT_AKTUELL.clear()
     for _, _, r in items:
         if "suite" in r and (r["model"], r["backend"], r.get("aufgabe")) not in vorhanden:
             FEHLT_AKTUELL.add((r["model"], r["backend"], r.get("aufgabe")))
-    PROFIL_BEREICHE.clear()
     if profil:
         da = defaultdict(set)
         for r in aktuell:
@@ -170,26 +188,20 @@ def versionen(items) -> dict:
 def standard_profil(results=None, satz=None) -> str:
     """„voll“, sobald jeder Eintrag einen vollständigen voll-Lauf hat, sonst „schnell“."""
     voll = collect(results, satz, "voll")
-    return "voll" if voll and not UNVOLLSTAENDIG else "schnell"
+    profile = {p for b, p in PROFIL_BEREICHE.items() if b != "eigene"}
+    return "voll" if voll and not UNVOLLSTAENDIG and profile == {"voll"} else "schnell"
 
 
-def collect(results=None, satz=None, profil="auto") -> list:
-    """Einträge je Modell und Backend. profil: „schnell“, „voll“, „auto“ (siehe standard_profil) oder None
-    (altes Verhalten: je Bereich das größte vorhandene Profil, gemischt)."""
-    if profil == "auto":
-        profil = standard_profil(results, satz)
-    PROFIL_AKTIV[0] = profil
-    results = results or RESULTS
-    E = {}
+def _leerer_eintrag(m, b) -> dict:
+    return {"model": m, "backend": b, "stars": defaultdict(list),
+            "wh": defaultdict(list), "dauer": defaultdict(list), "tg": [],
+            "tok_wh": [], "vram": [], "perf": {}, "ppl_delta": None, "unrated": 0,
+            "profil": {}, "ci": defaultdict(list), "konstant": defaultdict(list),
+            "faelle": defaultdict(int), "antwort": []}
 
-    def entry(m, b):
-        return E.setdefault((m, b), {"model": m, "backend": b, "stars": defaultdict(list),
-                                     "wh": defaultdict(list), "dauer": defaultdict(list), "tg": [],
-                                     "tok_wh": [], "vram": [], "perf": {}, "ppl_delta": None, "unrated": 0,
-                                     "profil": {}, "ci": defaultdict(list), "konstant": defaultdict(list),
-                                     "faelle": defaultdict(int), "antwort": []})
 
-    # Qualitätsaufgaben: jeder Ergebnisordner außer parcours/korrektheit, in dem results.json liegt
+def _lade_zeilen(results) -> list:
+    """[(Testart, Bewertungen, Zeile)] aus jedem Ergebnisordner außer Parcours und Korrektheit, in dem results.json liegt."""
     items = []
     for kind in sorted(p for p in results.glob("*") if p.is_dir() and p.name not in PERF_KINDS | ARCHIV_KINDS):
         neu = []
@@ -204,11 +216,12 @@ def collect(results=None, satz=None, profil="auto") -> list:
                         r.update(kz.get((r["model"], r["backend"], r.get("aufgabe")), {}))
                 except (OSError, ValueError, KeyError):
                     pass
-            neu += [(rat, r) for r in rows]
+            neu += [(rat, r) for r in rows if not rt.ungemessen(r)]
         items += [(kind, rat, r) for rat, r in (rt.nur_neueste(neu) if kind.name in rt.SKALEN else neu)]
-    items = filter_suite(items, satz, profil)
-    VERSIONEN_GEWERTET.clear()
-    VERSIONEN_GEWERTET.update(versionen(items))
+    return items
+
+
+def _sammle_qualitaet(items, entry):
     for kind, rat, r in items:
         x = entry(r["model"], r["backend"])
         task = r.get("aufgabe") or kind.name
@@ -238,28 +251,43 @@ def collect(results=None, satz=None, profil="auto") -> list:
         if r.get("vram_peak_mib"):
             x["vram"].append(r["vram_peak_mib"] / 1024)
 
-    # Parcours: je Kombination der jüngste Lauf
-    for f in sorted((results / "parcours").glob("*/summary.json"), reverse=True):
-        for s in json.loads(f.read_text(encoding="utf-8")):
-            x = entry(s["model"], s["backend"])
-            if x["perf"]:
-                continue
-            pp = [k for k in s if k.startswith("pp") and k[2:].isdigit()]
-            ppk = "pp16384" if "pp16384" in s else (max(pp, key=lambda k: int(k[2:])) if pp else None)
-            x["perf"] = {k: v for k, v in {
-                "gen_tg": s.get("gen", {}).get("tg_tok_s"),
-                "pp": s.get(ppk, {}).get("pp_tok_s") if ppk else None,
-                "agent_s": s.get("agent", {}).get("total_s"),
-                "chat_ttft": s.get("chat", {}).get("ttft_s"),
-                "vision_ttft": s.get("vision", {}).get("ttft_s"),
-            }.items() if v}
-            x["perf"]["_run"] = f.parent.name
-            if s.get("vram_peak_mib"):
-                x["vram"].append(s["vram_peak_mib"] / 1024)
 
-    # Korrektheit: jüngster Wert mit KV wie in der models.ini
+def parcours_abgebrochen(s) -> bool:
+    """Modell nicht geladen oder llama unterwegs ausgefallen. Dass eine Disziplin nie geht (keine Bildeingabe, Kontext zu
+    klein für 65k), ist kein Abbruch."""
+    return any(str(e).startswith("load:") or llama_ausfall(e) for e in s.get("errors") or [])
+
+
+def _sammle_parcours(results, entry):
+    """Je Kombination der jüngste vollständige Lauf; sonst der jüngste ohne Abbruch, sonst der jüngste."""
+    beste = {}
+    for f in sorted((results / "parcours").glob("*/summary.json"), reverse=True):
+        for s in json_lesen(f, []):
+            voll = all(s.get(d) for d in ("chat", "agent", "gen")) and any(k.startswith("pp") and s[k] for k in s)
+            guete = 0 if parcours_abgebrochen(s) else 2 if voll else 1
+            k = (s["model"], s["backend"])
+            if k not in beste or guete > beste[k][0]:
+                beste[k] = (guete, f, s)
+    for (m, b), (_, f, s) in beste.items():
+        x = entry(m, b)
+        pp = [k for k in s if k.startswith("pp") and k[2:].isdigit()]
+        ppk = "pp16384" if "pp16384" in s else (max(pp, key=lambda k: int(k[2:])) if pp else None)
+        x["perf"] = {k: v for k, v in {
+            "gen_tg": s.get("gen", {}).get("tg_tok_s"),
+            "pp": s.get(ppk, {}).get("pp_tok_s") if ppk else None,
+            "agent_s": s.get("agent", {}).get("total_s"),
+            "chat_ttft": s.get("chat", {}).get("ttft_s"),
+            "vision_ttft": s.get("vision", {}).get("ttft_s"),
+        }.items() if v}
+        x["perf"]["_run"] = f.parent.name
+        if s.get("vram_peak_mib"):
+            x["vram"].append(s["vram_peak_mib"] / 1024)
+
+
+def _sammle_korrektheit(results, entry):
+    """Jüngster Wert mit KV wie in der models.ini."""
     for f in sorted((results / "korrektheit").glob("*/summary.json"), reverse=True):
-        for r in json.loads(f.read_text(encoding="utf-8")):
+        for r in json_lesen(f, []):
             if r.get("kv") != "preset" or "ppl" not in r or r.get("backend") not in ("vulkan", "rocm"):
                 continue
             x = entry(r["model"], r["backend"])
@@ -273,7 +301,9 @@ def collect(results=None, satz=None, profil="auto") -> list:
                 else:
                     x["ppl_ref"] = True  # Vulkan ist die Referenz, keine eigene Abweichung
 
-    # Schreiben läuft nur auf einem Backend; ohne Übertrag hätte das andere eine Lücke und einen anderen Schnitt
+
+def _uebertrage_geteilte(E):
+    """Schreiben läuft nur auf einem Backend; ohne Übertrag hätte das andere eine Lücke und einen anderen Schnitt."""
     for (m, b), x in E.items():
         for task in BACKEND_UNABHAENGIG:
             if x["stars"].get(task):
@@ -283,53 +313,81 @@ def collect(results=None, satz=None, profil="auto") -> list:
                 x["stars"][task] = list(other[0])
                 x.setdefault("geteilt", []).append(task)
 
-    out = []
-    for x in E.values():
-        per_task = {t: statistics.mean(v) for t, v in x["stars"].items()}
-        out.append({
-            "model": x["model"], "backend": x["backend"],
-            "aufgaben": per_task,
-            "n_aufgaben": {t: len(v) for t, v in x["stars"].items()},
-            "n_faelle": dict(x["faelle"]), "antwort_s": _mean(x["antwort"]),
-            "profil": x["profil"],
-            # mehrere Läufe derselben Aufgabe: Mittel der Bereiche, durch Wurzel n kleiner
-            "ci": {t: statistics.mean(v) / math.sqrt(len(v)) for t, v in x["ci"].items()},
-            "konstant": {t: statistics.mean(v) for t, v in x["konstant"].items()},
-            "qualitaet": _gewichtet(per_task),
-            "qualitaet_ungewichtet": _mean(per_task.values()),
-            "bewertet": sum(len(v) for v in x["stars"].values()),
-            "unbewertet": x["unrated"],
-            "wh": {t: statistics.mean(v) for t, v in x["wh"].items()},
-            "dauer": {t: statistics.mean(v) for t, v in x["dauer"].items()},
-            "tok_wh": _mean(x["tok_wh"]),
-            "perf": {**x["perf"], **({} if x["perf"].get("gen_tg") or not x["tg"]
-                                    else {"gen_tg": statistics.mean(x["tg"]), "_tg_aus_aufgaben": True})},
-            "vram_gb": max(x["vram"]) if x["vram"] else None,
-            "ppl_delta": x["ppl_delta"], "ppl_ref": x.get("ppl_ref", False), "kld": x.get("kld"),
-            "geteilt": x.get("geteilt", []),
-        })
+
+def _abschluss(x) -> dict:
+    """Aus den gesammelten Einzelwerten einer Kombination die Kennzahlen der Rangliste."""
+    per_task = {t: statistics.mean(v) for t, v in x["stars"].items()}
+    e = {
+        "model": x["model"], "backend": x["backend"],
+        "aufgaben": per_task,
+        "n_aufgaben": {t: len(v) for t, v in x["stars"].items()},
+        "n_faelle": dict(x["faelle"]), "antwort_s": _mean(x["antwort"]),
+        "profil": x["profil"],
+        # mehrere Läufe derselben Aufgabe: Mittel der Bereiche, durch Wurzel n kleiner
+        "ci": {t: statistics.mean(v) / math.sqrt(len(v)) for t, v in x["ci"].items()},
+        "konstant": {t: statistics.mean(v) for t, v in x["konstant"].items()},
+        "qualitaet": _gewichtet(per_task),
+        "qualitaet_ungewichtet": _mean(per_task.values()),
+        "bewertet": sum(len(v) for v in x["stars"].values()),
+        "unbewertet": x["unrated"],
+        "wh": {t: statistics.mean(v) for t, v in x["wh"].items()},
+        "dauer": {t: statistics.mean(v) for t, v in x["dauer"].items()},
+        "tok_wh": _mean(x["tok_wh"]),
+        "perf": {**x["perf"], **({} if x["perf"].get("gen_tg") or not x["tg"]
+                                else {"gen_tg": statistics.mean(x["tg"]), "_tg_aus_aufgaben": True})},
+        "vram_gb": max(x["vram"]) if x["vram"] else None,
+        "ppl_delta": x["ppl_delta"], "ppl_ref": x.get("ppl_ref", False), "kld": x.get("kld"),
+        "geteilt": x.get("geteilt", []),
+    }
+    ci = e["ci"]
+    # Unsicherheit des Mittels über die Aufgaben; Aufgaben ohne Angabe (z. B. Lachsfang) zählen mit 0
+    wsum = sum(GEWICHTE.get(t, 1.0) for t in e["aufgaben"])
+    e["qualitaet_ci"] = (math.sqrt(sum((GEWICHTE.get(t, 1.0) * v) ** 2 for t, v in ci.items())) / wsum
+                         if ci and wsum else None)
+    e["konstant_avg"] = _mean(e["konstant"].values())
+    return e
+
+
+def _nur_vollstaendige(out) -> list:
+    """Wer einen Bereich nicht hat, wird nicht gewertet: fehlende Bereiche fielen sonst heraus und schonten oder
+    drückten den Schnitt. Das gilt auch für Bereiche, die hier mit dem anderen Profil zählen (für alle gleich).
+    Eigene Fälle sind freiwillig und zählen hier nicht. Was fehlt, steht danach in UNVOLLSTAENDIG."""
+    noetig = {b for b in PROFIL_BEREICHE if b != "eigene"}
+    keep = []
     for e in out:
-        ci = e["ci"]
-        # Unsicherheit des Mittels über die Aufgaben; Aufgaben ohne Angabe (z. B. Lachsfang) zählen mit 0
-        wsum = sum(GEWICHTE.get(t, 1.0) for t in e["aufgaben"])
-        e["qualitaet_ci"] = (math.sqrt(sum((GEWICHTE.get(t, 1.0) * v) ** 2 for t, v in ci.items())) / wsum
-                             if ci and wsum else None)
-        e["konstant_avg"] = _mean(e["konstant"].values())
+        fehlt = sorted(noetig - set(e["aufgaben"]))
+        if fehlt:
+            UNVOLLSTAENDIG.append((e["model"], e["backend"], fehlt))
+        else:
+            keep.append(e)
+    return keep
+
+
+@exklusiv
+def collect(results=None, satz=None, profil="auto") -> list:
+    """Einträge je Modell und Backend. profil: „schnell“, „voll“, „auto“ (siehe standard_profil) oder None
+    (altes Verhalten: je Bereich das größte vorhandene Profil, gemischt)."""
+    if profil == "auto":
+        profil = standard_profil(results, satz)
+    PROFIL_AKTIV[0] = profil
+    results = results or RESULTS
+    E = {}
+
+    def entry(m, b):
+        if (m, b) not in E:
+            E[(m, b)] = _leerer_eintrag(m, b)
+        return E[(m, b)]
+
+    items = filter_suite(_lade_zeilen(results), satz, profil)
+    VERSIONEN_GEWERTET.clear()
+    VERSIONEN_GEWERTET.update(versionen(items))
+    _sammle_qualitaet(items, entry)
+    _sammle_parcours(results, entry)
+    _sammle_korrektheit(results, entry)
+    _uebertrage_geteilte(E)
+    out = [_abschluss(x) for x in E.values()]
     UNVOLLSTAENDIG.clear()
-    if profil:
-        # Wer einen Bereich nicht hat, wird nicht gewertet: fehlende Bereiche fielen sonst heraus und schonten oder
-        # drückten den Schnitt. Das gilt auch für Bereiche, die hier mit dem anderen Profil zählen (für alle gleich).
-        # Eigene Fälle sind freiwillig und zählen hier nicht.
-        noetig = {b for b in PROFIL_BEREICHE if b != "eigene"}
-        keep = []
-        for e in out:
-            fehlt = sorted(noetig - set(e["aufgaben"]))
-            if fehlt:
-                UNVOLLSTAENDIG.append((e["model"], e["backend"], fehlt))
-            else:
-                keep.append(e)
-        out = keep
-    return out
+    return _nur_vollstaendige(out) if profil else out
 
 
 def tasks_of(entries) -> list:
@@ -385,8 +443,9 @@ def add_indices(entries, weights=(50, 30, 20), min_stars=3.5):
             e["effizienz"] = e["effizienz_roh"] * e["qual_faktor"]
         else:
             e["effizienz_roh"] = e["effizienz"] = None
-        e["wh_avg"] = _mean(e["wh"].values())
-        e["dauer_avg"] = _mean(e["dauer"].values())
+        # Schreiben läuft nur auf einem Backend: Im Schnitt wären die beiden sonst nicht vergleichbar
+        e["wh_avg"] = _mean(v for t, v in e["wh"].items() if t not in BACKEND_UNABHAENGIG)
+        e["dauer_avg"] = _mean(v for t, v in e["dauer"].items() if t not in BACKEND_UNABHAENGIG)
 
         parts = [(weights[0], e["qualitaet"] * 20 if e["qualitaet"] is not None else None),
                  (weights[1], e["tempo"]), (weights[2], e["effizienz"])]
@@ -420,7 +479,7 @@ def criteria(entries) -> dict:
     return c
 
 
-def apply_filters(entries, backend=None, models=None, max_vram=None, min_stars=None):
+def apply_filters(entries, backend=None, models=None, max_vram=None):
     out = entries
     if backend:
         out = [e for e in out if e["backend"] == backend]
@@ -428,8 +487,6 @@ def apply_filters(entries, backend=None, models=None, max_vram=None, min_stars=N
         out = [e for e in out if any(m.lower() in e["model"].lower() for m in models)]
     if max_vram:
         out = [e for e in out if e["vram_gb"] is None or e["vram_gb"] <= max_vram]
-    if min_stars is not None:
-        out = [e for e in out if e["qualitaet"] is not None and e["qualitaet"] >= min_stars]
     return out
 
 
@@ -456,18 +513,13 @@ def rank(entries, crit, per_model=False):
         return (duenn, -shown if higher else shown, sterne, -v if higher else v,
                 tie if tie is not None else 1e9, -(e["gesamt"] or 0))
     have.sort(key=key)
-    if per_model:
-        seen, keep = set(), []
-        for e in have:
-            if e["model"] not in seen:
-                seen.add(e["model"])
-                keep.append(e)
-        have = keep
+    have = _je_modell(have, per_model)
     missing = [e for e in entries if fn(e) is None and (not per_model or e["model"] not in {h["model"] for h in have})]
     return label, fmt, have, missing
 
 
-def build(args_ns) -> tuple:
+@exklusiv
+def build(args_ns) -> list:
     entries = collect(satz=getattr(args_ns, "satz", None), profil=getattr(args_ns, "profil", "schnell"))
     entries = apply_filters(entries, args_ns.backend, args_ns.modell, args_ns.max_vram)
     UNVOLLSTAENDIG[:] = [u for u in UNVOLLSTAENDIG if (not args_ns.backend or u[1] == args_ns.backend)
@@ -528,97 +580,97 @@ def _name(e):
     return f"{e['model']} | {e['backend']}"
 
 
-def empfehlungen(entries, per_model=False) -> list:
-    """Liste von dicts: key, titel, frage, best, wert, alt, alt_grund, hinweis."""
-    out = []
+def _je_modell(entries, per_model=True) -> list:
+    """Je Modell nur der erste (beste) Eintrag; ohne per_model unverändert."""
+    if not per_model:
+        return entries
+    erste = {}
+    for e in entries:
+        erste.setdefault(e["model"], e)
+    return list(erste.values())
 
-    def one_per_model(cands):
-        if not per_model:
-            return cands
-        seen, keep = set(), []
-        for e in cands:
-            if e["model"] not in seen:
-                seen.add(e["model"])
-                keep.append(e)
-        return keep
 
-    for key, titel, frage, gew, kerne, basis in EINSATZ:
-        # mehrere Kernaufgaben (Kreativ): Kandidat ist, wer eine davon hat; Zeiten werden summiert
-        kerne = kerne if isinstance(kerne, tuple) else (kerne,)
-        kern = kerne[0]
+def _gebiet_hinweise(best, kern, gew, order, sc, cands) -> list:
+    """Wie sicher der Vorsprung in einem Einsatzgebiet ist. sc: Sterne je Eintrag (id)."""
+    n = best["n_aufgaben"].get(kern, 0)
+    fehlend = [t for t in gew if best["aufgaben"].get(t) is None]
+    notes = []
+    if kern not in best["profil"] and n < 2:
+        notes.append("nur ein Lauf, noch unsicher")
+    if fehlend:
+        notes.append(f"ohne {', '.join(fehlend)}")
+    if len(cands) < 3:
+        notes.append(f"nur {len(cands)} Kandidat(en) gemessen")
 
-        def da(e):
-            return tuple(k for k in kerne if e["aufgaben"].get(k) is not None)
+    def knapp(e):
+        spanne = math.sqrt(best["ci"].get(kern, 0) ** 2 + e["ci"].get(kern, 0) ** 2)
+        return sc[id(best)] - sc[id(e)] <= min(max(spanne, KNAPP), ABSTAND)
+    gleich = {}
+    for e in order[1:]:
+        if e["model"] != best["model"] and knapp(e):
+            gleich.setdefault(e["model"], e)
+    if gleich:
+        z = next(iter(gleich.values()))
+        notes.append(f"gleichauf mit {_name(z)} ({sc[id(z)]:.1f} ★, Unterschied innerhalb der Schwankung)"
+                     if len(gleich) == 1 else
+                     f"gleichauf mit {len(gleich)} weiteren Modellen, z. B. {_name(z)} ({sc[id(z)]:.1f} ★); bei "
+                     "gleichen Sternen steht das schnellste vorn")
+    faelle = best.get("n_faelle", {}).get(kern)
+    wenig = bool(faelle) and faelle <= WENIG_FAELLE
+    ab = _anderes_backend(cands, best)
+    if ab is not None and sc[id(best)] - sc[id(ab)] > KNAPP and (wenig or knapp(ab)):
+        notes.append(f"dasselbe Modell auf {ab['backend']} {sc[id(ab)]:.1f} ★, der Unterschied zwischen den Backends "
+                     "ist vermutlich Zufall")
+    if wenig:
+        notes.append(f"nur {faelle} Aufgaben je Modell gemessen")
+    return notes
 
-        def dauer(e):
-            ts = [e["dauer"].get(k) for k in da(e)]
-            return sum(ts) if ts and None not in ts else None
 
-        cands = [(e, _score(e, gew)) for e in entries if da(e)]
-        cands = [(e, sc) for e, sc in cands if sc is not None]
-        rec = {"key": key, "titel": titel, "frage": frage, "basis": basis, "best": None, "alt": None, "hinweis": ""}
-        if not cands:
-            rec["hinweis"] = f"Noch keine Ergebnisse für {' oder '.join(kerne)}" + (
-                " – mit bearmetal.py aufgaben --bereiche agent messen." if kern == "agent" else
-                " – auf Lauf Schreiben oder den Lachsfang einreihen." if key == "kreativ" else ".")
-            out.append(rec)
-            continue
-        cands.sort(key=lambda c: (-c[1], dauer(c[0]) or 1e9))
-        order = one_per_model([e for e, _ in cands])
-        sc = dict((id(e), s) for e, s in cands)
-        best = order[0]
-        if sc[id(best)] < MIN_EMPF:
-            rec["hinweis"] = (f"Kein Modell erreicht {MIN_EMPF:g} Sterne; bestes ist {_name(best)} mit "
-                              f"{sc[id(best)]:.1f}.")
-            out.append(rec)
-            continue
-        rec.update(best=best, wert=f"{sc[id(best)]:.1f} ★")
-        t_best = dauer(best)
-        alts = [e for e in order[1:] if e["model"] != best["model"] and sc[id(e)] >= max(MIN_EMPF, sc[id(best)] - ABSTAND)
-                and da(e) == da(best) and dauer(e) is not None and t_best and dauer(e) < 0.8 * t_best]
-        if alts:
-            a = min(alts, key=dauer)
-            rec.update(alt=a, alt_label="schneller", alt_grund=f"{sc[id(a)]:.1f} ★ in {dauer(a):.1f} statt {t_best:.1f} min")
-        kern = da(best)[0]
-        n = best["n_aufgaben"].get(kern, 0)
-        fehlend = [t for t in gew if best["aufgaben"].get(t) is None]
-        notes = []
-        if kern not in best["profil"] and n < 2:
-            notes.append("nur ein Lauf, noch unsicher")
-        if fehlend:
-            notes.append(f"ohne {', '.join(fehlend)}")
-        if len(cands) < 3:
-            notes.append(f"nur {len(cands)} Kandidat(en) gemessen")
+def _empf_gebiet(entries, per_model, key, titel, frage, gew, kerne, basis) -> dict:
+    # mehrere Kernaufgaben (Kreativ): Kandidat ist, wer eine davon hat; Zeiten werden summiert
+    kerne = kerne if isinstance(kerne, tuple) else (kerne,)
+    kern = kerne[0]
 
-        def knapp(e):
-            spanne = math.sqrt(best["ci"].get(kern, 0) ** 2 + e["ci"].get(kern, 0) ** 2)
-            return sc[id(best)] - sc[id(e)] <= min(max(spanne, KNAPP), ABSTAND)
-        gleich = {}
-        for e in order[1:]:
-            if e["model"] != best["model"] and knapp(e):
-                gleich.setdefault(e["model"], e)
-        if gleich:
-            z = next(iter(gleich.values()))
-            notes.append(f"gleichauf mit {_name(z)} ({sc[id(z)]:.1f} ★, Unterschied innerhalb der Schwankung)"
-                         if len(gleich) == 1 else
-                         f"gleichauf mit {len(gleich)} weiteren Modellen, z. B. {_name(z)} ({sc[id(z)]:.1f} ★); bei "
-                         "gleichen Sternen steht das schnellste vorn")
-        faelle = best.get("n_faelle", {}).get(kern)
-        wenig = bool(faelle) and faelle <= WENIG_FAELLE
-        ab = _anderes_backend([e for e, _ in cands], best)
-        if ab is not None and sc[id(best)] - sc[id(ab)] > KNAPP and (wenig or knapp(ab)):
-            notes.append(f"dasselbe Modell auf {ab['backend']} {sc[id(ab)]:.1f} ★, der Unterschied zwischen den Backends "
-                         "ist vermutlich Zufall")
-        if wenig:
-            notes.append(f"nur {faelle} Aufgaben je Modell gemessen")
-        rec["hinweis"] = "; ".join(notes)
-        out.append(rec)
+    def da(e):
+        return tuple(k for k in kerne if e["aufgaben"].get(k) is not None)
 
-    # schneller Chat: Tempo bei ordentlicher Qualität
+    def dauer(e):
+        ts = [e["dauer"].get(k) for k in da(e)]
+        return sum(ts) if ts and None not in ts else None
+
+    cands = [(e, _score(e, gew)) for e in entries if da(e)]
+    cands = [(e, sc) for e, sc in cands if sc is not None]
+    rec = {"key": key, "titel": titel, "frage": frage, "basis": basis, "best": None, "alt": None, "hinweis": ""}
+    if not cands:
+        rec["hinweis"] = f"Noch keine Ergebnisse für {' oder '.join(kerne)}" + (
+            " – mit bearmetal.py aufgaben --bereiche agent messen." if kern == "agent" else
+            " – auf Lauf Schreiben oder den Lachsfang einreihen." if key == "kreativ" else ".")
+        return rec
+    cands.sort(key=lambda c: (-c[1], dauer(c[0]) or 1e9))
+    order = _je_modell([e for e, _ in cands], per_model)
+    sc = dict((id(e), s) for e, s in cands)
+    best = order[0]
+    if sc[id(best)] < MIN_EMPF:
+        rec["hinweis"] = (f"Kein Modell erreicht {MIN_EMPF:g} Sterne; bestes ist {_name(best)} mit "
+                          f"{sc[id(best)]:.1f}.")
+        return rec
+    rec.update(best=best, wert=f"{sc[id(best)]:.1f} ★")
+    t_best = dauer(best)
+    alts = [e for e in order[1:] if e["model"] != best["model"] and sc[id(e)] >= max(MIN_EMPF, sc[id(best)] - ABSTAND)
+            and da(e) == da(best) and dauer(e) is not None and t_best and dauer(e) < 0.8 * t_best]
+    if alts:
+        a = min(alts, key=dauer)
+        rec.update(alt=a, alt_label="schneller", alt_grund=f"{sc[id(a)]:.1f} ★ in {dauer(a):.1f} statt {t_best:.1f} min")
+    rec["hinweis"] = "; ".join(_gebiet_hinweise(best, da(best)[0], gew, order, sc, [e for e, _ in cands]))
+    return rec
+
+
+def _empf_chat(entries, per_model) -> dict:
+    """Schneller Chat: Tempo bei ordentlicher Qualität."""
     rec = {"key": "chat", "titel": "Schneller Chat", "frage": "kurze Antworten ohne Wartezeit",
            "basis": f"Zeit bis zur fertigen Antwort auf kurze Anfragen, samt Nachdenken, bei mindestens {MIN_EMPF + 0.5:g} Ø Sternen", "best": None, "alt": None, "hinweis": ""}
-    ok = one_per_model(sorted([e for e in entries if e.get("antwort_s") and (e["qualitaet"] or 0) >= MIN_EMPF + 0.5],
-                              key=lambda e: (wenig_daten(e), e["antwort_s"])))
+    ok = _je_modell(sorted([e for e in entries if e.get("antwort_s") and (e["qualitaet"] or 0) >= MIN_EMPF + 0.5],
+                              key=lambda e: (wenig_daten(e), e["antwort_s"])), per_model)
     if ok:
         rec.update(best=ok[0], wert=f"{ok[0]['antwort_s']:.1f} s je Antwort, {ok[0]['qualitaet']:.1f} ★")
         better = [e for e in ok[1:] if e["model"] != ok[0]["model"] and e["qualitaet"] > ok[0]["qualitaet"] + 0.3]
@@ -631,38 +683,49 @@ def empfehlungen(entries, per_model=False) -> list:
         rec["hinweis"] = "; ".join(notes)
     else:
         rec["hinweis"] = "Kein Modell mit genug Qualität und gemessenen Aufgaben „Anweisungen“."
-    out.append(rec)
+    return rec
 
-    for key, titel, frage, crit, basis in [
-            ("sparsam", "Sparsam", "wenig Strom je Aufgabe", "effizienz", "Energie je Aufgabe, gewichtet mit den Sternen"),
-            ("allrounder", "Allrounder", "ein Modell für alles", "gesamt", "Gesamtwertung Qualität/Tempo/Effizienz")]:
-        rec = {"key": key, "titel": titel, "frage": frage, "basis": basis, "best": None, "alt": None, "hinweis": ""}
-        _, fmt, have, _ = rank(entries, crit, per_model)
-        if have:
-            v = criteria(entries)[crit][1](have[0])
-            rec.update(best=have[0], wert=f"{fmt.format(v)} ({have[0]['qualitaet'] or 0:.1f} ★)")
-            if len(have) > 1:
-                rec.update(alt=have[1], alt_label="Zweiter", alt_grund=f"{fmt.format(criteria(entries)[crit][1](have[1]))}")
-            notes = [_DUENN] if wenig_daten(have[0]) else []
-            best = have[0]
-            if key == "sparsam":
-                klein = min((e for e in entries if e["wh_avg"] and (e["qualitaet"] or 0) >= MIN_EMPF + 0.5),
-                            key=lambda e: e["wh_avg"], default=None)
-                if klein is not None and klein is not best and klein["wh_avg"] < best["wh_avg"]:
-                    notes.append(f"am wenigsten Strom braucht {_name(klein)}: {klein['wh_avg']:.1f} Wh je Aufgabe bei "
-                                 f"{klein['qualitaet']:.1f} ★, hier {best['wh_avg']:.1f} Wh")
-            ab = _anderes_backend(entries, best)
-            if key == "allrounder" and ab is not None and ab["qualitaet"] is not None and best["qualitaet"] is not None:
-                spanne = math.hypot(best["qualitaet_ci"] or 0, ab["qualitaet_ci"] or 0)
-                if abs(best["qualitaet"] - ab["qualitaet"]) <= max(spanne, KNAPP):
-                    rec["backend_egal"] = True
-                    notes.append(f"Backend: {ab['backend']} ist in der Qualität gleichauf (Unterschied innerhalb der "
-                                 "Schwankung)")
-            rec["hinweis"] = "; ".join(notes)
-        else:
-            rec["hinweis"] = "Noch zu wenig Daten (Energie wird nur mit GPU-Sensor gemessen)."
-        out.append(rec)
-    return out
+
+def _empf_wertung(entries, per_model, key, titel, frage, crit, basis) -> dict:
+    """Empfehlung aus einer Wertung der Rangliste (Effizienz, Gesamt)."""
+    rec = {"key": key, "titel": titel, "frage": frage, "basis": basis, "best": None, "alt": None, "hinweis": ""}
+    _, fmt, have, _ = rank(entries, crit, per_model)
+    if have:
+        v = criteria(entries)[crit][1](have[0])
+        rec.update(best=have[0], wert=f"{fmt.format(v)} ({have[0]['qualitaet'] or 0:.1f} ★)")
+        if len(have) > 1:
+            rec.update(alt=have[1], alt_label="Zweiter", alt_grund=f"{fmt.format(criteria(entries)[crit][1](have[1]))}")
+        notes = [_DUENN] if wenig_daten(have[0]) else []
+        best = have[0]
+        if key == "sparsam":
+            klein = min((e for e in entries if e["wh_avg"] and (e["qualitaet"] or 0) >= MIN_EMPF + 0.5),
+                        key=lambda e: e["wh_avg"], default=None)
+            if klein is not None and klein is not best and klein["wh_avg"] < best["wh_avg"]:
+                notes.append(f"am wenigsten Strom braucht {_name(klein)}: {klein['wh_avg']:.1f} Wh je Aufgabe bei "
+                             f"{klein['qualitaet']:.1f} ★, hier {best['wh_avg']:.1f} Wh")
+        ab = _anderes_backend(entries, best)
+        if key == "allrounder" and ab is not None and ab["qualitaet"] is not None and best["qualitaet"] is not None:
+            spanne = math.hypot(best["qualitaet_ci"] or 0, ab["qualitaet_ci"] or 0)
+            if abs(best["qualitaet"] - ab["qualitaet"]) <= max(spanne, KNAPP):
+                rec["backend_egal"] = True
+                notes.append(f"Backend: {ab['backend']} ist in der Qualität gleichauf (Unterschied innerhalb der "
+                             "Schwankung)")
+        rec["hinweis"] = "; ".join(notes)
+    else:
+        rec["hinweis"] = "Noch zu wenig Daten (Energie wird nur mit GPU-Sensor gemessen)."
+    return rec
+
+
+def empfehlungen(entries, per_model=False) -> list:
+    """Liste von dicts: key, titel, frage, best, wert, alt, alt_grund, hinweis."""
+    return [
+        *(_empf_gebiet(entries, per_model, *gebiet) for gebiet in EINSATZ),
+        _empf_chat(entries, per_model),
+        _empf_wertung(entries, per_model, "sparsam", "Sparsam", "wenig Strom je Aufgabe", "effizienz",
+                      "Energie je Aufgabe, gewichtet mit den Sternen"),
+        _empf_wertung(entries, per_model, "allrounder", "Allrounder", "ein Modell für alles", "gesamt",
+                      "Gesamtwertung Qualität/Tempo/Effizienz"),
+    ]
 
 
 def render_empfehlungen_text(entries, per_model) -> str:
@@ -801,6 +864,7 @@ def render_html(args_ns, entries) -> str:
     def opt(name, lbl, cur):
         return f"<option value='{html.escape(name)}'{' selected' if name == cur else ''}>{html.escape(lbl)}</option>"
     form = ("<details class=card><summary><b>Filter und Wertung</b></summary><form method=get class=flt>"
+            f"<input type=hidden name=profil value='{html.escape(args_ns.profil)}'>"
             "<label>Wertung <select name=nach onchange='this.form.submit()'>"
             + "".join(opt(n, f"{n} – {c[0]}", crit) for n, c in crits.items()) + "</select></label>"
             "<label>Backend <select name=backend onchange='this.form.submit()'>"
@@ -816,7 +880,7 @@ def render_html(args_ns, entries) -> str:
             f"<label><input type=checkbox name=pro_modell value=1{' checked' if args_ns.pro_modell else ''}> "
             "nur bestes Backend je Modell</label> <button class=primary>Anwenden</button></form></details>")
     win = "".join(
-        f"<tr><td><a href='?nach={html.escape(n)}'>{html.escape(n)}</a></td><td>{html.escape(e['model'])}</td>"
+        f"<tr><td><a href='{html.escape(_query(args_ns, nach=n))}'>{html.escape(n)}</a></td><td>{html.escape(e['model'])}</td>"
         f"<td>{ui.be(e['backend'])}</td><td>{html.escape(lbl)}: <b>{html.escape(v)}</b></td></tr>"
         for n, lbl, e, v, _ in winners(entries, args_ns.pro_modell))
     rows = "".join(

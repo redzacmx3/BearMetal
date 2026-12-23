@@ -93,7 +93,13 @@ Parcours) gelten in beiden Ranglisten gleich.
 - **Token-Grenze:** ohne `--max-tokens` gilt `n-predict` aus der `models.ini`, sonst 32768. Modelle mit
   Thinking brauchen mehr Platz; mit einer festen Grenze für alle würden sie bestraft. Antworten, die an der
   Grenze abbrechen, zählen als falsch und stehen im Bericht als „Token-Limit“.
-- **Kontext:** Stufen über der `ctx-size` des Modells zählen nicht und stehen als „zu lang“ im Bericht.
+- **Kontext:** Stufen der Kontext-Leiter über der `ctx-size` des Modells zählen nicht und stehen als „zu lang“ im
+  Bericht. Reicht der Kontext in einem anderen Bereich nicht, zählt die Aufgabe als falsch.
+- **Ausfälle:** Lädt das Modell nicht oder fällt llama mitten in einem Bereich aus, gilt der Bereich als nicht gemessen,
+  nicht als 0 Sterne. Der Assistent bietet ihn wieder an. Zeitlimits zählen weiter als falsch.
+- **Parcours:** Es zählt der jüngste vollständige Lauf je Modell und Backend. Einen abgebrochenen oder einen mit `--only`
+  nimmt die Rangliste nur, wenn es keinen vollständigen gibt.
+- **Ø Wh und Ø min** lassen `schreiben` weg, weil es nur auf einem Backend läuft.
 - **Neuer Lauf ersetzt alten:** Bei den von Hand bewerteten Tests (`lachsfang`, `schreiben`) zählt je Modell und
   Backend nur der neueste bewertete Lauf, auch wenn er mit 0 endete. Ältere Läufe bleiben ansehbar.
 - **Versionen werden nie gemischt:** Je Bereich zählt nur die neueste Version. Wer einen Bereich ändert,

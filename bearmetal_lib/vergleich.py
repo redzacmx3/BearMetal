@@ -15,7 +15,7 @@ import subprocess
 import sys
 import time
 
-from .common import RESULTS, ROOT, bench_lock, slug
+from .common import RESULTS, ROOT, bench_lock, json_schreiben, slug, stopp_ignorieren
 
 MAX_WERTE = 4
 TEST_RE = re.compile(r"^(.+) · Test (\d+)$")
@@ -112,8 +112,9 @@ def _jetzt(einstellung: str, preset: dict):
     return preset.get(EINSTELLUNGEN[einstellung]["schluessel"][0], _STANDARD.get(einstellung))
 
 
-def varianten(einstellung: str, werte: list, preset: dict, drafter: dict = None) -> list:
-    """Variante 0 ist der jetzige Eintrag; Werte gleich dem jetzigen und Doppelte fallen weg."""
+def varianten(einstellung: str, werte: list, preset: dict, drafter: dict = None, base: dict = None) -> list:
+    """Variante 0 ist der jetzige Eintrag; Werte gleich dem jetzigen und Doppelte fallen weg. base: Einstellungen aus
+    [*]; was dort steht, lässt sich durch Weglassen der Zeile nicht abschalten."""
     if einstellung not in EINSTELLUNGEN:
         raise ValueError(f"Unbekannte Einstellung „{einstellung}“")
     if einstellung not in verfuegbar(preset, drafter):
@@ -129,8 +130,13 @@ def varianten(einstellung: str, werte: list, preset: dict, drafter: dict = None)
         raise ValueError("Kein Wert, der sich vom jetzigen unterscheidet")
     if len(gewaehlt) > MAX_WERTE:
         raise ValueError(f"Höchstens {MAX_WERTE} Werte")
-    return [{"nr": 0, "werte": {}}] + [{"nr": i, "werte": _werte_fuer(einstellung, w, preset, drafter)}
-                                       for i, w in enumerate(gewaehlt, 1)]
+    vs = [{"nr": 0, "werte": {}}] + [{"nr": i, "werte": _werte_fuer(einstellung, w, preset, drafter)}
+                                     for i, w in enumerate(gewaehlt, 1)]
+    fest = sorted({k for v in vs for k, w in v["werte"].items() if w is None and k in (base or {})})
+    if fest:
+        raise ValueError(f"{', '.join(fest)} steht in [*] und gilt deshalb auch ohne eigene Zeile, „aus“ lässt sich so "
+                         "nicht messen. Die Zeile aus [*] in die einzelnen Modelle verschieben")
+    return vs
 
 
 def werte_vorschlag(einstellung: str, preset: dict, ctx_passt=None) -> list:
@@ -340,14 +346,15 @@ BEREICHE_SCHNELL = ["agent", "anweisungen", "extraktion", "kontext", "werkstatt"
 
 
 def _parcours_s(model, backend):
-    """Dauer je Modell und Backend aus dem letzten fertigen Parcours-Job dieses Modells."""
+    """Dauer je Modell und Backend aus dem letzten fertigen, vollständigen Parcours-Job dieses Modells."""
+    from .jobs import _liste
     try:
         q = json.loads((RESULTS / "jobs" / "queue.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     for j in reversed(q.get("jobs", [])):
         a = j.get("argv") or []
-        if not a or a[0] != "parcours" or j.get("status") != "fertig" or not j.get("start") or not j.get("ende"):
+        if not a or a[0] != "parcours" or "--only" in a or j.get("status") != "fertig" or not j.get("start") or not j.get("ende"):
             continue
         modelle = _liste(a, "--models")
         backends = _liste(a, "--backends") or ["vulkan", "rocm"]
@@ -356,26 +363,17 @@ def _parcours_s(model, backend):
     return None
 
 
-def _liste(argv, opt):
-    if opt not in argv:
-        return []
-    aus = []
-    for x in argv[argv.index(opt) + 1:]:
-        if x.startswith("--"):
-            break
-        aus.append(x)
-    return aus
-
-
 def _aufgaben_s(model, backend, code):
+    """Dauer des neuesten Laufs, der alle Bereiche eines Vergleichs mit dem Profil „schnell“ enthält."""
+    noetig = {*BEREICHE_SCHNELL, *(["code"] if code else [])}
     for res in sorted((RESULTS / "aufgaben").glob("*/results.json"), reverse=True):
         try:
             rows = [r for r in json.loads(res.read_text(encoding="utf-8"))
                     if r.get("model") == model and r.get("backend") == backend
-                    and (code or _bereich(r) != "code")]
+                    and r.get("profil") == "schnell" and _bereich(r) in noetig]
         except (OSError, ValueError):
             continue
-        if rows:
+        if {_bereich(r) for r in rows} == noetig:
             return sum(r.get("wall_s") or 0 for r in rows) + max(r.get("modell_load_s") or 0 for r in rows)
     return None
 
@@ -466,11 +464,7 @@ def _entfernen(ini, name):
 def abschliessen(ini, angehaengt, je_angehaengt, cargs):
     """Am Ende eines Jobs (auch nach Stopp): Testeintrag entfernen und llama mit der alten models.ini starten."""
     from . import hf_import as H
-    if hasattr(signal, "SIGINT"):
-        try:
-            signal.signal(signal.SIGINT, signal.SIG_IGN)  # ein zweiter Stopp darf das Aufräumen nicht abbrechen
-        except ValueError:
-            pass  # nicht im Hauptthread (Tests)
+    stopp_ignorieren()
     if angehaengt:
         for versuch in (1, 2):  # auch ein zweiter Stopp (KeyboardInterrupt) bricht das Entfernen nicht ab
             try:
@@ -529,15 +523,16 @@ def main(argv=None):
     ap.add_argument("--port", type=int, default=8080)
     a = ap.parse_args(argv)
     if a.aufraeumen:
+        bench_lock()
         return _aufraeumen(a)
     if not (a.model and a.einstellung and a.werte):
         sys.exit("--model, --einstellung und --werte sind nötig")
     bench_lock()
     try:
-        presets, _, ini = modellinfo.presets(a.container)
+        presets, base, ini = modellinfo.presets(a.container)
         if a.model not in presets:
             raise ValueError(f"[{a.model}] steht nicht in der models.ini; erst über Import anlegen")
-        vs = varianten(a.einstellung, a.werte, presets[a.model], modellinfo.drafter_fuer(a.model))
+        vs = varianten(a.einstellung, a.werte, presets[a.model], modellinfo.drafter_fuer(a.model), base)
         cargs = H._compose_args(a.container)
     except (ValueError, OSError) as e:
         print(f"Abgebrochen, nichts geändert: {e}", flush=True)
@@ -600,7 +595,7 @@ def main(argv=None):
                 {"nr": None, "grund": "Abgebrochen, bevor die Referenz gemessen war."}
         except Exception as e:  # noqa: BLE001 – der Bericht wird trotzdem geschrieben
             bericht["sieger"] = {"nr": None, "grund": f"Auswertung fehlgeschlagen: {e}"}
-        (ordner / "vergleich.json").write_text(json.dumps(bericht, indent=2, ensure_ascii=False), encoding="utf-8")
+        json_schreiben(ordner / "vergleich.json", bericht)
         (ordner / "index.html").write_text(bericht_html(bericht), encoding="utf-8")
         print(f"\n{bericht['sieger']['grund']}\nBericht: results/vergleich/{ordner.name}/", flush=True)
 
@@ -636,6 +631,9 @@ def bericht_html(b: dict) -> str:
         for v in b["varianten"]:
             m = v["ergebnisse"].get(be)
             if not m:
+                if v["ergebnisse"]:  # schied schon auf einem anderen Backend aus
+                    zeilen.append(f"<tr><td>{v['nr']}</td><td>{e(_werte_text(v['werte']))}</td>"
+                                  f"<td colspan={len(spalten)} class=gleich>nicht gemessen</td></tr>")
                 continue
             r = ref["ergebnisse"].get(be) or {}
             zellen = []
