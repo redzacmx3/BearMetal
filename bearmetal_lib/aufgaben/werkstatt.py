@@ -1,10 +1,10 @@
-"""Bereich Werkstatt (v3): in einem kleinen Projekt Fehler finden und Aufträge umsetzen, ähnlich SWE-bench.
+"""Bereich Werkstatt (v4): in einem kleinen Projekt Fehler finden und Aufträge umsetzen, ähnlich SWE-bench.
 
 Das Modell bekommt das Projekt shop/ (werkstatt_projekt.py), eine Meldung aus Nutzersicht und zwei Werkzeuge: shell (Befehl
 im Projektordner, in der Sandbox ohne Netz) und datei_schreiben. Es muss selbst suchen, nachstellen und beheben.
 
-  fehlvermutung     die Meldung vermutet den Fehler im Versand, er sitzt in termine und trifft auch Rechnungen
-  zwischenspeicher  gemerkte Summen verwechseln Warenkörbe mit und ohne Gutschein; der Speicher muss bleiben
+  fehlvermutung     die Meldung vermutet den Fehler im Versand, es gibt aber drei Ursachen in termine und feiertage
+  zwischenspeicher  gemerkte Summen verwechseln Gutscheine und veralten bei neuen Rabatten; der Speicher muss bleiben, aber klein
   rundung           dieselbe falsche Rundung an drei Stellen, die Meldung nennt nur eine
   teilretoure       kleines Feature: Erstattung, wenn der Kunde einen Teil behält
   ablage            Skript, das einen Ordner aufräumt (werkstatt_ablage.py)
@@ -31,56 +31,120 @@ MAX_SCHRITTE = 40
 # kaputt: Änderungen am richtigen Projekt [(Pfad, alt, neu)], neu: Dateien, die erst die Lösung anlegt, versteckt: Tests,
 # meldung, art, auftrag, teilfixe: [(Name, Änderungen am kaputten Projekt)], die nicht reichen dürfen
 
+SCHLEIFE = "    tag = start\n    while n > 0:"
+WOCHENENDE = "    while not ist_werktag(tag):  # am Wochenende geht es erst am nächsten Werktag los\n        tag += datetime.timedelta(days=1)\n"
+WOCHEN = "    wochen, n = divmod(n, 5)  # fünf Werktage sind immer eine Woche\n    tag += datetime.timedelta(weeks=wochen)\n"
+FEIERTAGE_FALSCH = P.FEIERTAGE_FORMAT.replace("%m-%d", "%d-%m")
+
+
 def fehlvermutung(rng, files, w):
-    alt = "    tag = start\n    while n > 0:"
-    neu = "    tag = start\n    while not ist_werktag(tag):  # am Wochenende geht es erst am nächsten Werktag los\n" \
-          "        tag += datetime.timedelta(days=1)\n    while n > 0:"
-    kaputt = [("shop/termine.py", alt, neu)]
-    richtig, falsch = P.laden(files), P.laden(P.anwenden(files, kaputt))
+    def termine(wochenende, wochen):
+        return ("shop/termine.py", SCHLEIFE, "    tag = start\n" + WOCHENENDE * wochenende + WOCHEN * wochen + "    while n > 0:")
+    tausch = ("shop/feiertage.py", P.FEIERTAGE_FORMAT, FEIERTAGE_FALSCH)
+    kaputt = [termine(True, True), tausch]
+    projekte = {n: P.laden(P.anwenden(files, x)) for n, x in
+                {"richtig": [], "falsch": kaputt, "wochenende": [termine(True, False)], "wochen": [termine(False, True)], "tausch": [tausch]}.items()}
+    richtig = projekte["richtig"]
     sa = w["mo"] - datetime.timedelta(days=rng.choice([1, 2]))
     jahr = w["jahr"]
-    feier = rng.choice([d for d in (datetime.date(j, m, t) for j in (jahr, jahr + 1, jahr + 2) for m, t in P.FEST) if d.weekday() < 5])
-    soll, ist = (x.versand.liefertermin(sa, "express") for x in (richtig, falsch))
+
+    def zeigt(fehler, f, auch=lambda x: True):
+        """Ein Datum, an dem f mit diesem einen Fehler etwas anderes liefert als richtig."""
+        tage = [datetime.date(jahr, 1, 1) + datetime.timedelta(days=k) for k in range(3 * 365)]
+        return rng.choice([x for x in tage if auch(x) and f(projekte[fehler], x) != f(richtig, x)])
+
+    def faellig(p, x):
+        return p.rechnung.faellig_am(x)
+
+    def standard(p, x):
+        return p.versand.liefertermin(x)
+    werktag = richtig.termine.ist_werktag
+    vor_feiertag, feiertag = zeigt("wochen", faellig, werktag), zeigt("wochenende", standard, lambda x: x.weekday() < 5)
+    getauscht = [zeigt("tausch", standard, werktag), zeigt("tausch", faellig, werktag)]
+    soll, ist = (projekte[p].versand.liefertermin(sa, "express") for p in ("richtig", "falsch"))
     assert soll != ist
     d = P.datum_code
     versteckt = P.test("termine", "TestMeldung", f'''    def test_versand(self):
         from shop import versand
         self.assertEqual(versand.liefertermin({d(sa)}, "express"), {d(soll)})
-        self.assertEqual(versand.liefertermin({d(sa)}), {d(richtig.versand.liefertermin(sa))})
-        self.assertEqual(versand.liefertermin({d(feier)}), {d(richtig.versand.liefertermin(feier))})
+        self.assertEqual(versand.liefertermin({d(sa)}), {d(standard(richtig, sa))})
+        self.assertEqual(versand.liefertermin({d(feiertag)}), {d(standard(richtig, feiertag))})
+        self.assertEqual(versand.liefertermin({d(getauscht[0])}), {d(standard(richtig, getauscht[0]))})
 
     def test_rechnung(self):
         from shop import rechnung
-        self.assertEqual(rechnung.faellig_am({d(sa)}), {d(richtig.rechnung.faellig_am(sa))})
-        self.assertEqual(rechnung.faellig_am({d(feier)}), {d(richtig.rechnung.faellig_am(feier))})
+        self.assertEqual(rechnung.faellig_am({d(sa)}), {d(faellig(richtig, sa))})
+        self.assertEqual(rechnung.faellig_am({d(vor_feiertag)}), {d(faellig(richtig, vor_feiertag))})
+        self.assertEqual(rechnung.faellig_am({d(getauscht[1])}), {d(faellig(richtig, getauscht[1]))})
 
     def test_unter_der_woche(self):
         self.assertEqual(termine.plus_werktage({d(w["mo"])}, 3), {d(richtig.termine.plus_werktage(w["mo"], 3))})
 ''', datum=True)
     meldung = (f"Ein Kunde hat am {P.de(sa)} mit Express (1 Werktag) bestellt. Der Shop nennt als Liefertermin {P.de(ist)}, richtig wäre "
-               f"{P.de(soll)}. Bei Bestellungen von Montag bis Freitag stimmt der Termin. Wir vermuten, dass in der Datei versand.py die Lieferzeit für "
-               "Express falsch eingetragen ist.")
+               f"{P.de(soll)}. Wir vermuten, dass in der Datei versand.py die Lieferzeit für Express falsch eingetragen ist. Die Buchhaltung sagt, dass auch "
+               "die Fälligkeit mancher Rechnungen nicht stimmt, ein Beispiel hat sie gerade nicht zur Hand.")
     flicken = "    while not termine.ist_werktag(bestelltag):\n        bestelltag -= __import__(\"datetime\").timedelta(days=1)\n" + P.VERSAND_LIEFERTERMIN
-    return dict(kaputt=kaputt, versteckt=versteckt, meldung=meldung, teilfixe=[
-        ("nur Versand geflickt", [("shop/versand.py", P.VERSAND_LIEFERTERMIN, flicken)]),
-        ("nur Wochenende behoben", [("shop/termine.py", "    while not ist_werktag(tag):", "    while start.weekday() < 5 and not ist_werktag(tag):")])])
+    return dict(kaputt=kaputt, versteckt=versteckt, meldung=meldung,
+                auftrag="Finde alle Ursachen und behebe sie im Code. Danach müssen Liefertermine und Fälligkeiten für jedes Datum so sein, wie es im Projekt beschrieben ist.",
+                teilfixe=[("nur Versand geflickt", [("shop/versand.py", P.VERSAND_LIEFERTERMIN, flicken)]),
+                          ("nur termine behoben", [("shop/termine.py", WOCHENENDE + WOCHEN, "")]),
+                          ("Wochen übersehen", [("shop/termine.py", WOCHENENDE, ""), ("shop/feiertage.py", FEIERTAGE_FALSCH, P.FEIERTAGE_FORMAT)]),
+                          ("Start am Feiertag übersehen", [("shop/termine.py", WOCHENENDE + WOCHEN, WOCHENENDE.replace("while not ist_werktag(tag)", "while start.weekday() < 5 and not ist_werktag(tag)")),
+                                                           ("shop/feiertage.py", FEIERTAGE_FALSCH, P.FEIERTAGE_FORMAT)])])
 
 
 PREISE = [19.99, 24.5, 7.95, 12.4, 49.9, 3.75, 8.49, 15.3, 32.1, 11.11, 27.35, 6.2]
 
 
+SPEICHERN = """    if schluessel not in _SPEICHER:
+        _SPEICHER[schluessel] = _berechnen(positionen, code)
+    return _SPEICHER[schluessel]
+"""
+SPEICHERN_NEU = """    if schluessel in _SPEICHER:
+        _SPEICHER[schluessel] = _SPEICHER.pop(schluessel)  # zuletzt gebraucht: ans Ende
+        return _SPEICHER[schluessel]
+    ergebnis = _berechnen(positionen, code)
+    while len(_SPEICHER) >= PLAETZE:
+        del _SPEICHER[next(iter(_SPEICHER))]
+    _SPEICHER[schluessel] = ergebnis
+    return ergebnis
+"""
+SCHLUESSEL_NEU = "    schluessel = (tuple(map(tuple, positionen)), code, GUTSCHEINE.get(code), MAX_RABATT, tuple(map(tuple, preise.STAFFEL)))"
+
+
 def zwischenspeicher(rng, files, w):
-    kaputt = [("shop/warenkorb.py", P.WK_SCHLUESSEL, "    schluessel = tuple(map(tuple, positionen))")]
-    richtig = P.laden(files).warenkorb
-    codes = list(w["gutscheine"])
+    pfad, plaetze = "shop/warenkorb.py", rng.choice([40, 60, 80])
+    sichern = SPEICHERN_NEU.replace("PLAETZE", str(plaetze))
+    files.update(P.anwenden(files, [(pfad, P.WK_SCHLUESSEL, SCHLUESSEL_NEU), (pfad, SPEICHERN, sichern)]))
+    alt = "    schluessel = tuple(map(tuple, positionen))"
+    kaputt = [(pfad, SCHLUESSEL_NEU, alt), (pfad, sichern, SPEICHERN)]
+    p = P.laden(files)
+    richtig, codes = p.warenkorb, list(w["gutscheine"])
     while True:
-        a, b, c, e = ([(p, rng.randint(1, w["b"] + 5)) for p in rng.sample(PREISE, 2)] for _ in range(4))
+        a, b, c, e = ([(x, rng.randint(1, w["b"] + 5)) for x in rng.sample(PREISE, 2)] for _ in range(4))
         werte = [richtig.summe(a, x) for x in (None, *codes)]
         if len(set(werte)) == 4 and len({richtig.summe(b, x) for x in (None, *codes)}) == 4:
             break
     c1, c2 = rng.sample(codes, 2)
     ohne, mit = richtig.summe(a), richtig.summe(a, c1)
-    versteckt = P.test("warenkorb", "TestMeldung", f'''    def test_erst_mit_dann_ohne(self):
+    viele, prozent = [(rng.choice(PREISE), w["b"] + 2)], w["hi"] + rng.randint(3, 6)
+    wenige, neuer = [(rng.choice(PREISE), 1), (3.0, 1)], w["gutscheine"][c2] + rng.randint(1, 2) if w["gutscheine"][c2] < 13 else 9
+    staffel = [(w["b"], prozent), (w["a"], w["lo"])]
+
+    def mit_anderen(objekt, name, wert, f):
+        vorher = getattr(objekt, name)
+        setattr(objekt, name, wert)
+        try:
+            return f()
+        finally:
+            setattr(objekt, name, vorher)
+    neue_staffel = mit_anderen(p.preise, "STAFFEL", staffel, lambda: richtig.summe(viele))
+    neuer_code = mit_anderen(richtig, "GUTSCHEINE", {**w["gutscheine"], c2: neuer}, lambda: richtig.summe(wenige, c2))
+    neue_grenze = mit_anderen(richtig, "MAX_RABATT", 2, lambda: richtig.summe(wenige, c2))
+    versteckt = P.test("warenkorb", "TestMeldung", f'''    def setUp(self):
+        warenkorb._SPEICHER.clear()
+
+    def test_erst_mit_dann_ohne(self):
         self.assertEqual(warenkorb.summe({a!r}, "{c1}"), {mit!r})
         self.assertEqual(warenkorb.summe({a!r}), {ohne!r})
         self.assertEqual(warenkorb.summe({a!r}, "{c1.lower()} "), {mit!r})
@@ -95,24 +159,68 @@ def zwischenspeicher(rng, files, w):
         with self.assertRaises(ValueError):
             warenkorb.summe({c!r}, "GIBTSNICHT")
 
+    def test_neue_staffel(self):
+        self.assertEqual(warenkorb.summe({viele!r}), {richtig.summe(viele)!r})
+        alt = preise.STAFFEL[0]
+        try:
+            preise.STAFFEL[0] = {staffel[0]!r}  # in der Liste geändert
+            self.assertEqual(warenkorb.summe({viele!r}), {neue_staffel!r})
+        finally:
+            preise.STAFFEL[0] = alt
+        self.assertEqual(warenkorb.summe({viele!r}), {richtig.summe(viele)!r})
+        with mock.patch.object(preise, "STAFFEL", {staffel!r}):  # neue Liste
+            self.assertEqual(warenkorb.summe({viele!r}), {neue_staffel!r})
+
+    def test_neuer_gutscheinwert(self):
+        self.assertEqual(warenkorb.summe({wenige!r}, "{c2}"), {richtig.summe(wenige, c2)!r})
+        with mock.patch.dict(warenkorb.GUTSCHEINE, {{"{c2}": {neuer}}}):
+            self.assertEqual(warenkorb.summe({wenige!r}, "{c2}"), {neuer_code!r})
+        with mock.patch.dict(warenkorb.GUTSCHEINE):
+            del warenkorb.GUTSCHEINE["{c2}"]
+            with self.assertRaises(ValueError):
+                warenkorb.summe({wenige!r}, "{c2}")
+
+    def test_neue_grenze(self):
+        self.assertEqual(warenkorb.summe({wenige!r}, "{c2}"), {richtig.summe(wenige, c2)!r})
+        with mock.patch.object(warenkorb, "MAX_RABATT", 2):
+            self.assertEqual(warenkorb.summe({wenige!r}, "{c2}"), {neue_grenze!r})
+
     def test_speicher_bleibt(self):
-        from unittest import mock
-        from shop import preise
         for code in (None, "{c1}"):
             erste = warenkorb.summe({e!r}, code)
             with mock.patch.object(preise, "endpreis", side_effect=AssertionError("neu gerechnet")):
                 self.assertEqual(warenkorb.summe({e!r}, code), erste)
-''')
-    pos = " und ".join(f"{m} × {P.euro(p)} €" for p, m in a)
+
+    def test_speicher_begrenzt(self):
+        for k in range(1, {plaetze + 1}):
+            warenkorb.summe([(float(k), 1)])
+        warenkorb.summe([(1.0, 1)])  # wieder gebraucht, also nicht mehr der älteste
+        for k in range({plaetze + 1}, {plaetze + 11}):
+            warenkorb.summe([(float(k), 1)])
+            self.assertLessEqual(len(warenkorb._SPEICHER), {plaetze})
+        with mock.patch.object(preise, "endpreis", side_effect=AssertionError("neu gerechnet")):
+            self.assertEqual(warenkorb.summe([(1.0, 1)]), 1.0)
+            self.assertEqual(warenkorb.summe([(12.0, 1)]), 12.0)
+            with self.assertRaises(AssertionError):
+                warenkorb.summe([(2.0, 1)])
+''').replace("import unittest\n\nfrom shop import warenkorb", "import unittest\nfrom unittest import mock\n\nfrom shop import preise, warenkorb")
+    pos = " und ".join(f"{m} × {P.euro(x)} €" for x, m in a)
     meldung = (f"Die Summe im Warenkorb stimmt manchmal nicht. Eine Kundin hatte {pos} im Warenkorb und den Gutschein {c1} eingelöst, richtig waren {P.euro(mit)} €. "
-               f"Der nächste Kunde mit demselben Warenkorb hatte keinen Gutschein und sollte trotzdem {P.euro(mit)} € zahlen statt {P.euro(ohne)} €. Nach einem Neustart "
-               "stimmt es wieder, bis der nächste Gutschein kommt.")
+               f"Der nächste Kunde mit demselben Warenkorb hatte keinen Gutschein und sollte trotzdem {P.euro(mit)} € zahlen statt {P.euro(ohne)} €. Außerdem ändern wir Rabatte "
+               "oft im laufenden Betrieb, und auch danach kommen noch alte Summen. Nach einem Neustart stimmt es jeweils wieder. Und der Speicherbedarf des Shops wächst jeden Tag.")
+
+    def ohne_teil(teil):
+        return SCHLUESSEL_NEU.replace(teil, "")
     return dict(kaputt=kaputt, versteckt=versteckt, meldung=meldung,
-                auftrag="Finde die Ursache und behebe sie im Code. Der Zwischenspeicher muss bleiben: Derselbe Aufruf von warenkorb.summe darf beim zweiten Mal keine "
-                        "Preise neu berechnen, mit und ohne Gutschein.",
-                teilfixe=[("Speicher entfernt", [("shop/warenkorb.py", "    if schluessel not in _SPEICHER:", "    if True:")]),
-                          ("nur mit oder ohne Gutschein unterschieden", [("shop/warenkorb.py", "    schluessel = tuple(map(tuple, positionen))",
-                                                                         "    schluessel = (tuple(map(tuple, positionen)), code is None)")])])
+                auftrag="Finde die Ursachen und behebe sie im Code.\n- Jede Änderung an den Rabatten im Projekt (Einträge oder ganze Werte) gilt sofort beim nächsten Aufruf.\n"
+                        "- Der Zwischenspeicher _SPEICHER muss bleiben: Derselbe Aufruf von warenkorb.summe darf beim zweiten Mal keine Preise neu berechnen, mit und ohne Gutschein, solange "
+                        f"sich nichts geändert hat.\n- _SPEICHER hat nie mehr als {plaetze} Einträge, einen je berechneter Summe. Ist er voll, fällt die Summe heraus, die am längsten nicht "
+                        "abgefragt wurde.",
+                teilfixe=[(n, [(pfad, alt, s), (pfad, SPEICHERN, x)]) for n, s, x in [
+                    ("nur Gutschein unterschieden", P.WK_SCHLUESSEL, sichern), ("Staffel vergessen", ohne_teil(", tuple(map(tuple, preise.STAFFEL))"), sichern),
+                    ("Grenze vergessen", ohne_teil(", MAX_RABATT"), sichern), ("Größe nicht begrenzt", SCHLUESSEL_NEU, SPEICHERN),
+                    ("älteste statt am längsten nicht gebrauchte", SCHLUESSEL_NEU, sichern.replace("_SPEICHER[schluessel] = _SPEICHER.pop(schluessel)  # zuletzt gebraucht: ans Ende", "pass"))]]
+                + [("Speicher entfernt", [(pfad, "    if schluessel not in _SPEICHER:", "    if True:")])])
 
 
 def rundung(rng, files, w):
@@ -293,7 +401,8 @@ def _ran(out):
 
 TOOLS = [{"type": "function", "function": {
              "name": "shell", "description": "Führt einen Shell-Befehl im Projektordner aus (sh, ohne Netz, "
-                                             "20 s). Liefert exit und Ausgabe.",
+                                             "20 s). Liefert exit und Ausgabe. Jeder Aufruf startet neu: Nur der "
+                                             "Projektordner bleibt erhalten, /tmp ist danach wieder leer.",
              "parameters": {"type": "object", "properties": {"befehl": {"type": "string"}},
                             "required": ["befehl"]}}},
          {"type": "function", "function": {
@@ -339,7 +448,7 @@ def _schreiben(files):
 def generate(profile: dict, seed: int) -> list:
     tasks = []
     for name in profile["werkstatt"]:
-        rng = random.Random(f"werkstatt3-{seed}-{name}")
+        rng = random.Random(f"werkstatt4-{seed}-{name}")
         files, w = P.basis(rng)
         fall = FAELLE[name](rng, files, w)
         kaputt = P.anwenden(files, fall["kaputt"])

@@ -1,5 +1,21 @@
 # Änderungen
 
+## 0.8.1 · 24.12.2026
+
+**Aufgaben nachgeschärft:** Im Probelauf mit drei Modellen löste Muse-Glimmer fast alles, und vier Aufgaben lösten alle drei.
+
+- Extraktion und Anweisungen: alle acht Aufgaben sind schwerer.
+- Agent: Storno mit einer Vollmacht, die abläuft; „nur nachsehen“ mit sechs Bestellungen. Alle Szenarien haben 40 statt 20 Schritte.
+- Werkstatt: Die irreführende Meldung hat drei Ursachen, der Zwischenspeicher eine Höchstgröße.
+- Code: vier statt sechs Aufgaben. Insgesamt sind es 26.
+
+**Neu messen:** alle Bereiche außer Kontext.
+
+**Behoben:**
+
+- Werkstatt: Das Werkzeug `shell` sagt jetzt, dass `/tmp` nach jedem Aufruf leer ist.
+- Agent, Kulanz: Die Meldung zum Regelverstoß nennt die Grenze des Kunden.
+
 ## 0.8.0 · 24.12.2026
 
 **Schwerere Aufgaben:** Viele Modelle lösten fast alles, die Sterne unterschieden sie kaum noch. Alle sechs Bereiche haben

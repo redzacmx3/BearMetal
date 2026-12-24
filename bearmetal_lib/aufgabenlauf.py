@@ -10,7 +10,7 @@ Bereiche:
   werkstatt    Fehler in einem kleinen Projekt per Shell finden und beheben
 
 Profile:
-  voll     alle 28 Aufgaben, je zwei Durchgänge. Nur dieses Profil zählt in der Rangliste.
+  voll     alle 26 Aufgaben, je zwei Durchgänge. Nur dieses Profil zählt in der Rangliste.
   schnell  13 Aufgaben, ein Durchgang: kurzer Probelauf, auch für Vergleiche und Auto-Tuning
 
 Zeitgrenzen: 15 Minuten je Antwort, 30 Minuten je Werkzeug-Aufgabe über alle Schritte. Danach gilt der Versuch als

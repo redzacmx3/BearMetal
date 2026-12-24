@@ -1,11 +1,9 @@
-"""Bereich Code (v3): eine Funktion schreiben oder berichtigen, geprüft mit versteckten Tests.
+"""Bereich Code (v4): eine Funktion schreiben, geprüft mit versteckten Tests.
 
   ausdruck     Rechenausdruck auswerten (code_ausdruck.py)
   tabelle      kleine Tabellenkalkulation mit Kreisbezügen und Fehlern, die sich fortpflanzen
-  arbeitszeit  Stempelzeiten über Mitternacht, Pflichtpausen
   vorlage      Textvorlage mit verschachtelten Blöcken
   verbindung   früheste Ankunft im Fahrplan
-  drei_fehler  gegebenen Code mit drei eingebauten Fehlern berichtigen
 
 Vorlage(rng, gerade) -> (Funktionsname, Beschreibung, Referenzcode, Testeingaben, Fehler). Fehler sind Ersetzungen
 (Name, alt, neu) im Referenzcode: So sieht eine typische falsche Lösung aus. gerade schaltet eine Regel um, damit sich die
@@ -165,100 +163,6 @@ def tabelle(rng, gerade):
               ("#WERT vor #KREIS", 'if z in kreis:\n            v = "#KREIS"',
                'if z in kreis:\n            v = "#WERT" if any(art(x) == "text" for x in bezug[z][1]) else "#KREIS"')]
     return "tabelle", spec, ref, cases, falsch
-
-
-# ---------- arbeitszeit ----------
-
-ARBEITSZEIT_REF = '''from datetime import datetime
-
-def arbeitszeit(stempel):
-    def zeit(s):
-        return datetime.strptime(s, "%Y-%m-%d %H:%M")
-    schichten = []
-    for z, art in sorted(stempel, key=lambda s: zeit(s[0])):
-        if art == "kommen":
-            schichten.append([])
-        if schichten:
-            schichten[-1].append((zeit(z), art))
-    out = []
-    for s in schichten:
-        tag = s[0][0].strftime("%Y-%m-%d")
-        arten = [a for _, a in s]
-        n = len(arten)
-        gut = n >= 2 and n % 2 == 0 and arten[-1] == "gehen" and all(
-            a == ("pause" if i % 2 else "weiter") for i, a in enumerate(arten[1:-1], 1))
-        if not gut:
-            out.append([tag, None])
-            continue
-        def minuten(a, b):
-            return int((b - a).total_seconds() // 60)
-        pausen = [minuten(s[i][0], s[i + 1][0]) for i in range(1, n - 1, 2)]
-        arbeit = minuten(s[0][0], s[-1][0]) - sum(pausen)
-        pflicht, grenze = (45, 540) if arbeit > 540 else (30, 360) if arbeit > 360 else (0, 0)
-        fehlt = max(0, pflicht - sum(p for p in pausen if p >= 15))
-        netto = arbeit - fehlt
-        if SCHWELLE and fehlt:
-            netto = max(netto, grenze)
-        out.append([tag, netto])
-    return out
-'''
-
-
-def arbeitszeit(rng, gerade):
-    schwelle = gerade
-    ende = ("Der Abzug endet an der Schwelle: Das Ergebnis sinkt durch ihn nie unter 540 Minuten (Schwelle 9 Stunden) bzw. "
-            "360 Minuten (Schwelle 6 Stunden)." if schwelle else
-            "Der Abzug gilt immer voll, auch wenn das Ergebnis dadurch unter die Schwelle fällt.")
-    spec = (
-        "Schreibe eine Python-Funktion `arbeitszeit(stempel: list) -> list`. Jeder Stempel ist "
-        "[\"JJJJ-MM-TT HH:MM\", art] mit art \"kommen\", \"gehen\", \"pause\" (Pause beginnt) oder \"weiter\" (Pause endet). Die "
-        "Liste ist unsortiert, keine zwei Stempel haben dieselbe Zeit. Schichten können über Mitternacht gehen.\n\n"
-        "- Nach Zeit sortiert beginnt jedes \"kommen\" eine neue Schicht. Zu ihr gehören alle Stempel bis zum nächsten "
-        "\"kommen\". Stempel vor dem ersten \"kommen\" werden ignoriert.\n"
-        "- Eine Schicht ist vollständig, wenn auf \"kommen\" beliebig viele Paare \"pause\", \"weiter\" folgen und sie mit "
-        "genau einem \"gehen\" endet. Sonst ist ihr Ergebnis None.\n"
-        "- Arbeitszeit = Zeit von \"kommen\" bis \"gehen\" minus alle gestempelten Pausen.\n"
-        "- Pflichtpause: 45 Minuten bei mehr als 9 Stunden Arbeitszeit, 30 Minuten bei mehr als 6 Stunden, sonst keine. "
-        "Angerechnet werden nur gestempelte Pausen von mindestens 15 Minuten. Was zur Pflichtpause fehlt, wird von der "
-        f"Arbeitszeit abgezogen. {ende}\n\n"
-        "Gib je Schicht [Tag des \"kommen\" als \"JJJJ-MM-TT\", Minuten oder None] zurück, nach Zeit geordnet.")
-    ref = ARBEITSZEIT_REF.replace("SCHWELLE", str(schwelle))
-
-    def fall(arten=None):
-        out, t = [], rng.randint(0, 20) * 1440 + rng.randint(300, 1380)
-
-        def stempel(minute, art):
-            tag, m = divmod(minute, 1440)
-            out.append([f"2026-0{3 + tag // 28}-{tag % 28 + 1:02d} {m // 60:02d}:{m % 60:02d}", art])
-        if rng.random() < 0.2:
-            stempel(t - 200, "gehen")
-        for _ in range(rng.randint(1, 4)):
-            ziel = rng.choice([rng.randint(60, 350), 360, rng.randint(361, 389), rng.randint(390, 540), rng.randint(541, 584),
-                               rng.randint(585, 700)])
-            pausen = rng.choice([[], [], [rng.randint(5, 14)], [rng.randint(15, 29)], [rng.randint(5, 14), rng.randint(15, 40)],
-                                 [15, 15], [rng.randint(30, 60)]])
-            folge = [(t, "kommen")]
-            stueck = ziel // (len(pausen) + 1)
-            for p in pausen:
-                t += stueck
-                folge.append((t, "pause"))
-                t += p
-                folge.append((t, "weiter"))
-            t += ziel - stueck * len(pausen)
-            folge.append((t, "gehen"))
-            if rng.random() < 0.22 and len(folge) > 1:
-                folge.pop(rng.randrange(1, len(folge)))
-            for z, a in folge:
-                stempel(z, a)
-            t += rng.randint(300, 1500)
-        rng.shuffle(out)
-        return [out]
-    cases = [[[]], [[["2026-03-02 08:00", "kommen"], ["2026-03-02 14:00", "gehen"]]],
-             [[["2026-03-02 22:00", "kommen"], ["2026-03-03 04:10", "gehen"]]],
-             [[["2026-03-02 08:00", "kommen"], ["2026-03-02 17:20", "gehen"]]]] + [fall() for _ in range(26)]
-    falsch = [("kurze Pausen angerechnet", "if p >= 15", "if p >= 0"),
-              ("Schwelle verwechselt", f"if {schwelle} and fehlt:", f"if {not schwelle} and fehlt:")]
-    return "arbeitszeit", spec, ref, cases, falsch
 
 
 # ---------- vorlage ----------
@@ -461,100 +365,9 @@ def verbindung(rng, gerade):
     return "reise", spec, ref, cases, falsch
 
 
-# ---------- drei_fehler ----------
-
-LAGER_REF = '''def lagerwert(bewegungen):
-    lager = {}      # Artikel -> Liste [Menge, Preis], älteste Schicht zuerst
-    entnommen = {}  # Artikel -> Liste [Menge, Preis] in der Reihenfolge der Entnahme
-    fehlmenge = {}
-    einsatz = 0
-    for b in sorted(bewegungen, key=lambda b: b[0]):
-        art, artikel, menge = b[1], b[2], b[3]
-        schichten = lager.setdefault(artikel, [])
-        raus = entnommen.setdefault(artikel, [])
-        if art == "zugang":
-            schichten.append([menge, b[4]])
-        elif art == "abgang":
-            while menge > 0 and schichten:
-                schicht = schichten[0]
-                n = min(menge, schicht[0])
-                schicht[0] -= n
-                menge -= n
-                einsatz += n * schicht[1]
-                raus.append([n, schicht[1]])
-                if schicht[0] == 0:
-                    schichten.pop(0)
-            if menge > 0:
-                fehlmenge[artikel] = fehlmenge.get(artikel, 0) + menge
-        elif art == "retoure":
-            while menge > 0 and raus:
-                letzte = raus[-1]
-                n = min(menge, letzte[0])
-                letzte[0] -= n
-                menge -= n
-                einsatz -= n * letzte[1]
-                schichten.insert(0, [n, letzte[1]])
-                if letzte[0] == 0:
-                    raus.pop()
-    wert = {}
-    for artikel, schichten in lager.items():
-        summe = 0
-        for menge, preis in schichten:
-            summe += menge * preis
-        if schichten:
-            wert[artikel] = summe
-    return {"wert": wert, "einsatz": einsatz, "fehlmenge": fehlmenge}
-'''
-LAGER_FEHLER = [
-    ("Fehlmenge überschrieben", "fehlmenge[artikel] = fehlmenge.get(artikel, 0) + menge", "fehlmenge[artikel] = menge"),
-    ("Retoure ans Ende gelegt", "schichten.insert(0, [n, letzte[1]])", "schichten.append([n, letzte[1]])"),
-    ("Retoure nicht vom Einsatz abgezogen", "                einsatz -= n * letzte[1]\n", ""),
-    ("leere Schicht beendet die Entnahme", "if schicht[0] == 0:\n                    schichten.pop(0)",
-     "if schicht[0] == 0:\n                    schichten.pop(0)\n                    break"),
-]
-
-
-def drei_fehler(rng, gerade):
-    fehler = [("Eingabe wird umsortiert", "for b in sorted(bewegungen, key=lambda b: b[0]):",
-               "bewegungen.sort(key=lambda b: b[0])\n    for b in bewegungen:")] + rng.sample(LAGER_FEHLER, 2)
-    kaputt = LAGER_REF
-    for _, alt, neu in fehler:
-        assert kaputt.count(alt) == 1, alt
-        kaputt = kaputt.replace(alt, neu)
-    spec = (
-        "Die folgende Python-Funktion bewertet ein Lager nach dem Verfahren „First in, first out“. Sie enthält genau drei "
-        "Fehler. Finde und behebe sie und gib die ganze berichtigte Funktion zurück.\n\nSo soll sie arbeiten:\n"
-        "- Jede Bewegung ist [datum, art, artikel, menge] oder beim Zugang [datum, \"zugang\", artikel, menge, preis]; datum ist "
-        "\"JJJJ-MM-TT\", preis ganze Cent je Stück. Die Liste ist nicht sortiert; am selben Tag gilt die Reihenfolge der Liste. "
-        "Die übergebene Liste darf nicht verändert werden.\n"
-        "- \"zugang\" legt eine neue Schicht ins Lager.\n"
-        "- \"abgang\" entnimmt aus den ältesten Schichten zuerst, bei Bedarf aus mehreren. Reicht der Bestand nicht, zählt der "
-        "Rest zur Fehlmenge des Artikels; Fehlmengen addieren sich.\n"
-        "- \"retoure\" legt zuletzt entnommene Ware zurück: die letzte Entnahme zuerst, zu ihrem alten Preis, vor die übrigen "
-        "Schichten, sodass sie als Nächstes wieder entnommen wird. Der Wareneinsatz sinkt entsprechend. Was über die bisher "
-        "entnommene Menge hinausgeht, wird ignoriert.\n"
-        "- Ergebnis: \"wert\" (Lagerwert je Artikel mit Bestand), \"einsatz\" (Wert aller Entnahmen abzüglich Retouren) "
-        "und \"fehlmenge\" (je Artikel, nur wenn es eine gibt).\n\n"
-        f"```python\n{kaputt}```")
-
-    def fall():
-        art = rng.sample(["Ventil", "Filter", "Kabel"], rng.randint(1, 2))
-        out = []
-        for _ in range(rng.randint(5, 14)):
-            a, x = rng.choice(art), rng.random()
-            b = [f"2026-0{rng.randint(1, 6)}-{rng.randint(1, 28):02d}", "zugang" if x < 0.45 else "abgang" if x < 0.8 else "retoure",
-                 a, rng.randint(1, 12)]
-            out.append(b + [rng.randint(100, 900)] if b[1] == "zugang" else b)
-        return [out]
-    cases = [[[]]] + [fall() for _ in range(24)]
-    # typische falsche Lösung: einer der drei Fehler bleibt drin
-    return "lagerwert", spec, LAGER_REF, cases, [(f"nicht behoben: {n}", a, b) for n, a, b in fehler]
-
-
 # ---------- Aufgaben bauen ----------
 
-VORLAGEN = {"ausdruck": ausdruck, "tabelle": tabelle, "arbeitszeit": arbeitszeit, "vorlage": vorlage,
-            "verbindung": verbindung, "drei_fehler": drei_fehler}
+VORLAGEN = {"ausdruck": ausdruck, "tabelle": tabelle, "vorlage": vorlage, "verbindung": verbindung}
 
 
 def _verbotenes(code):
@@ -577,28 +390,26 @@ def _ergebnisse(code: str, name: str, cases: list) -> list:
     exec(code, ns)
     out = []
     for args in cases:
-        eigene = json.loads(json.dumps(args))
         try:
-            erg = json.loads(json.dumps(ns[name](*eigene)))
+            out.append(json.loads(json.dumps(ns[name](*json.loads(json.dumps(args))))))
         except Exception as e:  # noqa: BLE001 - eine falsche Lösung darf abstürzen
-            erg = f"!{type(e).__name__}"
-        out.append((erg, eigene == args))
+            out.append(f"!{type(e).__name__}")
     return out
 
 
 def _bauen(vorlage_, seed, name):
     """Aufgabe mit Testeingaben, die jeden der typischen Fehler entlarven."""
     for versuch in range(30):
-        rng = random.Random(f"code3-{seed}-{name}-{versuch}")
+        rng = random.Random(f"code4-{seed}-{name}-{versuch}")
         fn, spec, ref, cases, fehler = vorlage_(rng, seed % 2 == 0)
         soll = _ergebnisse(ref, fn, cases)
-        assert not any(isinstance(e, str) and e.startswith("!") for e, _ in soll), (name, seed)
+        assert not any(isinstance(e, str) and e.startswith("!") for e in soll), (name, seed)
         falsch = []
         for titel, alt, neu in fehler:
             assert ref.count(alt) == 1, (name, alt)
             falsch.append((titel, ref.replace(alt, neu)))
         if all(_ergebnisse(code, fn, cases) != soll for _, code in falsch):
-            return fn, spec, ref, [[a, e] for a, (e, _) in zip(cases, soll)], falsch
+            return fn, spec, ref, [[a, e] for a, e in zip(cases, soll)], falsch
     raise RuntimeError(f"{name}, Seed {seed}: Testfälle entlarven nicht alle Fehler")
 
 
@@ -607,13 +418,13 @@ def generate(profile: dict, seed: int) -> list:
     for name in profile["code"]:
         fn, spec, ref, cases, falsch = _bauen(VORLAGEN[name], seed, name)
 
-        def check(answer, env, fn=fn, cases=cases, fest=name == "drei_fehler", ohne_eval=name == "ausdruck"):
+        def check(answer, env, fn=fn, cases=cases, ohne_eval=name == "ausdruck"):
             code = extract_block(answer, "python") or extract_block(answer, "py")
             if not code:
                 return 0.0, "kein Python-Codeblock in der Antwort"
             if ohne_eval and _verbotenes(code):
                 return 0.0, f"{_verbotenes(code)} ist nicht erlaubt"
-            r = env.sandbox.run_tests(code, fn, cases, eingaben_fest=fest)
+            r = env.sandbox.run_tests(code, fn, cases)
             ok = r.get("passed") == r.get("total")
             detail = f"{r.get('passed', 0)}/{r.get('total', len(cases))} Tests"
             if r.get("fehler"):

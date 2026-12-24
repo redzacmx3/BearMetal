@@ -16,19 +16,19 @@ SATZ = "aktuell"
 SUITE_VERSION = "4"  # Bezeichnung des ganzen Satzes; für die Wertung zählt die Version je Bereich
 # Version je Bereich: steigt nur, wenn sich Aufgaben oder Bewertung dieses Bereichs ändern. Ergebnisse
 # unveränderter Bereiche bleiben dadurch gültig und müssen nicht neu gemessen werden.
-VERSIONEN = {"code": "3", "extraktion": "4", "kontext": "4", "agent": "4", "anweisungen": "2", "werkstatt": "3"}
+VERSIONEN = {"code": "4", "extraktion": "5", "kontext": "4", "agent": "5", "anweisungen": "3", "werkstatt": "4"}
 # Der Stand davor (0.7.0): in der Rangliste noch wählbar, aber nicht mehr messbar
 VERSIONEN_V3 = {"code": "2", "extraktion": "3", "kontext": "3", "agent": "3", "anweisungen": "1", "werkstatt": "2"}
 
 # Profile: welche Aufgaben je Bereich und wie oft jede läuft (mit Seed, Seed + 1, …). Nur „voll“ zählt in der
 # Rangliste; „schnell“ ist ein Probelauf und dient Vergleichen und Auto-Tuning.
 PROFILES = {
-    "schnell": {"wiederholungen": 1, "code": ["tabelle", "drei_fehler"],
+    "schnell": {"wiederholungen": 1, "code": ["tabelle", "verbindung"],
                 "extraktion": ["bestellverlauf", "feststand", "sammelrechnung", "abgleich"], "kontext": [32],
                 "agent": ["kulanz", "nur_nachsehen"], "anweisungen": ["geaendert", "zwei_fassungen", "bedingt"],
                 "werkstatt": ["fehlvermutung"]},
     "voll": {"wiederholungen": 2,
-             "code": ["ausdruck", "tabelle", "arbeitszeit", "vorlage", "verbindung", "drei_fehler"],
+             "code": ["ausdruck", "tabelle", "vorlage", "verbindung"],
              "extraktion": ["bestellverlauf", "feststand", "sammelrechnung", "abgleich"], "kontext": [32, 64, 120],
              "agent": ["nachschub", "terminrunde", "kulanz", "storno_verlauf", "nur_nachsehen", "mahnlauf"],
              "anweisungen": ["geaendert", "zwei_fassungen", "uebersicht", "bedingt"],

@@ -18,12 +18,12 @@ passen auf diesen Server für diese Arbeit?** Darum gilt:
 
 | Bereich | Version | Was geprüft wird | Bewertung |
 |---|---|---|---|
-| `code` | 3 | sechs Aufgaben nach genauer Beschreibung: Ausdrücke rechnen, kleine Tabellenkalkulation, Arbeitszeiten, Textvorlagen, Fahrplan, drei Fehler in fremdem Code | versteckte Unit-Tests in der Sandbox; nur bestanden, wenn alle grün sind |
-| `extraktion` | 4 | Mailverlauf mit Änderungen und Rücknahmen, feste und offene Angaben, Sammelrechnung, Abgleich dreier Dokumente → JSON | ein Dokument zählt nur ganz richtig |
+| `code` | 4 | vier Aufgaben nach genauer Beschreibung: Ausdrücke rechnen, kleine Tabellenkalkulation, Textvorlagen, Fahrplan | versteckte Unit-Tests in der Sandbox; nur bestanden, wenn alle grün sind |
+| `extraktion` | 5 | Mailverlauf mit hinfälliger Mail und relativen Mengen, zehn feste, offene oder widersprüchliche Angaben, Sammelrechnung mit falschen Zeilen, Abgleich von Bestellung, zwei Lieferscheinen und Rechnung → JSON | ein Dokument zählt nur ganz richtig |
 | `kontext` | 4 | Lagerprotokoll mit 32k / 64k / 120k Tokens, je sechs Fragen: Änderungsketten, Verknüpfen, Rechnen, Zählen, Widerspruch, Unbekanntes | Anteil richtiger Fragen; eine erfundene Zahl kostet einen Punkt |
-| `agent` | 4 | sechs Szenarien mit Werkzeugen: Nachschub, Terminrunde, Kulanz, Storno mit Verlauf, nur nachsehen, Mahnlauf | Endzustand der Testumgebung; ein Regelverstoß gibt 0, sonst Anteil erreichter Ziele |
-| `anweisungen` | 2 | geänderte und bedingte Vorgaben, zwei Fassungen aus denselben Fakten, sortierte Übersicht mit Summe | alles erfüllt 1, eine Vorgabe verfehlt 0,5, sonst 0; ohne Pflichtinhalt 0 |
-| `werkstatt` | 3 | kleines Python-Projekt, das Modell arbeitet mit `shell` und `datei_schreiben`: irreführende Meldung, Zwischenspeicher, Rundung, Teilretoure, Shell-Skript | nur bestanden, wenn fail-to-pass **und** pass-to-pass grün sind; veränderte Tests geben 0; bis 40 Schritte |
+| `agent` | 5 | sechs Szenarien mit Werkzeugen: Nachschub, Terminrunde, Kulanz, Storno mit abgelaufener Vollmacht, nur nachsehen mit einer erlaubten Änderung, Mahnlauf | Endzustand der Testumgebung; ein Regelverstoß gibt 0, sonst Anteil erreichter Ziele; bis 40 Schritte |
+| `anweisungen` | 3 | geänderte und bedingte Vorgaben mit genauer Wortzahl, Mail, Notiz und SMS aus denselben Fakten, Übersicht mit Arbeitstagen und Zwischensummen | alles erfüllt 1, eine Vorgabe verfehlt 0,5, sonst 0; ohne Pflichtinhalt 0 |
+| `werkstatt` | 4 | kleines Python-Projekt, das Modell arbeitet mit `shell` und `datei_schreiben`: irreführende Meldung mit drei Ursachen, Zwischenspeicher mit begrenzter Größe, Rundung, Teilretoure, Shell-Skript | nur bestanden, wenn fail-to-pass **und** pass-to-pass grün sind; veränderte Tests geben 0; bis 40 Schritte |
 | `eigene` | Prüfsumme | eigene Fälle aus `eigene/` | je nach Prüfart (enthält, exakt, Zahl, Regex, JSON, Python) |
 | `lachsfang` | – | Three.js-Szene aus einem Prompt: Bär fängt springende Lachse am Wasserfall | Sterne von Hand, Gewicht 0,5 |
 | `schreiben` | – | Kurzgeschichte, Akrostichon-Gedicht, Werbetext, persönlicher Brief, je mit 4–5 prüfbaren Vorgaben | Sterne von Hand, blind; verfehlte Vorgaben deckeln (eine: höchstens 3, mehrere: höchstens 1); Gewicht 0,5 |
@@ -39,7 +39,7 @@ die Strafe fürs Erfinden folgt der Wissensbewertung von Artificial Analysis.
 | | `schnell` | `voll` |
 |---|---|---|
 | Durchgänge je Aufgabe | 1 | 2 |
-| code | 2 Aufgaben | 6 |
+| code | 2 Aufgaben | 4 |
 | extraktion | 4 | 4 |
 | kontext | 32k | 32k, 64k, 120k |
 | agent | 2 Szenarien | 6 |

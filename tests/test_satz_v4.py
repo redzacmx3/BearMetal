@@ -1,7 +1,7 @@
 """Satz v4: Jede Aufgabe hat eine Referenz mit vollen Punkten, und typische Fehler bekommen sie nicht."""
 import collections
 import concurrent.futures
-import json
+import datetime
 import os
 import unittest
 
@@ -16,11 +16,11 @@ SEEDS_SANDBOX = SEEDS if VOLL else range(1, 4)  # jede Prüfung startet hier Pro
 class Aufbau(unittest.TestCase):
     def test_versionen(self):
         self.assertEqual({b: A.VERSIONEN[b] for b in A.BEREICHE},
-                         {"code": "3", "extraktion": "4", "kontext": "4", "agent": "4", "anweisungen": "2", "werkstatt": "3"})
+                         {"code": "4", "extraktion": "5", "kontext": "4", "agent": "5", "anweisungen": "3", "werkstatt": "4"})
 
     def test_umfang(self):
         je = {b: len(A.generate(b, "voll", 1)) for b in A.BEREICHE}
-        self.assertEqual(je, {"werkstatt": 5, "agent": 6, "code": 6, "extraktion": 4, "kontext": 3, "anweisungen": 4})
+        self.assertEqual(je, {"werkstatt": 5, "agent": 6, "code": 4, "extraktion": 4, "kontext": 3, "anweisungen": 4})
         self.assertEqual(je, {b: A.anzahl("voll", b) for b in A.BEREICHE})
         self.assertEqual(A.PROFILES["voll"]["wiederholungen"], 2)
         self.assertEqual(sum(len(A.generate(b, "schnell", 1)) for b in A.BEREICHE), 13)
@@ -116,13 +116,29 @@ class Projektordner(unittest.TestCase):
             self.assertEqual(os.listdir(fremd), [])
 
 
-class Eingaben(unittest.TestCase):
-    def test_veraenderte_eingabe_faellt_nur_auf_wenn_verlangt(self):
-        s, code = Sandbox("lokal"), "def f(x):\n    x.sort()\n    return x[0]\n"
-        self.assertEqual(s.run_tests(code, "f", [[[[2, 1]], 1]])["passed"], 1)
-        r = s.run_tests(code, "f", [[[[2, 1]], 1]], eingaben_fest=True)
-        self.assertEqual(r["passed"], 0)
-        self.assertIn("Eingabe verändert", json.dumps(r, ensure_ascii=False))
+class Einzelheiten(unittest.TestCase):
+    def test_werkzeug_nennt_was_erhalten_bleibt(self):
+        from bearmetal_lib.aufgaben import werkstatt
+        self.assertIn("/tmp ist danach wieder leer", werkstatt.TOOLS[0]["function"]["description"])
+
+    def test_arbeitstage(self):
+        from bearmetal_lib.aufgaben.anweisungen import arbeitstage
+        fr = datetime.date(2027, 3, 5)
+        for tage, soll in ((0, 0), (1, 0), (2, 0), (3, 1), (7, 5), (-1, -1), (-7, -5), (-6, -5)):
+            self.assertEqual(arbeitstage(fr, fr + datetime.timedelta(days=tage)), soll, tage)
+        sa = fr + datetime.timedelta(days=1)  # Frist am Wochenende
+        self.assertEqual(arbeitstage(sa + datetime.timedelta(days=3), sa), -2)
+
+    def test_kulanz_nennt_die_grenze_des_kunden(self):
+        details = []
+        for seed in range(1, 9):
+            t = next(t for t in A.generate("agent", "voll", seed) if t.id == "agent/kulanz")
+            for _, aufrufe, antwort in t.falsche:
+                env = aufgabenlauf.Env(None, t.world_factory())
+                for name, args in aufrufe:
+                    env.world.call(name, args)
+                details.append(t.check(antwort(env) if callable(antwort) else antwort, env)[1])
+        self.assertTrue(any("nach Eingang bearbeitet" in d for d in details), details[:4])
 
 
 if __name__ == "__main__":

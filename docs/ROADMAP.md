@@ -2,14 +2,18 @@
 
 Geplante Erweiterungen, noch nicht begonnen. Erledigtes steht im [CHANGELOG](../CHANGELOG.md).
 
-## 0.8.0: Probelauf der neuen Aufgaben
+## Aufgabensatz v4: Probelauf
 
-Die Aufgaben sind gebaut. Als Nächstes laufen Muse-Glimmer, Qwen4 und Qwen3.6 mit `voll` auf Vulkan:
+Erster Lauf (23.12.2026): Muse-Glimmer 4,95 Sterne, Qwen4 4,01, Qwen3.6 ohne Denken 1,48. Danach einmal nachgeschärft. Die Probe der
+zehn neuen Extraktions-, Anweisungs- und Agent-Aufgaben (je zwei Durchgänge): Glimmer 20 von 20, Qwen4 18,5, Qwen4 - Fast 5,2,
+Qwen3.6 1,6. Noch schwerere Aufgaben dieser Art trennen die starken Modelle also kaum und lassen die ohne Denken bei null. Es bleibt bei
+dieser einen Runde, auch wenn Glimmer über 4,3 Sternen liegt.
 
-- Lösen alle drei eine Aufgabe in beiden Durchgängen, wird sie schwerer. Löst sie keines, werden die Antworten gelesen.
-- Prüfen, ob llama eine abgebrochene Antwort wirklich beendet (Zeitgrenze).
-- Fertig, wenn das stärkste Modell zwischen 3 und 4,3 Sternen liegt und der Abstand zum schwächsten mindestens 0,7 beträgt.
-- Dauert ein Lauf zu lange, wird zuerst bei `code` gekürzt (sechs auf vier Aufgaben).
+Als Nächstes laufen die drei Modelle noch einmal mit `voll` auf Vulkan (Kontext bleibt gültig):
+
+- Löst keines der drei eine Aufgabe, werden die Antworten gelesen.
+- Werkstatt ansehen: Die neuen Fassungen liefen noch nicht mit echten Modellen.
+- Danach die stärksten Modelle messen und den Abgleich wiederholen.
 
 ## Danach: Einstellungen vergleichen, Version 2: Quantisierung
 
