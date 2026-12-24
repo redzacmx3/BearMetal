@@ -1,5 +1,10 @@
 # Änderungen
 
+## 0.8.2 · 24.12.2026
+
+**Behoben:** Die Werkstatt-Aufgabe `zwischenspeicher` wertete manche richtige Lösung als falsch. Im Probelauf traf es Muse-Glimmer im
+ersten Durchgang. Die Aufgaben selbst bleiben gleich, die anderen Ergebnisse gelten weiter.
+
 ## 0.8.1 · 24.12.2026
 
 **Aufgaben nachgeschärft:** Im Probelauf mit drei Modellen löste Muse-Glimmer fast alles, und vier Aufgaben lösten alle drei.

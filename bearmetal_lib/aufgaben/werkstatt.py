@@ -141,8 +141,16 @@ def zwischenspeicher(rng, files, w):
     neue_staffel = mit_anderen(p.preise, "STAFFEL", staffel, lambda: richtig.summe(viele))
     neuer_code = mit_anderen(richtig, "GUTSCHEINE", {**w["gutscheine"], c2: neuer}, lambda: richtig.summe(wenige, c2))
     neue_grenze = mit_anderen(richtig, "MAX_RABATT", 2, lambda: richtig.summe(wenige, c2))
-    versteckt = P.test("warenkorb", "TestMeldung", f'''    def setUp(self):
-        warenkorb._SPEICHER.clear()
+    versteckt = P.test("warenkorb", "TestMeldung", f'''    def setUp(self):  # zählt mit, von Anfang an: Ein Austausch mittendrin wäre selbst eine Änderung
+        zaehler = mock.patch.object(preise, "endpreis", wraps=preise.endpreis)
+        self.endpreis = zaehler.start()
+        self.addCleanup(zaehler.stop)
+
+    def ohne_rechnen(self, positionen, code=None):
+        vorher = self.endpreis.call_count
+        ergebnis = warenkorb.summe(positionen, code)
+        self.assertEqual(self.endpreis.call_count, vorher, "neu gerechnet")
+        return ergebnis
 
     def test_erst_mit_dann_ohne(self):
         self.assertEqual(warenkorb.summe({a!r}, "{c1}"), {mit!r})
@@ -188,8 +196,7 @@ def zwischenspeicher(rng, files, w):
     def test_speicher_bleibt(self):
         for code in (None, "{c1}"):
             erste = warenkorb.summe({e!r}, code)
-            with mock.patch.object(preise, "endpreis", side_effect=AssertionError("neu gerechnet")):
-                self.assertEqual(warenkorb.summe({e!r}, code), erste)
+            self.assertEqual(self.ohne_rechnen({e!r}, code), erste)
 
     def test_speicher_begrenzt(self):
         for k in range(1, {plaetze + 1}):
@@ -198,11 +205,8 @@ def zwischenspeicher(rng, files, w):
         for k in range({plaetze + 1}, {plaetze + 11}):
             warenkorb.summe([(float(k), 1)])
             self.assertLessEqual(len(warenkorb._SPEICHER), {plaetze})
-        with mock.patch.object(preise, "endpreis", side_effect=AssertionError("neu gerechnet")):
-            self.assertEqual(warenkorb.summe([(1.0, 1)]), 1.0)
-            self.assertEqual(warenkorb.summe([(12.0, 1)]), 12.0)
-            with self.assertRaises(AssertionError):
-                warenkorb.summe([(2.0, 1)])
+        self.assertEqual(self.ohne_rechnen([(1.0, 1)]), 1.0)
+        self.assertEqual(self.ohne_rechnen([(12.0, 1)]), 12.0)
 ''').replace("import unittest\n\nfrom shop import warenkorb", "import unittest\nfrom unittest import mock\n\nfrom shop import preise, warenkorb")
     pos = " und ".join(f"{m} × {P.euro(x)} €" for x, m in a)
     meldung = (f"Die Summe im Warenkorb stimmt manchmal nicht. Eine Kundin hatte {pos} im Warenkorb und den Gutschein {c1} eingelöst, richtig waren {P.euro(mit)} €. "

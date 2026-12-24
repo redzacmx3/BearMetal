@@ -9,10 +9,11 @@ zehn neuen Extraktions-, Anweisungs- und Agent-Aufgaben (je zwei Durchgänge): G
 Qwen3.6 1,6. Noch schwerere Aufgaben dieser Art trennen die starken Modelle also kaum und lassen die ohne Denken bei null. Es bleibt bei
 dieser einen Runde, auch wenn Glimmer über 4,3 Sternen liegt.
 
-Als Nächstes laufen die drei Modelle noch einmal mit `voll` auf Vulkan (Kontext bleibt gültig):
+Zweiter Lauf (24.12.2026, 0.8.1): Glimmer in Code 4,4 und Werkstatt 4,5, sonst 5; Qwen4 Code 3,1, Agent 3,75, Werkstatt 3,0, sonst 5;
+Qwen3.6 zwischen 0,3 und 2,0. Bei `werkstatt/zwischenspeicher` wertete der versteckte Test eine richtige Lösung von Glimmer als falsch, das ist
+behoben. Als Nächstes:
 
-- Löst keines der drei eine Aufgabe, werden die Antworten gelesen.
-- Werkstatt ansehen: Die neuen Fassungen liefen noch nicht mit echten Modellen.
+- Werkstatt mit Glimmer wiederholen, die übrigen Ergebnisse gelten.
 - Danach die stärksten Modelle messen und den Abgleich wiederholen.
 
 ## Danach: Einstellungen vergleichen, Version 2: Quantisierung

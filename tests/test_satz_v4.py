@@ -121,6 +121,29 @@ class Einzelheiten(unittest.TestCase):
         from bearmetal_lib.aufgaben import werkstatt
         self.assertIn("/tmp ist danach wieder leer", werkstatt.TOOLS[0]["function"]["description"])
 
+    def test_zwischenspeicher_nimmt_andere_richtige_loesungen(self):
+        """Der versteckte Test darf den Speicher nicht selbst ungültig machen, indem er Funktionen austauscht oder _SPEICHER leert."""
+        t = next(t for t in A.generate("werkstatt", "voll", 1) if t.id == "werkstatt/zwischenspeicher")
+        (_, args), = t.reference_calls
+        code = args["inhalt"]
+        grenze = "MAX_RABATT, tuple(map(tuple, preise.STAFFEL))"
+        treffer = "    if schluessel in _SPEICHER:\n"
+        self.assertEqual((code.count(grenze), code.count(treffer)), (1, 1))
+        varianten = {"Preisfunktion im Schlüssel": code.replace(grenze, grenze + ", preise.endpreis"),
+                     "zweites Verzeichnis daneben": code.replace(treffer, treffer + "        _SEIT[schluessel] += 1\n")
+                     .replace("    _SPEICHER[schluessel] = ergebnis\n", "    _SPEICHER[schluessel] = ergebnis\n    _SEIT[schluessel] = 1\n")
+                     .replace("\n\ndef listenpreis", "\n_SEIT = {}\n\n\ndef listenpreis", 1),
+                     "beim Import übernommen": code.replace("from . import geld, preise\n", "from . import geld, preise\nfrom .preise import endpreis\n")
+                     .replace("preise.endpreis(", "endpreis(")}
+        sandbox = Sandbox("lokal")
+        for name, inhalt in varianten.items():
+            with self.subTest(name):
+                self.assertNotEqual(inhalt, code)
+                env = aufgabenlauf.Env(sandbox, t.world_factory(sandbox=sandbox))
+                env.world.call("datei_schreiben", {**args, "inhalt": inhalt})
+                punkte, detail = t.check("erledigt", env)
+                self.assertEqual(punkte, 1.0, detail)
+
     def test_arbeitstage(self):
         from bearmetal_lib.aufgaben.anweisungen import arbeitstage
         fr = datetime.date(2027, 3, 5)
