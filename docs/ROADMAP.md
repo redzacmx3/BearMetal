@@ -11,10 +11,9 @@ dieser einen Runde, auch wenn Glimmer über 4,3 Sternen liegt.
 
 Zweiter Lauf (24.12.2026, 0.8.1): Glimmer in Code 4,4 und Werkstatt 4,5, sonst 5; Qwen4 Code 3,1, Agent 3,75, Werkstatt 3,0, sonst 5;
 Qwen3.6 zwischen 0,3 und 2,0. Bei `werkstatt/zwischenspeicher` wertete der versteckte Test eine richtige Lösung von Glimmer als falsch, das ist
-behoben. Als Nächstes:
+behoben. Die Wiederholung ergab 5,0.
 
-- Werkstatt mit Glimmer wiederholen, die übrigen Ergebnisse gelten.
-- Danach die stärksten Modelle messen und den Abgleich wiederholen.
+Abgeschlossen am 28.12.2026: zehn Modelle gemessen, Abgleich wiederholt, siehe [Erkenntnisse](ERKENNTNISSE.md).
 
 ## Danach: Einstellungen vergleichen, Version 2: Quantisierung
 

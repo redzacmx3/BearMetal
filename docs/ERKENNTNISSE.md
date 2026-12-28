@@ -1,7 +1,35 @@
 # Bisherige Erkenntnisse
 
 Ergebnisse der Läufe auf dem eigenen Server (AMD Radeon AI PRO R9700, 32 GB). Die Rohdaten liegen in
-`results/` auf dem Server und sind nicht im Repository. Stand: 07.12.2026.
+`results/` auf dem Server und sind nicht im Repository. Stand: 28.12.2026.
+
+## Satz v4: zehn Modelle (Läufe 20261224-1225, 20261224-2215, 20261227-1715)
+
+Profil `voll`, nur Vulkan, je Aufgabe zwei Durchgänge. Qualität aus der Rangliste (mit Lachsfang und Schreiben), Dauer ohne diese beiden.
+
+| Modell | Qualität | Code | Extraktion | Kontext | Agent | Anweisungen | Werkstatt | Dauer |
+|---|---|---|---|---|---|---|---|---|
+| Muse-Glimmer-1.5-30B | 4,83 | 4,4 | 5,0 | 4,7 | 5,0 | 5,0 | 5,0 | ≈ 80 min |
+| Qwen4 | 3,61 | 3,1 | 5,0 | 2,4 | 3,8 | 5,0 | 3,0 | 46 min |
+| Inkling-2-Mini - Fast | 3,56 | 1,9 | 4,4 | 4,0 | 3,6 | 4,4 | 4,5 | 121 min |
+| Inkling-2-Mini - Q8 | 3,50 | 1,9 | 4,4 | 3,1 | 4,4 | 4,1 | 3,0 | 392 min |
+| Qwen3.8-27B - Coding | 3,32 | 0,6 | 5,0 | 0,8 ¹ | 4,1 | 5,0 | 4,5 | 294 min |
+| gemma-chat | 3,32 | 3,8 | 3,8 | 0,8 ¹ | 3,8 | 4,7 | 2,5 | 89 min |
+| Inkling-2-Mini | 3,30 | 1,9 | 5,0 | 2,2 | 3,8 | 4,7 | 2,5 | 353 min |
+| Qwen4 - Fast | 1,92 | 0,6 | 1,3 | 0,6 | 2,8 | 0,6 | 3,5 | 25 min |
+| Qwen3.6 (ohne Denken) | 1,23 | 0,6 | 0,6 | 1,1 | 1,5 | 0,3 | 2,0 | 21 min |
+| Qwen3.8-27B - Fast | 1,20 | 0,0 | 1,3 | 1,8 | 1,7 | 0,3 | 1,0 | 55 min |
+
+¹ Durch die `ctx-size` begrenzt: gemma-chat 32768 (64k und 120k passen nicht), Qwen3.8-27B - Coding 65536 (120k passt nicht, bei 64k
+bleibt zu wenig Platz zum Denken).
+
+- Platz 2 bis 7 liegen innerhalb der Streuung (± 0,4 bis 0,65). Sicher sind nur Glimmer an der Spitze und der Abstand der drei Modelle am Ende.
+- Inkling-2-Mini und Q8 verlieren vor allem durch zu langes Denken (Token- und Zeitgrenze). „Fast“ ist dreimal so schnell und nicht schlechter.
+- Inkling (nicht Q8) und einmal gemma-chat rechnen den Nachschub richtig aus und melden „bestellt“, rufen das Bestellwerkzeug aber nie auf.
+
+**Abgleich** (28.12.2026, Artificial Analysis v5.1.1, LiveBench Release 2026-12-16): Reihenfolge Glimmer, Qwen4, Inkling-2-Mini, Qwen4 - Fast wie
+öffentlich (rho +1,00 bei n = 4). LiveBench gesamt, Coding und Research +1,00, Agentic +0,50, jeweils n = 3. Bei Extraktion haben alle drei 5,0.
+Das ist wegen der wenigen Modelle nur ein Hinweis.
 
 ## Großer Lauf 20261206-0122 (Satz v2)
 

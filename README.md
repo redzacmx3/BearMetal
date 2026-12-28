@@ -155,7 +155,6 @@ Ansehen: `python3 bearmetal.py serve`, dann `http://<server>:8090`. Ohne Anmeldu
 
 ## Geplant
 
-- Aufgabensatz v4 messen: zuerst Probelauf mit drei Modellen, dann die stärksten, danach den Abgleich wiederholen.
 - Weitere Bereiche für `aufgaben`: Rechnen/Logik, Vision mit selbst
   erzeugten Bildern.
 - Grenzen: Schwierigkeits-Leiter, Agenten-Ausdauer (30–50 Schritte), Denk-Budget.
