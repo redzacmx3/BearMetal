@@ -286,6 +286,49 @@ def _vorladen(name, port):
         r.read()
 
 
+def umstellen(ini, werte: dict, cargs, port, laden=None) -> bool:
+    """Werte je Eintrag setzen ({Name: {Schlüssel: Wert}}), llama neu starten und warten, bis alle Einträge wieder da sind;
+    mit laden= das Modell zur Probe laden. Klappt etwas nicht, kommt die Sicherung zurück (False)."""
+    from .korrektheit import load_presets
+    alt = load_presets(ini)
+    bak, ok, gestartet = None, False, False
+    try:
+        text = ini.read_bytes().decode("utf-8")
+        for name, w in werte.items():
+            text = werte_setzen(text, name, w)
+        bak = sicherung(ini)
+        schreiben(ini, text.encode("utf-8"))
+        for name, w in werte.items():
+            print(f"[{name}]: " + ", ".join(f"{k} = {v}" for k, v in w.items()) + f" (Sicherung {bak.name})", flush=True)
+        neu = load_presets(ini)
+        if set(neu) != set(alt) or any(neu[k] != v for k, v in alt.items() if k not in werte) \
+                or any(neu[n].get(k) != v for n, w in werte.items() for k, v in w.items()):
+            raise ValueError("Die models.ini liest sich nach dem Ändern anders als erwartet")
+        gestartet = True
+        _neu_starten(cargs)
+        fehlt = [n for n in werte if not _warte_auf(n, port)]
+        if fehlt:
+            print(f"{', '.join(fehlt)} erscheint nach {WARTEN_S} s nicht in /v1/models.", flush=True)
+        elif laden:
+            print(f"Lade {laden} zur Probe …", flush=True)
+            _vorladen(laden, port)
+        ok = not fehlt
+    except BaseException as e:
+        print(f"Ändern fehlgeschlagen: {type(e).__name__}: {e}", flush=True)
+        ok = False
+    finally:
+        if not ok and bak is not None:
+            stopp_ignorieren()
+            print("Sicherung wird zurückgespielt.", flush=True)
+            zurueckspielen(ini, bak)
+            try:
+                if gestartet:  # vorher lief llama noch mit der alten models.ini
+                    _neu_starten(cargs)
+            except BaseException as e:
+                print(f"llama konnte nicht neu gestartet werden ({e}); Container von Hand starten.", flush=True)
+    return ok
+
+
 def anpassen_main(argv=None):
     """Befehl `anpassen`: Werte im Abschnitt eines Modells setzen (Vorschläge der Modellseite), mit Sicherung,
     llama-Neustart und Rücksicherung, wenn das Modell danach nicht mehr erscheint."""
@@ -308,44 +351,15 @@ def anpassen_main(argv=None):
         werte[k.strip()] = v.strip()
     bench_lock()
     ini = _ini_pfad(a.container)
-    alt = load_presets(ini)
     try:
-        if not werte or a.model not in alt:
+        if not werte or a.model not in load_presets(ini):
             raise ValueError("Nichts zu setzen" if not werte else f"[{a.model}] steht nicht in der models.ini")
-        neu_text = werte_setzen(ini.read_bytes().decode("utf-8"), a.model, werte)
+        werte_setzen(ini.read_bytes().decode("utf-8"), a.model, werte)
         cargs = _compose_args(a.container)
     except (ValueError, SystemExit) as e:
         print(f"Abgebrochen, models.ini unverändert: {e}", flush=True)
         sys.exit(1)
-    bak, ok, gestartet = None, False, False
-    try:
-        bak = sicherung(ini)
-        schreiben(ini, neu_text.encode("utf-8"))
-        print(f"[{a.model}]: " + ", ".join(f"{k} = {v}" for k, v in werte.items()) + f" (Sicherung {bak.name})",
-              flush=True)
-        neu = load_presets(ini)
-        if set(neu) != set(alt) or any(neu[k] != v for k, v in alt.items() if k != a.model) \
-                or any(neu[a.model].get(k) != v for k, v in werte.items()):
-            raise ValueError("Die models.ini liest sich nach dem Ändern anders als erwartet")
-        gestartet = True
-        _neu_starten(cargs)
-        ok = _warte_auf(a.model, a.port)
-        if not ok:
-            print(f"{a.model} erscheint nach {WARTEN_S} s nicht in /v1/models.", flush=True)
-    except BaseException as e:
-        print(f"Ändern fehlgeschlagen: {type(e).__name__}: {e}", flush=True)
-        ok = False
-    finally:
-        if not ok and bak is not None:
-            stopp_ignorieren()
-            print("Sicherung wird zurückgespielt.", flush=True)
-            zurueckspielen(ini, bak)
-            try:
-                if gestartet:  # vorher lief llama noch mit der alten models.ini
-                    _neu_starten(cargs)
-            except BaseException as e:
-                print(f"llama konnte nicht neu gestartet werden ({e}); Container von Hand starten.", flush=True)
-    if not ok:
+    if not umstellen(ini, {a.model: werte}, cargs, a.port):
         sys.exit(1)
     print("Übernommen. Zum Prüfen einen kurzen Lauf starten (Parcours und Aufgaben „schnell“).", flush=True)
 

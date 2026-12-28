@@ -23,7 +23,7 @@ import pathlib
 import re
 import time
 
-from . import ui
+from . import fassungen, ui
 from .common import (bench_lock, Sampler, add_common_args, find_amd_device, find_power_file, finish,
                      json_schreiben, limit, read_mib, resolve_compose, restart_backend, slug, token_limits)
 from .parcours import post
@@ -96,6 +96,7 @@ def run_one(args, dev, backend: str, model: str, outdir: pathlib.Path) -> dict:
         t = resp.get("timings", {})
         prompt_ms, pred_ms = t.get("prompt_ms", 0), t.get("predicted_ms", 0)
         row.update({
+            "fassung": fassungen.sha_im_lauf(model, getattr(args, "container", "llamav2")),
             "load_s": round(wall - (prompt_ms + pred_ms) / 1000, 1),
             "prompt_tok": t.get("prompt_n"),
             "pp_tok_s": round(t.get("prompt_per_second", 0), 1),

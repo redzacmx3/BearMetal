@@ -35,7 +35,7 @@ import urllib.request
 import uuid
 import zlib
 
-from . import ui
+from . import fassungen, ui
 from .common import (bench_lock, Sampler, add_common_args, find_amd_device, find_power_file, finish,
                      json_schreiben, resolve_compose, restart_backend)
 
@@ -220,6 +220,8 @@ def run_model(args, dev, backend, model, png):
     s.stop()
     vram_peak, gtt_peak, energy = s.peak_vram, s.peak_gtt, s.energy_j
     summary["ctx"] = _n_ctx(ctx.base, model)
+    if fassung := fassungen.sha_im_lauf(model, getattr(args, "container", "llamav2")):
+        summary["fassung"] = fassung
 
     disciplines = [("chat", d_chat)] + [(f"pp{n}", d_pp(n)) for n in args.pp] + \
                   [("agent", d_agent), ("gen", d_gen), ("vision", d_vision)]

@@ -357,6 +357,16 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return self.send_json(200, jobs.loeschen_plan((q.get("model") or [""])[0]))
             except ValueError as e:
                 return self.send_json(400, {"error": str(e)})
+        if path == "/api/fassung/plan":
+            try:
+                from . import aktualisieren
+                q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                return self.send_json(200, aktualisieren.plan((q.get("model") or [""])[0], jobs.CONFIG["container"]))
+            except Exception as e:  # noqa: BLE001 – auch Docker oder Platte: im Dialog melden
+                return self.send_json(400, {"error": str(e)[:300]})
+        if path == "/api/fassung/stand":
+            from . import fassungen
+            return self.send_json(200, {"laeuft": fassungen.laeuft(), "versucht": fassungen.laden()["versucht"]})
         if path == "/api/vergleich/plan":
             try:
                 from . import vergleich
@@ -508,6 +518,13 @@ def _bewerten(p):
     return {"stars": eff, "source": src}
 
 
+def _fassung_pruefen(p):
+    """Prüfung im Hintergrund anstoßen; Prüfsummen großer Dateien dauern."""
+    from . import fassungen
+    threading.Thread(target=fassungen.pruefen, args=(jobs.CONFIG["container"],), daemon=True, name="fassung").start()
+    return {"ok": True}
+
+
 POST = {
     "/api/job": lambda p: jobs.enqueue(p),
     "/api/job/stop": lambda p: jobs.stop(str(p.get("id", "")), bool(p.get("force"))),
@@ -518,6 +535,8 @@ POST = {
                                                      bool(p.get("datei")), str(p.get("bestaetigung", ""))),
     "/api/anpassen": lambda p: jobs.enqueue_anpassen(str(p.get("model", "")), str(p.get("art", "")),
                                                      str(p.get("titel", ""))),
+    "/api/fassung/pruefen": _fassung_pruefen,
+    "/api/fassung/laden": lambda p: jobs.enqueue_aktualisieren(str(p.get("model", "")), str(p.get("revision", ""))),
     "/api/vergleich": _vergleich,
     "/api/autotuning": _autotuning,
     "/api/vergleich/uebernehmen": lambda p: jobs.enqueue_vergleich_uebernehmen(str(p.get("ordner", ""))),
@@ -555,6 +574,8 @@ def main(argv=None):
     RESULTS.mkdir(parents=True, exist_ok=True)
     jobs.start_worker()
     threading.Thread(target=_papierkorb_leeren, daemon=True, name="papierkorb").start()
+    from . import fassungen
+    threading.Thread(target=fassungen.dauerlauf, args=(jobs.CONFIG["container"],), daemon=True, name="fassungen").start()
     srv = http.server.ThreadingHTTPServer((args.bind, args.port), Handler)
     print(f"BearMetal läuft auf http://{args.bind}:{args.port}  (Strg+C beendet)")
     try:

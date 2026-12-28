@@ -25,7 +25,7 @@ import re
 import sys
 import time
 
-from . import szene
+from . import fassungen, szene
 from .common import (bench_lock, Sampler, add_common_args, find_amd_device, find_power_file, finish,
                      json_schreiben, limit, read_mib, resolve_compose, restart_backend, slug, token_limits)
 
@@ -260,6 +260,7 @@ def run_one(args, dev, backend: str, model: str, outdir: pathlib.Path) -> list:
         if resp:
             t = resp.get("timings", {})
             row.update({
+                "fassung": fassungen.sha_im_lauf(model, getattr(args, "container", "llamav2")),
                 "load_s": round(wall - (t.get("prompt_ms", 0) + t.get("predicted_ms", 0)) / 1000, 1),
                 "gen_tok": t.get("predicted_n"), "tg_tok_s": round(t.get("predicted_per_second", 0), 1),
                 "finish": resp["choices"][0].get("finish_reason", ""),

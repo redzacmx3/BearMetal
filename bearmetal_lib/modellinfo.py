@@ -178,31 +178,54 @@ def _repo_aus_url(u):
     return m.group(1) if m else None
 
 
-def repo_fuer(model, preset, gguf):
-    """(GGUF-Repo, Basismodell-Repo, Herkunft der Zuordnung)."""
+def _ordner_im_repo(preset) -> str:
+    """Ordner, der wie das Repo heißt; Unterordner nach Quantisierung (…/Qwen4-35B-A3B-GGUF/UD-Q4_K_M/datei.gguf, auch
+    UD-Q4_K_M-20261228) werden übersprungen."""
+    def zwischen(name):
+        ohne = re.sub(r"-\d{8}(-\d+)?$", "", name)
+        return not name or _QUANT.fullmatch(ohne) or ohne == "fassung" != name
+    return next((o.name for o in pathlib.PurePosixPath(preset["model"]).parents if not zwischen(o.name)), "")
+
+
+def repos_fuer(model, preset) -> list:
+    """Alle Repos, die zum Modell passen können, das wahrscheinlichste zuerst. „UD“ im Dateinamen steht für Unsloth. Netzfehler gehen an
+    den Aufrufer."""
     try:
         eigene = json.loads(ZUORDNUNG.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         eigene = {}
-    basis = _repo_aus_url((gguf or {}).get("basismodell"))
     if model in eigene:
-        return eigene[model], basis, "zuordnung.json"
+        return [eigene[model]]
     if preset.get("hf"):
-        return preset["hf"].split(":")[0], basis, "hf= in der models.ini"
-    if "model" in preset:
-        # Unterordner nach Quantisierung (…/Qwen4-35B-A3B-GGUF/UD-Q4_K_M/datei.gguf) überspringen
-        ordner = next((o for o in pathlib.PurePosixPath(preset["model"]).parents
-                       if o.name and not _QUANT.fullmatch(o.name)), pathlib.PurePosixPath("")).name
-        try:
-            treffer = _hole(f"{HF}/api/models?search={urllib.parse.quote(ordner)}&limit=20")
-            ids = [t["id"] for t in treffer if t["id"].split("/")[-1].lower() == ordner.lower()]
-            if ids:
-                bevorzugt = sorted(ids, key=lambda i: (i.split("/")[0] not in ("unsloth", "bartowski", "ggml-org"), i))
-                return bevorzugt[0], basis, f"Suche nach Ordner {ordner}"
-        except (OSError, ValueError, urllib.error.URLError):
-            pass
-        return None, basis, f"kein Repo zum Ordner {ordner} gefunden"
-    return None, basis, "unbekannt"
+        return [preset["hf"].split(":")[0]]
+    if "model" not in preset:
+        return []
+    ordner = _ordner_im_repo(preset)
+    treffer = _hole(f"{HF}/api/models?search={urllib.parse.quote(ordner)}&limit=20")
+    ids = [t["id"] for t in treffer if t["id"].split("/")[-1].lower() == ordner.lower()]
+    ud = re.search(r"\bUD-", preset["model"])
+    return sorted(ids, key=lambda i: (not (ud and i.startswith("unsloth/")),
+                                      i.split("/")[0] not in ("unsloth", "bartowski", "ggml-org"), i))
+
+
+def repo_fuer(model, preset, gguf):
+    """(GGUF-Repo, Basismodell-Repo, Herkunft der Zuordnung)."""
+    basis = _repo_aus_url((gguf or {}).get("basismodell"))
+    try:
+        repo = next(iter(repos_fuer(model, preset)), None)
+    except (OSError, ValueError, urllib.error.URLError):
+        repo = None
+    if preset.get("hf") and repo == preset["hf"].split(":")[0]:
+        return repo, basis, "hf= in der models.ini"
+    if "model" not in preset:
+        return repo, basis, "zuordnung.json" if repo else "unbekannt"
+    try:
+        if model in json.loads(ZUORDNUNG.read_text(encoding="utf-8")):
+            return repo, basis, "zuordnung.json"
+    except (OSError, ValueError):
+        pass
+    ordner = _ordner_im_repo(preset)
+    return repo, basis, f"Suche nach Ordner {ordner}" if repo else f"kein Repo zum Ordner {ordner} gefunden"
 
 
 def drafter(dateien, doku=None) -> dict:

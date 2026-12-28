@@ -43,8 +43,9 @@ from collections import defaultdict
 
 from . import aufgaben as A
 from . import ratings as rt
-from . import streuung
+from . import fassungen, streuung
 from . import ui
+from .fassungen import AKTUELL
 from .aufgaben_v2 import VERSIONEN as VERSIONEN_V2
 from .common import RESULTS, json_lesen, llama_ausfall
 
@@ -216,7 +217,7 @@ def _leerer_eintrag(m, b) -> dict:
             "wh": defaultdict(list), "dauer": defaultdict(list), "tg": [],
             "tok_wh": [], "vram": [], "perf": {}, "ppl_delta": None, "unrated": 0,
             "profil": {}, "ci": defaultdict(list), "konstant": defaultdict(list),
-            "faelle": defaultdict(int), "antwort": []}
+            "faelle": defaultdict(int), "antwort": [], "frueher": set()}
 
 
 def _lade_zeilen(results) -> list:
@@ -235,15 +236,51 @@ def _lade_zeilen(results) -> list:
                         r.update(kz.get((r["model"], r["backend"], r.get("aufgabe")), {}))
                 except (OSError, ValueError, KeyError):
                     pass
-            neu += [(rat, r) for r in rows if not rt.ungemessen(r)]
-        items += [(kind, rat, r) for rat, r in (rt.nur_neueste(neu) if kind.name in rt.SKALEN else neu)]
+            neu += [(rat, {**r, "_lauf": run.name}) for r in rows if not rt.ungemessen(r)]
+        items += [(kind, rat, r) for rat, r in neu]
     return items
+
+
+def fassung_waehlen(items, fassung) -> list:
+    """Ergebnisse verschiedener Fassungen der Modelldatei nie mitteln: Je Test, Modell und Backend zählt genau eine. Die
+    aktuelle, sobald sie alles abdeckt, was es von früheren gibt; bis dahin die vollständigste, bei Gleichstand die neueste
+    (markiert mit _frueher). Noch unbewertete neue Texte und Szenen bleiben als offen drin (_nur_offen). Eigene Fälle sind
+    freiwillig und werden für sich gewählt. Bei Tests mit Sternen von Hand ersetzt ein neuer Lauf danach den alten."""
+    gruppen = defaultdict(list)
+    for it in items:
+        kind, _, r = it
+        gruppen[kind, r["model"], r["backend"], r.get("aufgabe") == "eigene"].append((fassung(r["model"], r["_lauf"], r.get("fassung")), it))
+    out = []
+    for (kind, *_), mit in gruppen.items():
+        teile, zuletzt = defaultdict(set), {}
+        for f, (_, rat, r) in mit:
+            zuletzt[f] = max(zuletzt.get(f, ""), r["_lauf"])
+            if rt.effective(r, rat)[0] is not None:
+                teile[f].add((r.get("aufgabe"), r.get("fall")))
+        wahl = max(zuletzt, key=lambda f: (len(teile[f]), f == AKTUELL, zuletzt[f]))
+        if teile[AKTUELL] and teile[AKTUELL] >= set().union(*teile.values()):
+            wahl = AKTUELL
+        gewaehlt = []
+        for f, (_, rat, r) in mit:
+            if f == wahl:
+                gewaehlt.append((rat, r if f == AKTUELL else {**r, "_frueher": True}))
+            elif f == AKTUELL and rt.effective(r, rat)[0] is None:
+                gewaehlt.append((rat, {**r, "_nur_offen": True}))
+        if kind.name in rt.SKALEN:
+            gewaehlt = rt.nur_neueste(gewaehlt)
+        out += [(kind, rat, r) for rat, r in gewaehlt]
+    return out
 
 
 def _sammle_qualitaet(items, entry):
     for kind, rat, r in items:
         x = entry(r["model"], r["backend"])
         task = r.get("aufgabe") or kind.name
+        if r.get("_nur_offen"):
+            x["unrated"] += 1
+            continue
+        if r.get("_frueher"):
+            x["frueher"].add("eigene Fälle" if task == "eigene" else kind.name)
         stars, _ = rt.effective(r, rat)
         if stars is None:
             x["unrated"] += 1
@@ -335,17 +372,20 @@ def _uebertrage_vulkan(E):
         x["antwort"] = [w * zeit for w in v["antwort"]] if zeit else []
         x["tok_wh"], x["unrated"] = [], v["unrated"]
         x["geteilt"] = sorted(v["stars"])
+        x["frueher"] = (x["frueher"] & {"parcours", "korrektheit"}) | (v["frueher"] - {"parcours", "korrektheit"})
         x["luecke"] = bool(v["wh"] and not strom or v["dauer"] and not zeit)
         x["geschaetzt"] = bool(x["wh"] or x["dauer"])
 
 
-def _sammle_parcours(results, entry):
-    """Je Kombination der jüngste vollständige Lauf; sonst der jüngste ohne Abbruch, sonst der jüngste."""
+def _sammle_parcours(results, entry, frueher=lambda *a: False):
+    """Je Kombination der jüngste vollständige Lauf; sonst der jüngste ohne Abbruch, sonst der jüngste. Läufe mit der
+    aktuellen Modelldatei gehen vor, solange sie nicht abgebrochen sind (wie im Assistenten)."""
     beste = {}
     for f in sorted((results / "parcours").glob("*/summary.json"), reverse=True):
         for s in json_lesen(f, []):
             voll = all(s.get(d) for d in ("chat", "agent", "gen")) and any(k.startswith("pp") and s[k] for k in s)
             guete = 0 if parcours_abgebrochen(s) else 2 if voll else 1
+            guete = (guete > 0, not frueher(s["model"], f.parent.name, s.get("fassung")), guete)
             k = (s["model"], s["backend"])
             if k not in beste or guete > beste[k][0]:
                 beste[k] = (guete, f, s)
@@ -361,18 +401,22 @@ def _sammle_parcours(results, entry):
             "vision_ttft": s.get("vision", {}).get("ttft_s"),
         }.items() if v}
         x["perf"]["_run"] = f.parent.name
+        if frueher(m, f.parent.name, s.get("fassung")):
+            x["frueher"].add("parcours")
         x["energie"] = _energie(f.parent / "runs.csv", s)
         if s.get("vram_peak_mib"):
             x["vram"].append(s["vram_peak_mib"] / 1024)
 
 
-def _sammle_korrektheit(results, entry):
-    """Jüngster Wert mit KV wie in der models.ini."""
-    for f in sorted((results / "korrektheit").glob("*/summary.json"), reverse=True):
-        for r in json_lesen(f, []):
+def _sammle_korrektheit(results, entry, frueher=lambda *a: False):
+    """Jüngster Wert mit KV wie in der models.ini, möglichst mit der aktuellen Modelldatei."""
+    laeufe = [(f.parent.name, json_lesen(f, [])) for f in sorted((results / "korrektheit").glob("*/summary.json"), reverse=True)]
+    for alt in (False, True):
+        for r in (r for lauf, zeilen in laeufe for r in zeilen if bool(frueher(r.get("model"), lauf)) == alt):
             if r.get("kv") != "preset" or "ppl" not in r or r.get("backend") not in ("vulkan", "rocm"):
                 continue
             x = entry(r["model"], r["backend"])
+            vorher = x.get("kld"), x["ppl_delta"], x.get("ppl_ref")
             if "kld" in r and x.get("kld") is None:
                 x["kld"] = r["kld"]
             if x["ppl_delta"] is None and not x.get("ppl_ref"):
@@ -382,6 +426,8 @@ def _sammle_korrektheit(results, entry):
                     x["ppl_delta"] = r["delta_pct"]
                 else:
                     x["ppl_ref"] = True  # Vulkan ist die Referenz, keine eigene Abweichung
+            if alt and vorher != (x.get("kld"), x["ppl_delta"], x.get("ppl_ref")):
+                x["frueher"].add("korrektheit")
 
 
 def _uebertrage_geteilte(E):
@@ -420,6 +466,7 @@ def _abschluss(x) -> dict:
         "vram_gb": max(x["vram"]) if x["vram"] else None,
         "ppl_delta": x["ppl_delta"], "ppl_ref": x.get("ppl_ref", False), "kld": x.get("kld"),
         "geteilt": x.get("geteilt", []), "geschaetzt": x.get("geschaetzt", False), "luecke": x.get("luecke", False),
+        "frueher": sorted(x["frueher"]),
     }
     ci = e["ci"]
     # Unsicherheit des Mittels über die Aufgaben; Aufgaben ohne Angabe (z. B. Lachsfang) zählen mit 0
@@ -466,11 +513,16 @@ def collect(results=None, satz=None, profil="auto") -> list:
         return E[(m, b)]
 
     items = filter_suite(_lade_zeilen(results), satz, profil)
+    fassung = fassungen.zuordnung() if aktuell else lambda *a: AKTUELL  # die alten Sätze bleiben, wie sie sind
+    items = fassung_waehlen(items, fassung)
+
+    def frueher(*a):
+        return fassung(*a) != AKTUELL
     VERSIONEN_GEWERTET.clear()
     VERSIONEN_GEWERTET.update(versionen(items))
     _sammle_qualitaet(items, entry)
-    _sammle_parcours(results, entry)
-    _sammle_korrektheit(results, entry)
+    _sammle_parcours(results, entry, frueher)
+    _sammle_korrektheit(results, entry, frueher)
     _uebertrage_geteilte(E)
     if aktuell:
         _uebertrage_vulkan(E)
@@ -926,6 +978,13 @@ def luecken_text(entries) -> str:
             "Agenten-Schleife, daraus wird geschätzt.") if namen else ""
 
 
+def frueher_text(entries) -> str:
+    """Einträge, deren Werte (zum Teil) von einer früheren Fassung der Modelldatei stammen."""
+    namen = [f"{_name(e)} ({', '.join(e['frueher'])})" for e in entries if e.get("frueher")]
+    return (f"Mit einer früheren Fassung der Modelldatei gemessen: {'; '.join(namen)}. Diese Werte zählen, bis neue da sind."
+            if namen else "")
+
+
 def alter_stand() -> bool:
     """Gibt es Ergebnisse aus dem vorigen Aufgabensatz?"""
     return any("suite" in r and r.get("aufgabe") in A.BEREICHE and _ver(r["suite"]) != _ver(A.VERSIONEN[r["aufgabe"]])
@@ -955,7 +1014,7 @@ def render_ranking_text(entries, crit, per_model, top=None) -> str:
                    + (f"  ({e['unbewertet']} unbewertet)" if e["unbewertet"] else ""))
     if missing:
         out += ["", "Ohne Wert: " + ", ".join(f"{e['model']}|{e['backend']}" for e in missing)]
-    out += [x for t in (profil_text(), unvollstaendig_text(), luecken_text(entries)) if t for x in ("", t)]
+    out += [x for t in (profil_text(), unvollstaendig_text(), luecken_text(entries), frueher_text(entries)) if t for x in ("", t)]
     return "\n".join(out)
 
 
@@ -1062,7 +1121,7 @@ def _profil_schalter(args_ns) -> str:
 
 
 def _unvollstaendig_html(entries=()) -> str:
-    t = " ".join(x for x in (unvollstaendig_text(), luecken_text(entries)) if x)
+    t = " ".join(x for x in (unvollstaendig_text(), luecken_text(entries), frueher_text(entries)) if x)
     hilfe = " Der <a href='/lauf#assistent'>Assistent</a> reiht die fehlenden Läufe ein." if SATZ_AKTIV[0] == "aktuell" else ""
     return f"<p class=warn style='font-size:.9rem'>{html.escape(t)}{hilfe}</p>" if t else ""
 

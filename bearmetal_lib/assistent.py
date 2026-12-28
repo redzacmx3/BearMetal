@@ -13,6 +13,7 @@ from collections import Counter, defaultdict
 
 from . import aufgaben as A
 from . import jobs
+from . import fassungen
 from . import rangliste as R
 from . import ratings as rt
 from .common import RESULTS
@@ -26,6 +27,11 @@ KATEGORIEN = [
                                      "Aufgaben werden dort daraus geschätzt.", True),
 ]
 AKTIV = {"wartet", "läuft"}
+FRUEHER = "nur mit einer früheren Fassung der Modelldatei gemessen"
+
+
+def NIE(*_):
+    return False
 
 
 def _gedeckt() -> set:
@@ -50,8 +56,10 @@ def _gedeckt() -> set:
     return out
 
 
-def _aufgaben_stand():
-    """(model, backend, bereich, profil) in der aktuellen Version jedes Bereichs."""
+def _aufgaben_stand(frueher=None):
+    """(model, backend, bereich, profil) in der aktuellen Version jedes Bereichs, gemessen mit der aktuellen Modelldatei.
+    frueher: siehe fassungen.pruefer; NIE lässt auch Läufe mit einer früheren Datei gelten."""
+    frueher = frueher or fassungen.pruefer()
     A.bereiche_alle()  # setzt auch die Version von „eigene“
     have = set()
     for f in (RESULTS / "aufgaben").glob("*/results.json"):
@@ -61,34 +69,39 @@ def _aufgaben_stand():
             continue
         for r in rows:
             b = r.get("aufgabe")
-            if b in A.VERSIONEN and not rt.ungemessen(r) and str(r.get("suite")) == A.VERSIONEN[b]:
+            if b in A.VERSIONEN and not rt.ungemessen(r) and str(r.get("suite")) == A.VERSIONEN[b] \
+                    and not frueher(r["model"], f.parent.name, r.get("fassung")):
                 have.add((r["model"], r["backend"], b, r.get("profil")))
     return have
 
 
-def _szenen(kind, erlaubt=None):
+def _szenen(kind, erlaubt=None, frueher=None):
     """(vorhandene Kombinationen, offene Bewertungen {(model, backend): Anzahl}, Seite des neuesten Laufs mit
     offenen Bewertungen) eines von Hand bewerteten Tests. erlaubt: nur Bewertungen dieser Modelle gelten als offen."""
     vorhanden, offen, link = set(), defaultdict(int), None
+    frueher = frueher or fassungen.pruefer()
     items = []
     for run in rt.runs(RESULTS / kind):  # neuester zuerst
         rat = rt.load(run)
         items += [(rat, dict(r, _lauf=run.name)) for r in rt.load_rows(run)]
-    for rat, r in rt.nur_neueste(items):
-        vorhanden.add((r["model"], r["backend"]))
+    aktuell = [it for it in items if not frueher(it[1]["model"], it[1]["_lauf"], it[1].get("fassung"))]
+    vorhanden = {(r["model"], r["backend"]) for _, r in aktuell}
+    # offen sind Texte und Szenen der aktuellen Modelldatei; gibt es mit ihr noch keine, die der früheren
+    for rat, r in rt.nur_neueste(aktuell + [it for it in items if (it[1]["model"], it[1]["backend"]) not in vorhanden]):
         if rt.effective(r, rat)[0] is None and (erlaubt is None or r["model"] in erlaubt):
             offen[(r["model"], r["backend"])] += 1
             link = link or f"/{kind}/{r['_lauf']}/"
     return vorhanden, offen, link
 
 
-def _parcours(mindestens=1) -> set:
+def _parcours(mindestens=1, frueher=None) -> set:
     """Kombinationen mit mindestens so vielen Parcours-Läufen ohne Abbruch."""
     out = Counter()
+    frueher = frueher or fassungen.pruefer()
     for f in (RESULTS / "parcours").glob("*/summary.json"):
         try:
             out.update((s["model"], s["backend"]) for s in json.loads(f.read_text(encoding="utf-8"))
-                       if not R.parcours_abgebrochen(s))
+                       if not R.parcours_abgebrochen(s) and not frueher(s["model"], f.parent.name, s.get("fassung")))
         except (OSError, ValueError, KeyError, TypeError):
             continue
     return {k for k, n in out.items() if n >= mindestens}
@@ -201,11 +214,13 @@ TESTS = [("aufgaben", "Aufgaben", True), ("lachsfang", "Lachsfang", True),
          ("schreiben", "Schreiben", True), ("parcours", "Parcours", True), ("korrektheit", "Korrektheit", False)]
 
 
-def _korrektheit() -> set:
+def _korrektheit(frueher=None) -> set:
     out = set()
+    frueher = frueher or fassungen.pruefer()
     for f in (RESULTS / "korrektheit").glob("*/summary.json"):
         try:
-            out.update((r["model"], r["backend"]) for r in json.loads(f.read_text(encoding="utf-8")) if "ppl" in r)
+            out.update((r["model"], r["backend"]) for r in json.loads(f.read_text(encoding="utf-8"))
+                       if "ppl" in r and not frueher(r["model"], f.parent.name))
         except (OSError, ValueError, KeyError, TypeError):
             continue
     return out
@@ -222,6 +237,9 @@ def karten(modelle=None) -> list:
     lf, lf_offen, _ = _szenen("lachsfang")
     sw, sw_offen, _ = _szenen("schreiben")
     pc, ko = _parcours(), _korrektheit()
+    # auch mit einer früheren Modelldatei gemessen: Lücke, aber mit anderer Erklärung
+    frueher = {"aufgaben": {x[:2] for x in _aufgaben_stand(NIE)}, "parcours": _parcours(frueher=NIE), "korrektheit": _korrektheit(NIE),
+               **{k: _szenen(k, frueher=NIE)[0] for k in ("lachsfang", "schreiben")}}
 
     def aufgaben(m, b):
         have = [x for x in A.BEREICHE if (m, b, x, "voll") in stand]
@@ -230,7 +248,8 @@ def karten(modelle=None) -> list:
             return {"s": "ok", "info": f"{len(have)} von {len(have)} Bereichen"}
         if all(("aufgaben", "voll", m, b, x) in gedeckt for x in fehlt):
             return {"s": "wartet", "info": "eingereiht: " + ", ".join(fehlt)}
-        return {"s": "teil" if have else "offen", "info": "fehlt: " + ", ".join(fehlt)}
+        return {"s": "teil" if have else "offen",
+                "info": FRUEHER if not have and (m, b) in frueher["aufgaben"] else "fehlt: " + ", ".join(fehlt)}
 
     def einfach(befehl, m, b, vorhanden, offen=None):
         if (m, b) in vorhanden:
@@ -239,7 +258,7 @@ def karten(modelle=None) -> list:
             return {"s": "ok", "info": "gemessen"}
         if (befehl, m, b) in gedeckt:
             return {"s": "wartet", "info": "eingereiht"}
-        return {"s": "offen", "info": "noch nicht gelaufen"}
+        return {"s": "offen", "info": FRUEHER if (m, b) in frueher.get(befehl, ()) else "noch nicht gelaufen"}
 
     out = []
     for m in sorted({m for m, _ in combos} | set(modelle or []), key=str.lower):
@@ -259,7 +278,7 @@ def karten(modelle=None) -> list:
                     elif ("schreiben", m) in gedeckt:
                         z = {"s": "wartet", "info": "eingereiht"}
                     else:
-                        z = {"s": "offen", "info": "noch nicht gelaufen"}
+                        z = einfach("schreiben", m, b, sw)
                 elif key == "lachsfang":
                     z = einfach("lachsfang", m, b, lf, lf_offen)
                 elif key == "parcours":

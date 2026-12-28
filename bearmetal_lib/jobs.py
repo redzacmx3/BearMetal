@@ -516,6 +516,26 @@ def enqueue_anpassen(model: str, art: str, titel: str) -> dict:
         return _einreihen(["anpassen", f"--model={model}"] + setzen, f"anpassen · {model}")
 
 
+def enqueue_aktualisieren(model: str, revision: str) -> dict:
+    """Neue Fassung laden. revision ist die aus der Rückfrage: Hat sich das Repo seitdem geändert, wird neu gefragt."""
+    from . import aktualisieren
+    if not import_schreibbar()["ok"]:
+        raise ValueError(import_schreibbar()["grund"])
+    p = aktualisieren.plan(model, CONFIG["container"])
+    if not p["laden"]:
+        raise ValueError("Diese Datei lädt llama selbst neu (hf = …)")
+    if p["revision"] != revision:
+        raise ValueError("Inzwischen gibt es einen anderen Stand; bitte Seite neu laden")
+    if not p["platz_ok"]:
+        raise ValueError("Zu wenig freier Platz auf der Platte")
+    with _import_lock:
+        for j in _load()["jobs"]:
+            if j["argv"][0] == "aktualisieren" and j["status"] in ("wartet", "läuft") \
+                    and j["argv"][1].removeprefix("--model=") in p["eintraege"]:
+                raise ValueError("Diese Datei ist schon eingereiht")
+        return _einreihen(["aktualisieren", f"--model={model}", f"--revision={revision}"], f"neue Fassung · {model}")
+
+
 def papierkorb_wiederherstellen(ordner: str) -> list:
     from . import loeschen
     if ordner not in {e["ordner"] for e in loeschen.papierkorb_liste()}:

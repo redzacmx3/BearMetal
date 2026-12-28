@@ -1,7 +1,7 @@
 """Reiter „Modelle“: jedes gefundene Modell als Karte mit Teststand und Schalter für die Testauswahl."""
 import html
 
-from . import assistent, modell_page, modelle, ui
+from . import assistent, fassungen, modell_page, modelle, ui
 
 ZEICHEN = {"ok": "✓", "teil": "◐", "offen": "○", "wartet": "⏳", "bewerten": "★"}
 
@@ -29,7 +29,22 @@ CSS = (".mk .kopfzeile{display:flex;justify-content:space-between;align-items:fl
        "#loeschdialog .gefahr{border:1px solid var(--bad);border-radius:8px;padding:.5rem .7rem;margin:.4rem 0 .4rem 1.6rem;color:var(--bad)}"
        "#loeschdialog .reihe{display:flex;gap:.5rem;justify-content:flex-end;margin-top:.8rem}"
        "#loeschdialog .meldung{font-size:.9rem;margin-top:.5rem}#loeschdialog .meldung.fehler{color:var(--bad)}"
-       "#korb td,#korb th{padding:.25rem .5rem;text-align:left}")
+       "#korb td,#korb th{padding:.25rem .5rem;text-align:left}"
+       ".mk .neuefassung{border:1px solid var(--cyan);border-radius:8px;padding:.35rem .6rem;margin:.4rem 0;font-size:.82rem}"
+       ".mk .neuefassung button{font-size:.78rem;padding:.1rem .6rem;margin-left:.3rem}"
+       "#fassungdialog{max-width:34rem;border:1px solid var(--line,#444);border-radius:10px;background:var(--card,#1b1b1f);color:inherit}"
+       "#fassungdialog dt{color:var(--muted);font-size:.8rem;margin-top:.5rem}#fassungdialog dd{margin:0;overflow-wrap:anywhere}"
+       "#fassungdialog .reihe{display:flex;gap:.5rem;justify-content:flex-end;margin-top:.8rem}"
+       "#fassungdialog .fehler{color:var(--bad)}")
+
+FASSUNG = """<dialog id=fassungdialog><h3>Neue Fassung laden: <span id=f-name></span></h3>
+<dl id=f-daten></dl>
+<p><small>Läuft als Job in der Warteschlange. Die Datei kommt in einen neuen Ordner und wird geprüft. Danach stellt BearMetal die
+models.ini mit Sicherung um, startet llama neu und lädt das Modell zur Probe; klappt das nicht, geht alles zurück. Die alte Datei bleibt,
+bis du sie löschst. Bisherige Messwerte zählen weiter, bis du neu gemessen hast.</small></p>
+<div class=meldung id=f-meldung></div>
+<div class=reihe><button onclick="$n('#fassungdialog').close()">Schließen</button>
+<button class=primary id=f-los onclick="fassungLaden()">Laden</button></div></dialog>"""
 
 LOESCHEN = """<dialog id=loeschdialog><h3>Löschen: <span id=l-name-anzeige></span></h3>
 <label id=l-ini-zeile><input type=checkbox id=l-ini checked> Eintrag aus der models.ini entfernen
@@ -147,6 +162,45 @@ document.addEventListener('click', async e => {
   if (j.uebersprungen.length) alert('Diese Dateien gibt es inzwischen wieder; die alte Fassung bleibt im Papierkorb:\\n' + j.uebersprungen.join('\\n'));
   location.reload();
 });
+let F_PLAN = null;
+function fMeldung(t, f) { const m = $n('#f-meldung'); m.textContent = t || ''; m.className = 'meldung' + (f ? ' fehler' : ''); }
+const gb = b => (b / 1e9).toLocaleString('de', {maximumFractionDigits: 1}) + ' GB';
+document.addEventListener('click', async e => {
+  const b = e.target.closest('button.fassung'); if (!b) return;
+  const model = b.closest('[data-model]').dataset.model;
+  F_PLAN = null; $n('#f-name').textContent = model; $n('#f-daten').innerHTML = ''; $n('#f-los').disabled = true;
+  fMeldung('Lade …'); $n('#fassungdialog').showModal();
+  try {
+    const p = await holen('/api/fassung/plan?model=' + encodeURIComponent(model));
+    const zeilen = [['Quelle', p.repo], ['Download', gb(p.bytes)], ['Frei auf der Platte', gb(p.frei)],
+      ['Wird umgestellt', p.eintraege.join(', ')], ['Neuer Ordner', p.ordner], ['Alte Datei bleibt in', p.alt]];
+    $n('#f-daten').innerHTML = zeilen.map(z => `<dt>${escN(z[0])}</dt><dd>${escN(z[1])}</dd>`).join('');
+    const s = await holen('/api/import/schreibbar');
+    F_PLAN = p; $n('#f-los').disabled = !(p.platz_ok && s.ok);
+    fMeldung(!p.platz_ok ? 'Zu wenig freier Platz (10 GB sollen übrig bleiben).' : s.ok ? '' : s.grund, true);
+  } catch (err) { fMeldung(err.message, true); }
+});
+async function fassungLaden() {
+  $n('#f-los').disabled = true;
+  const r = await fetch('/api/fassung/laden', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({model: F_PLAN.model, revision: F_PLAN.revision})});
+  const j = await r.json();
+  if (!r.ok) return fMeldung(j.error || 'Fehler', true);
+  fMeldung(`Eingereiht: ${j.name}. Fortschritt auf der Lauf-Seite.`);
+}
+async function fassungPruefen(knopf) {
+  knopf.disabled = true; knopf.textContent = 'Prüfe …';
+  try {
+    const vorher = (await holen('/api/fassung/stand')).versucht;
+    await fetch('/api/fassung/pruefen', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
+    for (;;) {
+      await new Promise(f => setTimeout(f, 1500));
+      const s = await holen('/api/fassung/stand');
+      if (s.versucht !== vorher) return location.reload();
+      if (!s.laeuft) throw new Error('Prüfung fehlgeschlagen, siehe Log von BearMetal');
+    }
+  } catch (err) { knopf.textContent = err.message; }
+}
 function kopieren() { navigator.clipboard.writeText($n('#text').value).then(() => meldung('In die Zwischenablage kopiert.')); }
 document.addEventListener('change', async e => {
   const c = e.target.closest('input.auswahl'); if (!c) return;
@@ -159,7 +213,42 @@ document.addEventListener('change', async e => {
 </script>"""
 
 
-def _karte(k: dict, e: dict) -> str:
+def _gb(b) -> str:
+    return f"{b / 1e9:.1f}".replace(".", ",")
+
+
+def fassung_html(h) -> str:
+    """Hinweis auf eine neue Datei oder einen ungenutzten Drafter (fassungen.hinweis)."""
+    if not h:
+        return ""
+    out = []
+    if h["neu"]:
+        tag = ".".join(reversed(h["datum"].split("-")))
+        text = f"<b>Neue Fassung{f' vom {html.escape(tag)}' if tag else ''}</b> ({_gb(h['bytes'])} GB)"
+        text += (f" · <a href='https://huggingface.co/{html.escape(h['repo'], quote=True)}/commits/main' target=_blank rel=noopener>"
+                 "Was ist neu?</a>")
+        out.append(text + (" · llama lädt sie beim nächsten Start des Modells selbst" if h["selbst"] else
+                           "<button class=fassung>Laden…</button>"))
+    if h.get("mehrdeutig"):
+        out.append("Mehrere Repos haben eine Datei dieses Namens: " + html.escape(", ".join(h["mehrdeutig"]))
+                   + ". Das richtige in <code>modellinfo/zuordnung.json</code> eintragen, dann prüft BearMetal auf neue Fassungen.")
+    if h["drafter"]:
+        out.append(f"Im Repo gibt es einen Drafter ({html.escape(h['drafter'])}), der Eintrag nutzt keinen. Ob er schneller macht, zeigt "
+                   "nur eine Messung.")
+    return f"<div class=neuefassung>{'<br>'.join(out)}</div>" if out else ""
+
+
+def _geprueft(stand) -> str:
+    import datetime
+    zeit, offen = stand["geprueft"], stand["offen"]
+    rest = (f" <span class=warn>{len(offen)} Modell{'e' if len(offen) != 1 else ''} zuletzt nicht geprüft "
+            f"({html.escape(', '.join(sorted(set(offen.values()))))}); nächster Versuch in etwa einer halben Stunde.</span>") if offen else ""
+    wann = f"{datetime.datetime.fromtimestamp(zeit):%d.%m. %H:%M}" if zeit else "noch nie"
+    return (f"<p class=legende>Neue Fassungen auf Hugging Face gesucht: {wann} (täglich, übertragen wird nur der Repo-Name){rest} "
+            "<button onclick='fassungPruefen(this)'>Jetzt prüfen</button></p>")
+
+
+def _karte(k: dict, e: dict, h=None) -> str:
     m = k["model"]
     kopf = "".join(f"<th>{html.escape(b)}</th>" for b in k["backends"])
     zeilen = "".join(
@@ -184,7 +273,7 @@ def _karte(k: dict, e: dict) -> str:
                 f"<input type=checkbox class=auswahl{' checked' if an else ''}> in Testauswahl</label>")
     quelle = "" if e["quelle"] == "ini" else "<div class=quelle>nur im HF-Cache, nicht in der models.ini</div>"
     return (f"<div class='card{'' if an else ' aus'}' data-model=\"{html.escape(m, quote=True)}\">"
-            f"<div class=kopfzeile><h3><a href='{modell_page.link(m)}'>{html.escape(m)}</a></h3>{schalter}</div>{quelle}"
+            f"<div class=kopfzeile><h3><a href='{modell_page.link(m)}'>{html.escape(m)}</a></h3>{schalter}</div>{quelle}{fassung_html(h)}"
             f"<div class=fort>{k['fertig']} von {k['gesamt']} Pflichttests</div>"
             f"<table><tr><th></th>{kopf}</tr>{zeilen}</table><div class=fuss>{fuss}</div></div>")
 
@@ -193,19 +282,20 @@ def page(live: list) -> str:
     from .serve import SERVE_CSS
     eintraege = modelle.alle(modelle.ini_namen(), live)
     karten = {k["model"]: k for k in assistent.karten([e["model"] for e in eintraege])}
-    ini = [_karte(karten[e["model"]], e) for e in eintraege if e["quelle"] == "ini"]
-    cache = [_karte(karten[e["model"]], e) for e in eintraege if e["quelle"] == "cache"]
+    stand = fassungen.laden()
+    ini = [_karte(karten[e["model"]], e, fassungen.hinweis(e["model"], stand)) for e in eintraege if e["quelle"] == "ini"]
+    cache = [_karte(karten[e["model"]], e, fassungen.hinweis(e["model"], stand)) for e in eintraege if e["quelle"] == "cache"]
     teile = ["<h1>Modelle</h1>", NEU,
              "<p class=legende>✓ gemessen · ◐ teilweise · ○ fehlt · ⏳ eingereiht · ★ Sterne fehlen · blass: gilt von Vulkan. "
              "Der Schalter „in Testauswahl“ blendet ein Modell auf der Lauf-Seite und im Assistenten ein oder aus; "
-             "Rangliste und Empfehlungen zeigen weiter alles, was gemessen ist.</p>"]
+             "Rangliste und Empfehlungen zeigen weiter alles, was gemessen ist.</p>", _geprueft(stand)]
     teile.append(f"<h2>models.ini <small>({len(ini)})</small></h2><div class=mk>{''.join(ini)}</div>" if ini else
                  "<div class=card>Die models.ini ist nicht lesbar. Im Docker-Betrieb fehlt meist MODELS_DIR.</div>")
     if cache:
         teile.append(f"<details class=gruppe><summary><h2>Nur im HF-Cache <small>({len(cache)})</small></h2></summary>"
                      f"<div class=mk>{''.join(cache)}</div></details>")
     teile.append(_papierkorb())
-    return ui.page("BearMetal · Modelle", "".join(teile) + LOESCHEN + JS, "modelle", SERVE_CSS + CSS)
+    return ui.page("BearMetal · Modelle", "".join(teile) + LOESCHEN + FASSUNG + JS, "modelle", SERVE_CSS + CSS)
 
 
 def _papierkorb() -> str:

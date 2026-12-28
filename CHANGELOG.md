@@ -1,5 +1,20 @@
 # Änderungen
 
+## 0.9.0 · 28.12.2026
+
+**Neu: Hinweis auf neue Fassungen.** Anbieter tauschen Modelldateien auf Hugging Face unter gleichem Namen aus.
+
+- BearMetal vergleicht einmal täglich die Prüfsummen, auf Wunsch auch sofort (Reiter Modelle, „Jetzt prüfen“).
+- „Laden…“ zeigt Größe, freien Platz und betroffene Einträge. Danach lädt ein Job die Datei in einen neuen Ordner, prüft sie und
+  stellt die models.ini mit Sicherung um. Startet das Modell nicht, geht alles zurück. Die alte Datei bleibt liegen.
+- Bei `hf = …` lädt llama neue Fassungen selbst; dort gibt es nur den Hinweis.
+- Hat das Repo einen Drafter, den der Eintrag nicht nutzt, steht das auf der Karte.
+
+**Messwerte je Fassung:** Ergebnisse einer früheren Modelldatei zählen, bis neue da sind, und werden nie mit ihnen gemittelt. Die
+Rangliste nennt sie, der Assistent bietet neue Läufe an.
+
+**Behoben:** Die Modell-Info suchte Qwen4 und Inkling im falschen Repo (ggml-org statt Unsloth).
+
 ## 0.8.2 · 24.12.2026
 
 **Behoben:** Die Werkstatt-Aufgabe `zwischenspeicher` wertete manche richtige Lösung als falsch. Im Probelauf traf es Muse-Glimmer im

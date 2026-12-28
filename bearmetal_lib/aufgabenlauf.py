@@ -42,7 +42,7 @@ import urllib.error
 from urllib.parse import quote
 
 from . import aufgaben as A
-from . import streuung, ui
+from . import fassungen, streuung, ui
 from .aufgaben.sandbox import Sandbox
 from .common import (Sampler, bench_lock, add_common_args, find_amd_device, find_power_file, finish, give_back,
                      json_schreiben, limit, llama_ausfall, resolve_compose, restart_backend, slug, token_limits)
@@ -186,6 +186,7 @@ def run_combo(args, dev, backend, model, outdir, env):
         return [{"model": model, "backend": backend, "aufgabe": b, "error": f"load: {str(e)[:200]}"}
                 for b in args.bereiche], attempts
     print(f"  geladen in {load_s} s", flush=True)
+    fassung = fassungen.sha_im_lauf(model, getattr(args, "container", "llamav2"))
 
     adir = outdir / "antworten" / backend / slug(model)
     adir.mkdir(parents=True, exist_ok=True)
@@ -280,6 +281,8 @@ def run_combo(args, dev, backend, model, outdir, env):
         if sampler:
             row.update(energy_wh=round(sampler.energy_j / 3600, 2), vram_peak_mib=round(sampler.peak_vram),
                        power_peak_w=round(sampler.peak_power))
+        if fassung:
+            row["fassung"] = fassung
         if kurve:
             row["kurve"] = {k: (round(statistics.mean(v), 3) if v else None) for k, v in kurve.items()}
         ausfall = sum(a["status"] == "llama ausgefallen" for a in done)
